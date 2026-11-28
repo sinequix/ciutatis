@@ -63,6 +63,7 @@ export interface InstanceExperimentalSettings {
    */
   enableIsolatedWorkspacesByDefault: boolean;
   enableStreamlinedLeftNavigation: boolean;
+  enablePipelines: boolean;
   /**
    * Use the streamlined shell, navigation, and contextual-sidebar experience.
    * Missing legacy values default on; the retired left-navigation preference
@@ -140,6 +141,8 @@ export interface InstanceExperimentalSettings {
    */
   enableCloudTrialInference: boolean;
   autoRestartDevServerWhenIdle: boolean;
+  enableIssueGraphLivenessAutoRecovery: boolean;
+  issueGraphLivenessAutoRecoveryLookbackHours: number;
   enableWorkspaceBranchReconcileForward: boolean;
   enableWorkspaceDirtyQuarantineRepair: boolean;
   /**
