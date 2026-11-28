@@ -3206,6 +3206,12 @@ export {
 
 export { readProviderFailure, type ProviderFailure } from "./provider-failure.generated.js";
 export type { BoardBootstrap, BoardBootstrapSession } from "./types/board-bootstrap.js";
+export type {
+  CloudUpstreamConflict,
+  CloudUpstreamRunEvent,
+  CloudUpstreamSummaryCount,
+  CloudUpstreamWarning,
+} from "./types/cloud-upstream.js";
 export { readBoardBootstrap } from "./board-bootstrap.js";
 export * from "./provider-rate-limits.js";
 export * from "./agent-interaction-permissions.js";

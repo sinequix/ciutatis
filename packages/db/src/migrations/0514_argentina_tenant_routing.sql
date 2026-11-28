@@ -1,3 +1,4 @@
+-- paperclip:migration-compat requires_staging: Argentina tenant routing already shipped in this fork before rolling-release checks. Applying it on a live older release needs a maintenance window.
 ALTER TABLE "tenant_instances" ADD COLUMN IF NOT EXISTS "jurisdiction_type" text DEFAULT 'municipio' NOT NULL;
 --> statement-breakpoint
 ALTER TABLE "tenant_instances" ADD COLUMN IF NOT EXISTS "postal_code" text;

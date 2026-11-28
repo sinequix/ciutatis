@@ -1,3 +1,4 @@
+-- paperclip:migration-compat requires_staging: Government tables already shipped in this fork before rolling-release checks. Applying them on a live older release needs a maintenance window.
 ALTER TABLE "tenant_instances" ADD COLUMN IF NOT EXISTS "jurisdiction_type" text DEFAULT 'municipio' NOT NULL;
 --> statement-breakpoint
 CREATE TABLE IF NOT EXISTS "governments" (
@@ -131,6 +132,7 @@ ALTER TABLE "activity_log" ALTER COLUMN "government_id" SET NOT NULL;
 --> statement-breakpoint
 ALTER TABLE "activity_log" ADD CONSTRAINT "activity_log_government_id_fk" FOREIGN KEY ("government_id") REFERENCES "governments"("id");
 --> statement-breakpoint
+-- paperclip:migration-safety-ignore large-create-index-not-concurrently: Drizzle migrations are transactional, so CONCURRENTLY is unavailable. The government activity index has to commit with the new column.
 CREATE INDEX IF NOT EXISTS "activity_log_government_created_idx" ON "activity_log" ("government_id", "created_at");
 --> statement-breakpoint
 ALTER TABLE "cost_events" ADD COLUMN IF NOT EXISTS "government_id" uuid;

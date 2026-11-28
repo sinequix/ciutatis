@@ -1,3 +1,4 @@
+-- paperclip:migration-compat requires_staging: Civic tenant columns already shipped in this fork before rolling-release checks. Applying them on a live older release needs a maintenance window.
 ALTER TABLE "instance_settings"
   ADD COLUMN "tenant_provisioning" jsonb DEFAULT '{}'::jsonb NOT NULL;
 --> statement-breakpoint

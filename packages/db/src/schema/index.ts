@@ -311,19 +311,7 @@ import { requestComments } from "./request_comments.js";
 import { heartbeatRuns } from "./heartbeat_runs.js";
 import { agents } from "./agents.js";
 
-export const companySkills = pgTable(
-  "company_skills",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    companyId: uuid("company_id").notNull().references(() => institutions.id),
-    key: text("key").notNull(),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (table) => ({
-    companyKeyIdx: index("company_skills_company_key_idx").on(table.companyId, table.key),
-  })
-);
+export { companySkills } from "./company_skills.js";
 
 export const issueRelations = pgTable(
   "issue_relations",
