@@ -104,9 +104,6 @@ export function environmentRoutes(
     config: Record<string, unknown> | null;
     metadata?: Record<string, unknown> | null;
   }>(environment: T): T & { configRedacted: true; metadataRedacted: true } {
-    envVars?: Record<string, unknown> | null;
-    metadata: Record<string, unknown> | null;
-  }>(environment: T): T {
     return {
       ...environment,
       config: {},
@@ -384,8 +381,6 @@ export function environmentRoutes(
   router.get("/companies/:companyId/environments/capabilities", async (req, res) => {
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
-    const pluginDrivers = await listReadyPluginEnvironmentDrivers();
-    assertCanReadInstanceEnvironments(req);
     const pluginDrivers = await listReadyPluginEnvironmentDrivers({
       db,
       workerManager: options.pluginWorkerManager,

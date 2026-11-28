@@ -26,6 +26,7 @@ import {
   type TrustPresetResolution,
 } from "./trust-preset-resolver.js";
 import { logger } from "../middleware/logger.js";
+import { grantsForHumanRole, isInstitutionPermission, parseHumanRole } from "./company-member-roles.js";
 
 export type AuthorizationActor =
   {
@@ -139,8 +140,7 @@ function permissionForAction(action: AuthorizationAction): PermissionKey | null 
     action === "company_scope:read" ||
     action === "issue:read" ||
     action === "project:read" ||
-    action === "runtime:manage" ||
-    action === "secrets:read"
+    action === "runtime:manage"
   ) {
     return null;
   }
@@ -628,6 +628,31 @@ export function authorizationService(db: Db) {
         action: input.action,
         reason: "deny_missing_membership",
         explanation: `${input.principalType} principal ${input.principalId} is not an active member of company ${input.companyId}.`,
+      });
+    }
+
+    if (input.principalType === "user") {
+      const role = parseHumanRole(membership.membershipRole);
+      const roleGrant = role
+        ? grantsForHumanRole(role).find((grant) => grant.permissionKey === input.permissionKey)
+        : undefined;
+      if (role && roleGrant) {
+        return allow({
+          action: input.action,
+          reason: "allow_explicit_grant",
+          explanation: `Allowed by ${role} role grant ${input.permissionKey}.`,
+          grant: {
+            principalType: input.principalType,
+            principalId: input.principalId,
+            permissionKey: input.permissionKey,
+            scope: roleGrant.scope,
+          },
+        });
+      }
+      return deny({
+        action: input.action,
+        reason: "deny_missing_grant",
+        explanation: `Missing permission: ${input.permissionKey}.`,
       });
     }
 
@@ -1452,7 +1477,8 @@ export function authorizationService(db: Db) {
       if (
         !input.actor.ignoreInstanceAdmin &&
         input.actor.source !== "cloud_tenant" &&
-        (input.actor.isInstanceAdmin || await isInstanceAdmin(input.actor.userId))
+        (input.actor.isInstanceAdmin || await isInstanceAdmin(input.actor.userId)) &&
+        !isInstitutionPermission(input.action)
       ) {
         return allow({
           action: input.action,

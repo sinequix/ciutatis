@@ -72,6 +72,7 @@ export {
   ErrorBoundary,
   FileTree,
   IssuesList,
+  ManagedRoutinesList,
   AssigneePicker,
   ProjectPicker,
 } from "./components.js";
@@ -106,6 +107,8 @@ export type {
   FileTreeProps,
   IssuesListFilters,
   IssuesListProps,
+  ManagedRoutinesListItem,
+  ManagedRoutinesListProps,
   AssigneePickerSelection,
   AssigneePickerProps,
   ProjectPickerProps,

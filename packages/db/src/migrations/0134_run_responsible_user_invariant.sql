@@ -61,59 +61,71 @@ WHERE i."company_id" = c."id"
   AND i."responsible_user_id" IS NULL
   AND c."default_responsible_user_id" IS NOT NULL;
 --> statement-breakpoint
-WITH routine_responsible_users AS (
-  SELECT
-    r."id",
-    COALESCE(r."created_by_user_id", parent_issue."responsible_user_id", c."default_responsible_user_id") AS "user_id"
-  FROM "routines" AS r
-  JOIN "companies" AS c ON c."id" = r."company_id"
-  LEFT JOIN "issues" AS parent_issue
-    ON parent_issue."id" = r."parent_issue_id"
-   AND parent_issue."company_id" = r."company_id"
-  WHERE r."responsible_user_id" IS NULL
-)
-UPDATE "routines" AS r
-SET "responsible_user_id" = routine_responsible_users."user_id"
-FROM routine_responsible_users
-WHERE r."id" = routine_responsible_users."id"
-  AND routine_responsible_users."user_id" IS NOT NULL;
+DO $$ BEGIN
+	IF to_regclass('public.routines') IS NOT NULL THEN
+		WITH routine_responsible_users AS (
+		  SELECT
+		    r."id",
+		    COALESCE(r."created_by_user_id", parent_issue."responsible_user_id", c."default_responsible_user_id") AS "user_id"
+		  FROM "routines" AS r
+		  JOIN "companies" AS c ON c."id" = r."company_id"
+		  LEFT JOIN "issues" AS parent_issue
+		    ON parent_issue."id" = r."parent_issue_id"
+		   AND parent_issue."company_id" = r."company_id"
+		  WHERE r."responsible_user_id" IS NULL
+		)
+		UPDATE "routines" AS r
+		SET "responsible_user_id" = routine_responsible_users."user_id"
+		FROM routine_responsible_users
+		WHERE r."id" = routine_responsible_users."id"
+		  AND routine_responsible_users."user_id" IS NOT NULL;
+	END IF;
+END $$;
 --> statement-breakpoint
-WITH routine_revision_responsible_users AS (
-  SELECT
-    rr."id",
-    COALESCE(rr."created_by_user_id", r."responsible_user_id", c."default_responsible_user_id") AS "user_id"
-  FROM "routine_revisions" AS rr
-  JOIN "routines" AS r
-    ON rr."routine_id" = r."id"
-   AND rr."company_id" = r."company_id"
-  JOIN "companies" AS c ON c."id" = rr."company_id"
-  WHERE rr."responsible_user_id" IS NULL
-)
-UPDATE "routine_revisions" AS rr
-SET "responsible_user_id" = routine_revision_responsible_users."user_id"
-FROM routine_revision_responsible_users
-WHERE rr."id" = routine_revision_responsible_users."id"
-  AND routine_revision_responsible_users."user_id" IS NOT NULL;
+DO $$ BEGIN
+	IF to_regclass('public.routines') IS NOT NULL AND to_regclass('public.routine_revisions') IS NOT NULL THEN
+		WITH routine_revision_responsible_users AS (
+		  SELECT
+		    rr."id",
+		    COALESCE(rr."created_by_user_id", r."responsible_user_id", c."default_responsible_user_id") AS "user_id"
+		  FROM "routine_revisions" AS rr
+		  JOIN "routines" AS r
+		    ON rr."routine_id" = r."id"
+		   AND rr."company_id" = r."company_id"
+		  JOIN "companies" AS c ON c."id" = rr."company_id"
+		  WHERE rr."responsible_user_id" IS NULL
+		)
+		UPDATE "routine_revisions" AS rr
+		SET "responsible_user_id" = routine_revision_responsible_users."user_id"
+		FROM routine_revision_responsible_users
+		WHERE rr."id" = routine_revision_responsible_users."id"
+		  AND routine_revision_responsible_users."user_id" IS NOT NULL;
+	END IF;
+END $$;
 --> statement-breakpoint
-WITH routine_run_responsible_users AS (
-  SELECT
-    rr."id",
-    COALESCE(linked_issue."responsible_user_id", r."responsible_user_id", c."default_responsible_user_id") AS "user_id"
-  FROM "routine_runs" AS rr
-  JOIN "routines" AS r
-    ON rr."routine_id" = r."id"
-   AND rr."company_id" = r."company_id"
-  JOIN "companies" AS c ON c."id" = rr."company_id"
-  LEFT JOIN "issues" AS linked_issue
-    ON linked_issue."id" = rr."linked_issue_id"
-   AND linked_issue."company_id" = rr."company_id"
-  WHERE rr."responsible_user_id" IS NULL
-)
-UPDATE "routine_runs" AS rr
-SET "responsible_user_id" = routine_run_responsible_users."user_id"
-FROM routine_run_responsible_users
-WHERE rr."id" = routine_run_responsible_users."id"
-  AND routine_run_responsible_users."user_id" IS NOT NULL;
+DO $$ BEGIN
+	IF to_regclass('public.routine_runs') IS NOT NULL AND to_regclass('public.routines') IS NOT NULL THEN
+		WITH routine_run_responsible_users AS (
+		  SELECT
+		    rr."id",
+		    COALESCE(linked_issue."responsible_user_id", r."responsible_user_id", c."default_responsible_user_id") AS "user_id"
+		  FROM "routine_runs" AS rr
+		  JOIN "routines" AS r
+		    ON rr."routine_id" = r."id"
+		   AND rr."company_id" = r."company_id"
+		  JOIN "companies" AS c ON c."id" = rr."company_id"
+		  LEFT JOIN "issues" AS linked_issue
+		    ON linked_issue."id" = rr."linked_issue_id"
+		   AND linked_issue."company_id" = rr."company_id"
+		  WHERE rr."responsible_user_id" IS NULL
+		)
+		UPDATE "routine_runs" AS rr
+		SET "responsible_user_id" = routine_run_responsible_users."user_id"
+		FROM routine_run_responsible_users
+		WHERE rr."id" = routine_run_responsible_users."id"
+		  AND routine_run_responsible_users."user_id" IS NOT NULL;
+	END IF;
+END $$;
 --> statement-breakpoint
 UPDATE "heartbeat_runs" AS h
 SET "responsible_user_id" = original."responsible_user_id"

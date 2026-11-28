@@ -1,4 +1,7 @@
 import type { AppContext, Actor } from "./types.js";
+import { and, eq } from "drizzle-orm";
+import { companyMemberships, principalPermissionGrants } from "@ciutatis/db-cloudflare";
+import { grantsForHumanRole, parseHumanRole, type PermissionKey } from "@paperclipai/shared";
 import { forbidden, unauthorized } from "./errors.js";
 
 /**
@@ -32,6 +35,49 @@ export function assertCompanyAccess(c: AppContext, companyId: string): void {
       throw forbidden("User does not have access to this company");
     }
   }
+}
+
+export async function assertCompanyPermission(
+  c: AppContext,
+  companyId: string,
+  permissionKey: PermissionKey,
+): Promise<void> {
+  assertCompanyAccess(c, companyId);
+  const actor = c.get("actor");
+  if (actor.type === "board" && actor.source === "local_implicit") return;
+  const db = c.get("db");
+  if (actor.type === "agent") {
+    const grant = await db
+      .select({ permissionKey: principalPermissionGrants.permissionKey })
+      .from(principalPermissionGrants)
+      .where(and(
+        eq(principalPermissionGrants.companyId, companyId),
+        eq(principalPermissionGrants.principalType, "agent"),
+        eq(principalPermissionGrants.principalId, actor.agentId),
+        eq(principalPermissionGrants.permissionKey, permissionKey),
+      ))
+      .then((rows) => rows[0] ?? null);
+    if (!grant) throw forbidden("Permission denied");
+    return;
+  }
+  if (actor.type !== "board") throw unauthorized();
+  const membership = await db
+    .select({
+      membershipRole: companyMemberships.membershipRole,
+      status: companyMemberships.status,
+    })
+    .from(companyMemberships)
+    .where(and(
+      eq(companyMemberships.companyId, companyId),
+      eq(companyMemberships.principalType, "user"),
+      eq(companyMemberships.principalId, actor.userId),
+      eq(companyMemberships.status, "active"),
+    ))
+    .then((rows) => rows[0] ?? null);
+  const role = parseHumanRole(membership?.membershipRole);
+  if (!role) throw forbidden("Permission denied");
+  const allowed = grantsForHumanRole(role).some((grant) => grant.permissionKey === permissionKey);
+  if (!allowed) throw forbidden("Permission denied");
 }
 
 /**

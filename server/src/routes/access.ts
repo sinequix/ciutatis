@@ -76,7 +76,7 @@ import {
   collapseDuplicatePendingHumanJoinRequests,
   findReusableHumanJoinRequest,
 } from "../lib/join-request-dedupe.js";
-import { assertAuthenticated, assertCompanyAccess } from "./authz.js";
+import { assertAuthenticated, assertCompanyAccess, assertCompanyPermission as checkCompanyPermission } from "./authz.js";
 import {
   claimBoardOwnership,
   inspectBoardClaimChallenge
@@ -1234,6 +1234,7 @@ type CompanyMemberRecord = Awaited<ReturnType<typeof loadCompanyMemberRecords>>[
 
 const humanRoleRank: Record<HumanCompanyMembershipRole, number> = {
   viewer: 1,
+  auditor: 1,
   operator: 2,
   admin: 3,
   owner: 4,
@@ -2942,28 +2943,9 @@ export function accessRoutes(
   async function assertCompanyPermission(
     req: Request,
     companyId: string,
-    permissionKey: any
+    permissionKey: PermissionKey,
   ) {
-    assertCompanyAccess(req, companyId);
-    if (req.actor.type === "agent") {
-      if (!req.actor.agentId) throw forbidden();
-      const allowed = await access.hasPermission(
-        companyId,
-        "agent",
-        req.actor.agentId,
-        permissionKey
-      );
-      if (!allowed) throw forbidden("Permission denied");
-      return;
-    }
-    if (req.actor.type !== "board") throw unauthorized();
-    if (isLocalImplicit(req)) return;
-    const allowed = await access.canUser(
-      companyId,
-      req.actor.userId,
-      permissionKey
-    );
-    if (!allowed) throw forbidden("Permission denied");
+    await checkCompanyPermission(req, companyId, permissionKey);
   }
 
   async function assertCanGenerateOpenClawInvitePrompt(

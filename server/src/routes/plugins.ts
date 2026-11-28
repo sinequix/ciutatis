@@ -51,6 +51,7 @@ import type { PluginStreamBus } from "../services/plugin-stream-bus.js";
 import type { PluginToolDispatcher } from "../services/plugin-tool-dispatcher.js";
 import type { PluginPerformActionActorContext, ToolRunContext } from "@paperclipai/plugin-sdk";
 import { JsonRpcCallError, PLUGIN_RPC_ERROR_CODES } from "@paperclipai/plugin-sdk";
+import {
   assertAuthenticated,
   assertBoard,
   assertBoardOrAgent,
@@ -60,12 +61,14 @@ import { JsonRpcCallError, PLUGIN_RPC_ERROR_CODES } from "@paperclipai/plugin-sd
   getActorInfo,
 } from "./authz.js";
 import { validateInstanceConfig } from "../services/plugin-config-validator.js";
-  findLocalFolderDeclaration,
+import {
   getStoredLocalFolders,
+  findLocalFolderDeclaration,
   inspectPluginLocalFolder,
   requireLocalFolderDeclaration,
   setStoredLocalFolder,
 } from "../services/plugin-local-folders.js";
+import {
   extractSecretRefPathsFromConfig,
   PLUGIN_SECRET_REFS_DISABLED_MESSAGE,
 } from "../services/plugin-secrets-handler.js";
@@ -84,6 +87,12 @@ type PluginRow = {
 };
 
 const FORWARDED_RESPONSE_HEADERS = new Set([
+  "content-type",
+  "content-disposition",
+  "cache-control",
+  "etag",
+]);
+
 interface AvailableBundledPlugin {
   packageName: string;
   pluginKey: string;
@@ -138,6 +147,8 @@ function extractWorkerManager(...candidates: unknown[]): WorkerManager | null {
     }
   }
   return null;
+}
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const EXPERIMENTAL_BUNDLED_PLUGIN_PACKAGE_NAMES = new Set([
   "@paperclipai/plugin-llm-wiki",
@@ -178,6 +189,7 @@ async function readJsonFile(filePath: string): Promise<Record<string, unknown> |
     return JSON.parse(await readFile(filePath, "utf8")) as Record<string, unknown>;
   } catch {
     return null;
+  }
 }
 
 async function findPackageJsonFiles(root: string, maxDepth = 4): Promise<string[]> {
@@ -196,6 +208,8 @@ async function findPackageJsonFiles(root: string, maxDepth = 4): Promise<string[
         packageJsonFiles.push(entryPath);
       } else if (entry.isDirectory()) {
         await walk(entryPath, depth + 1);
+      }
+    }
   };
 
   await walk(root, 0);
@@ -210,6 +224,7 @@ function manifestSourcePath(packageRoot: string, pkgJson: Record<string, unknown
     || Array.isArray(paperclipPlugin)
   ) {
     return null;
+  }
 
   const manifestPath = (paperclipPlugin as Record<string, unknown>).manifest;
   if (typeof manifestPath !== "string") return null;
@@ -249,6 +264,7 @@ async function bundledPluginMetadata(
     };
   } catch {
     return {};
+  }
 }
 
 function isExperimentalBundledPlugin(packageRoot: string, packageName: string): boolean {
@@ -273,6 +289,7 @@ async function discoverBundledPlugins(): Promise<DiscoveredBundledPlugin[]> {
       || Array.isArray(paperclipPlugin)
     ) {
       continue;
+    }
 
     const packageName = pkgJson.name;
     if (typeof packageName !== "string" || packageName.length === 0) continue;
@@ -293,6 +310,7 @@ async function discoverBundledPlugins(): Promise<DiscoveredBundledPlugin[]> {
       packageRoot,
       pkgJson,
     });
+  }
 
   return bundledPlugins.sort((left, right) => {
     if (left.entry.tag !== right.entry.tag) return left.entry.tag === "first-party" ? -1 : 1;
@@ -335,6 +353,7 @@ async function resolvePlugin(
 
   if (!isUuid) {
     return registry.getByKey(pluginId);
+  }
 
   const byId = await registry.getById(pluginId);
   if (byId) return byId;
@@ -473,6 +492,14 @@ export function pluginRoutes(
       const status = req.query.status;
       if (status !== undefined && !isPluginStatus(status)) {
         res.status(400).json({ error: "Invalid plugin status" });
+        return;
+      }
+      res.json(isPluginStatus(status) ? await registry.listByStatus(status) : await registry.listInstalled());
+    } catch (error) {
+      next(error);
+    }
+  });
+
   function matchScopedApiRoute(route: PluginApiRouteDeclaration, method: string, requestPath: string) {
     if (route.method !== method) return null;
     const normalize = (value: string) => value.replace(/\/+$/, "") || "/";
@@ -761,14 +788,11 @@ export function pluginRoutes(
         });
         return;
       }
-      res.json(status ? await registry.listByStatus(status) : await registry.listInstalled());
-    } catch (error) {
-      next(error);
     }
+    const status = typeof rawStatus === "string" ? rawStatus : undefined;
+    res.json(status ? await registry.listByStatus(status) : await registry.listInstalled());
   });
 
-  router.get("/plugins/examples", (_req, res) => {
-    res.json([]);
   /**
    * GET /api/plugins/examples
    *
@@ -803,14 +827,10 @@ export function pluginRoutes(
           slots: metadata.slots,
           launchers: metadata.launchers,
         }];
-          updatedAt: plugin.updatedAt.toISOString(),
-          uiEntryFile: uiMetadata.uiEntryFile,
-          slots: uiMetadata.slots,
-          launchers: uiMetadata.launchers,
-        };
-      })
-      .filter((item): item is PluginUiContribution => item !== null);
-    res.json(contributions);
+      }));
+    } catch (error) {
+      next(error);
+    }
   });
 
   // ===========================================================================

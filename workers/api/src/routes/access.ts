@@ -30,11 +30,17 @@ export function accessRoutes() {
   const app = new Hono<AppEnv>();
 
   app.get("/skills/available", async (c) => {
-    return c.json([]);
+    return c.json({
+      error: "Skill catalog is not available on the Workers runtime",
+      availability: "selfhost-only",
+    }, 501);
   });
 
   app.get("/skills/index", async (c) => {
-    return c.json([]);
+    return c.json({
+      error: "Skill index is not available on the Workers runtime",
+      availability: "selfhost-only",
+    }, 501);
   });
 
   app.get("/skills/:skillName", async (c) => {

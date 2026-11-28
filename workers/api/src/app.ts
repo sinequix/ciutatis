@@ -41,6 +41,12 @@ export function createApp() {
   const app = new Hono<AppEnv>();
 
   app.use("*", async (c, next) => {
+    if (c.env.DEPLOYMENT_MODE === "local_trusted" && c.env.DEPLOYMENT_EXPOSURE === "public") {
+      return c.json({
+        error: "local_trusted cannot run on public Workers",
+        availability: "selfhost-only",
+      }, 503);
+    }
     configureSessionKV(c.env.CIUTATIS_SESSIONS);
     await next();
   });
@@ -107,7 +113,10 @@ export function createApp() {
 
   app.route("/api", api);
 
-  app.all("/api/*", (c) => c.json({ error: "API route not found" }, 404));
+  app.all("/api/*", (c) => c.json({
+    error: "This path is not implemented on the Workers runtime",
+    availability: "selfhost-only",
+  }, 501));
 
   app.route("/", pluginUiStaticRoutes());
 

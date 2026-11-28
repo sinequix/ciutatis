@@ -1,11 +1,14 @@
 import { Router } from "express";
+import { eq } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
+import { companies } from "@paperclipai/db";
 import {
   publicRequestCommentSchema,
   publicRequestCreateSchema,
 } from "@paperclipai/shared";
 import { validate } from "../middleware/validate.js";
 import { heartbeatService, logActivity, publicPortalService } from "../services/index.js";
+import { assertPortalPublicEnabled } from "../services/entitlements.js";
 import { getActorInfo } from "./authz.js";
 import { logger } from "../middleware/logger.js";
 
@@ -105,6 +108,18 @@ export function publicPortalRoutes(db: Db) {
   });
 
   router.post("/requests", validate(publicRequestCreateSchema), async (req, res) => {
+    const companyId = req.body.institutionId
+      ?? await db
+        .select({ id: companies.id })
+        .from(companies)
+        .where(eq(companies.slug, req.body.institutionSlug))
+        .then((rows) => rows[0]?.id ?? null);
+    if (!companyId) {
+      res.status(404).json({ error: "Institution not found" });
+      return;
+    }
+    await assertPortalPublicEnabled(db, companyId);
+
     const submissionMode = req.body.submissionMode as string;
     const ownerUserId =
       submissionMode === "account" && req.actor.type === "board"

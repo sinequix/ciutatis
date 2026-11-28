@@ -91,22 +91,25 @@ export function collaborateRoutes() {
     }
 
     const file = form.get("file");
-    if (!(file instanceof File)) {
+    const uploaded = file !== null && typeof file === "object" && "arrayBuffer" in file && "size" in file && "name" in file
+      ? file as File
+      : null;
+    if (!uploaded) {
       return c.json({ error: "Attach a document under the 'file' field." }, 400);
     }
-    if (file.size === 0) {
+    if (uploaded.size === 0) {
       return c.json({ error: "The uploaded file is empty." }, 400);
     }
-    if (file.size > MAX_UPLOAD_BYTES) {
+    if (uploaded.size > MAX_UPLOAD_BYTES) {
       return c.json(
         { error: `File is too large. The maximum is ${MAX_UPLOAD_BYTES / (1024 * 1024)} MB.` },
         413,
       );
     }
 
-    const ext = (file.name.split(".").pop() ?? "").toLowerCase();
+    const ext = (uploaded.name.split(".").pop() ?? "").toLowerCase();
     const typeAllowed =
-      ALLOWED_CONTENT_TYPES.includes(file.type) || ALLOWED_EXTENSIONS.includes(ext);
+      ALLOWED_CONTENT_TYPES.includes(uploaded.type) || ALLOWED_EXTENSIONS.includes(ext);
     if (!typeAllowed) {
       return c.json(
         { error: "Unsupported file type. Upload a PDF, spreadsheet, or text document." },
@@ -116,7 +119,7 @@ export function collaborateRoutes() {
 
     const upstream = new FormData();
     upstream.append("company_id", PUBLIC_COMPANY_ID);
-    upstream.append("file", file, file.name);
+    upstream.append("file", uploaded, uploaded.name);
 
     const headers: Record<string, string> = {};
     if (c.env.SUPERPARSER_SHARED_SECRET) {
@@ -156,8 +159,8 @@ export function collaborateRoutes() {
         await c.get("db").insert(publicContributions).values({
           userId: actor.userId,
           contentHash: payload.contentHash ?? "",
-          filename: file.name,
-          contentType: file.type || null,
+          filename: uploaded.name,
+          contentType: uploaded.type || null,
           status: payload.status ?? "ingested",
           documentId: payload.document?.id ?? null,
           classificationLabel: payload.document?.classification?.label ?? null,

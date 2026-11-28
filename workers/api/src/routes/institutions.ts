@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { eq, sql, and, count } from "drizzle-orm";
-import { companies, companyLogos, assets } from "@ciutatis/db-cloudflare";
+import { companies, companyLogos, assets, governments } from "@ciutatis/db-cloudflare";
 import type { AppEnv } from "../lib/types.js";
 import { assertBoard, assertCompanyAccess, getActorInfo } from "../lib/authz.js";
 import { forbidden, notFound, unprocessable } from "../lib/errors.js";
@@ -61,13 +61,30 @@ export function institutionRoutes() {
     }
 
     const id = crypto.randomUUID();
+    const governmentId = crypto.randomUUID();
     const now = new Date().toISOString();
+    const issuePrefixValue = typeof issuePrefix === "string" && issuePrefix.trim() ? issuePrefix.trim() : "CMP";
+    const slug = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "institution";
+
+    await db.insert(governments).values({
+      id: governmentId,
+      name,
+      countryCode: "XX",
+      jurisdictionType: "municipality",
+      status: "active",
+      enrollmentStatus: "active",
+      primaryInstitutionId: id,
+      createdAt: now,
+      updatedAt: now,
+    });
 
     await db.insert(companies).values({
       id,
       name,
       description: description ?? null,
-      issuePrefix: issuePrefix ?? "CMP",
+      issuePrefix: issuePrefixValue,
+      slug,
+      governmentId,
       brandColor: brandColor ?? null,
       createdAt: now,
       updatedAt: now,

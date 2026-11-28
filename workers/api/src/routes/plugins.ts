@@ -1,22 +1,23 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
+import { RUNTIME_AVAILABILITY } from "@paperclipai/shared";
 import type { AppEnv } from "../lib/types.js";
 
-const STUB_RESPONSE = {
+const SELFHOST_ONLY = {
   error: "Plugin system is not available in the Workers deployment",
-  hint: "Plugins require the Node.js server runtime for filesystem and worker_threads access",
+  availability: RUNTIME_AVAILABILITY["GET /api/plugins"],
 } as const;
 
 function stub(c: Context<AppEnv>) {
-  return c.json(STUB_RESPONSE, 501);
+  return c.json(SELFHOST_ONLY, 501);
 }
 
 export function pluginRoutes() {
   const app = new Hono<AppEnv>();
 
-  app.get("/plugins", (c) => c.json([]));
-  app.get("/plugins/examples", (c) => c.json([]));
-  app.get("/plugins/ui-contributions", (c) => c.json([]));
+  app.get("/plugins", (c) => stub(c));
+  app.get("/plugins/examples", (c) => stub(c));
+  app.get("/plugins/ui-contributions", (c) => stub(c));
   app.get("/companies/:companyId/plugins", (c) => stub(c));
   app.post("/companies/:companyId/plugins/install", (c) => stub(c));
   app.post("/plugins/:pluginId/uninstall", (c) => stub(c));

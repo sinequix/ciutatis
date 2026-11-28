@@ -20,7 +20,7 @@ import {
   accessService,
   logActivity,
 } from "../services/index.js";
-import { assertBoard, assertCompanyAccess, getActorInfo } from "./authz.js";
+import { assertBoard, assertCompanyAccess, assertCompanyPermission, getActorInfo } from "./authz.js";
 import { fetchAllQuotaWindows } from "../services/quota-windows.js";
 import { badRequest } from "../errors.js";
 import type { PluginWorkerManager } from "../services/plugin-worker-manager.js";
@@ -73,6 +73,7 @@ export function costRoutes(
   }
 
   async function assertCompanyCostReadAllowed(req: Parameters<typeof assertCompanyAccess>[0], res: any, companyId: string) {
+    await assertCompanyPermission(req, companyId, "budgets:read");
     const decision = await access.decide({
       actor: req.actor,
       action: "company_scope:read",
@@ -113,8 +114,7 @@ export function costRoutes(
 
   router.post("/companies/:companyId/cost-events", validate(createCostEventSchema), async (req, res) => {
     const companyId = req.params.companyId as string;
-    assertCompanyAccess(req, companyId);
-
+    await assertCompanyPermission(req, companyId, "costs:write");
     if (req.actor.type === "agent" && req.actor.agentId !== req.body.agentId) {
       res.status(403).json({ error: "Agent can only report its own costs" });
       return;
@@ -142,8 +142,8 @@ export function costRoutes(
 
   router.post("/companies/:companyId/finance-events", validate(createFinanceEventSchema), async (req, res) => {
     const companyId = req.params.companyId as string;
-    assertCompanyAccess(req, companyId);
     assertBoard(req);
+    await assertCompanyPermission(req, companyId, "costs:write");
 
     const event = await finance.createEvent(companyId, {
       ...req.body,
@@ -303,7 +303,7 @@ export function costRoutes(
     async (req, res) => {
       assertBoard(req);
       const companyId = req.params.companyId as string;
-      assertCompanyAccess(req, companyId);
+      await assertCompanyPermission(req, companyId, "budgets:manage");
       const summary = await budgets.upsertPolicy(companyId, req.body, req.actor.userId ?? "board");
       res.json(summary);
     },
@@ -316,7 +316,7 @@ export function costRoutes(
       assertBoard(req);
       const companyId = req.params.companyId as string;
       const incidentId = req.params.incidentId as string;
-      assertCompanyAccess(req, companyId);
+      await assertCompanyPermission(req, companyId, "budgets:manage");
       const incident = await budgets.resolveIncident(companyId, incidentId, req.body, req.actor.userId ?? "board");
       res.json(incident);
     },
@@ -332,9 +332,9 @@ export function costRoutes(
   });
 
   router.patch("/companies/:companyId/budgets", validate(updateBudgetSchema), async (req, res) => {
-    assertBoard(req);
     const companyId = req.params.companyId as string;
-    assertCompanyAccess(req, companyId);
+    assertBoard(req);
+    await assertCompanyPermission(req, companyId, "budgets:manage");
     const company = await companies.update(companyId, { budgetMonthlyCents: req.body.budgetMonthlyCents });
     if (!company) {
       res.status(404).json({ error: "Company not found" });
@@ -373,8 +373,8 @@ export function costRoutes(
       return;
     }
 
-    assertCompanyAccess(req, agent.companyId);
     assertBoard(req);
+    await assertCompanyPermission(req, agent.companyId, "budgets:manage");
 
     const updated = await agents.update(agentId, { budgetMonthlyCents: req.body.budgetMonthlyCents });
     if (!updated) {

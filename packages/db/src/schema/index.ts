@@ -43,6 +43,11 @@ export { instanceSettings } from "./instance_settings.js";
 export { tenantInstances } from "./tenant_instances.js";
 export { tenantProvisioningJobs } from "./tenant_provisioning_jobs.js";
 export { instanceUserRoles } from "./instance_user_roles.js";
+export { governments } from "./governments.js";
+export { governmentMemberships } from "./government_memberships.js";
+export { governmentEntitlements } from "./government_entitlements.js";
+export { auditLog } from "./audit_log.js";
+export { usageDaily } from "./usage_daily.js";
 export { agents } from "./agents.js";
 export { principalPermissionGrants } from "./principal_permission_grants.js";
 export { invites } from "./invites.js";
@@ -111,6 +116,8 @@ export { secretAccessEvents } from "./secret_access_events.js";
 
 export { pipelineCases, pipelineCaseIssueLinks, pipelineCaseBlockers, pipelineDocuments, pipelineCaseDocuments, pipelineAutomationExecutions } from "./pipeline_cases.js";
 
+export { routineDocuments } from "./routine_documents.js";
+export { routines } from "./routines.js";
 export { issueThreadInteractions } from "./issue_thread_interactions.js";
 
 // Stub exports for upstream compatibility - tables intentionally removed from Ciutatis

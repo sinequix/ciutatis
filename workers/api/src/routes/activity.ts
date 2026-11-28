@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { eq, desc, and, or, sql } from "drizzle-orm";
-import { activityLog, heartbeatRuns } from "@ciutatis/db-cloudflare";
+import { activityLog, companies, heartbeatRuns } from "@ciutatis/db-cloudflare";
 import type { AppEnv } from "../lib/types.js";
 import { assertCompanyAccess, getActorInfo } from "../lib/authz.js";
 import { notFound } from "../lib/errors.js";
@@ -38,9 +38,19 @@ export function activityRoutes() {
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
 
+    const company = await db
+      .select({ governmentId: companies.governmentId })
+      .from(companies)
+      .where(eq(companies.id, companyId))
+      .then((rows) => rows[0] ?? null);
+    if (!company?.governmentId) {
+      return c.json({ error: "Company is missing government_id" }, 422);
+    }
+
     await db.insert(activityLog).values({
       id,
       companyId,
+      governmentId: company.governmentId,
       actorType: actorInfo.actorType,
       actorId: actorInfo.actorId,
       action: body.action,

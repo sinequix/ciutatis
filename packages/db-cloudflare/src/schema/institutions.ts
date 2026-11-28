@@ -1,9 +1,15 @@
-import { sqliteTable, text, integer, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, uniqueIndex, index } from "drizzle-orm/sqlite-core";
+import { governments } from "./governments.js";
 
 export const institutions = sqliteTable(
   "companies",
   {
     id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+    governmentId: text("government_id").notNull().references(() => governments.id),
+    parentInstitutionId: text("parent_institution_id"),
+    kind: text("kind").notNull().default("institution"),
+    slug: text("slug").notNull(),
+    publicPortalEnabled: integer("public_portal_enabled", { mode: "boolean" }).notNull().default(false),
     name: text("name").notNull(),
     description: text("description"),
     status: text("status").notNull().default("active"),
@@ -21,7 +27,9 @@ export const institutions = sqliteTable(
     updatedAt: text("updated_at").notNull().$defaultFn(() => new Date().toISOString()),
   },
   (table) => ({
-    issuePrefixUniqueIdx: uniqueIndex("companies_issue_prefix_idx").on(table.issuePrefix),
+    issuePrefixUniqueIdx: uniqueIndex("companies_government_issue_prefix_idx").on(table.governmentId, table.issuePrefix),
+    governmentSlugUniqueIdx: uniqueIndex("companies_government_slug_idx").on(table.governmentId, table.slug),
+    governmentIdx: index("companies_government_idx").on(table.governmentId),
   }),
 );
 

@@ -61,9 +61,17 @@ async function getAvailablePort(): Promise<number> {
 }
 
 function formatEmbeddedPostgresError(error: unknown): string {
-  if (error instanceof Error && error.message.length > 0) return error.message;
-  if (typeof error === "string" && error.length > 0) return error;
-  return "embedded Postgres startup failed";
+  const parts: string[] = [];
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  while (current && typeof current === "object" && !seen.has(current)) {
+    seen.add(current);
+    const err = current as { message?: string; cause?: unknown };
+    if (typeof err.message === "string" && err.message.length > 0) parts.push(err.message);
+    current = err.cause;
+  }
+  if (typeof error === "string" && error.length > 0) parts.push(error);
+  return parts.join(" | ") || "embedded Postgres startup failed";
 }
 
 async function probeEmbeddedPostgresSupport(): Promise<EmbeddedPostgresTestSupport> {
@@ -120,69 +128,13 @@ export async function startEmbeddedPostgresTestDatabase(
     onError: () => {},
   });
 
-  return { dataDir, port, instance };
-}
-
-function cleanupEmbeddedPostgresTestDirs(dataDir: string) {
-  fs.rmSync(dataDir, { recursive: true, force: true });
-}
-
-function formatEmbeddedPostgresError(error: unknown): string {
-  if (error instanceof Error && error.message.length > 0) return error.message;
-  if (typeof error === "string" && error.length > 0) return error;
-  return "embedded Postgres startup failed";
-}
-
-async function probeEmbeddedPostgresSupport(): Promise<EmbeddedPostgresTestSupport> {
-  let dataDir: string | null = null;
-  let instance: EmbeddedPostgresInstance | null = null;
-
   try {
-    const created = await createEmbeddedPostgresTestInstance(
-      "paperclip-embedded-postgres-probe-",
-    );
-    dataDir = created.dataDir;
-    instance = created.instance;
     await instance.initialise();
     await instance.start();
-    return { supported: true };
-  } catch (error) {
-    return {
-      supported: false,
-      reason: formatEmbeddedPostgresError(error),
-    };
-  } finally {
-    await instance?.stop().catch(() => {});
-    if (dataDir) cleanupEmbeddedPostgresTestDirs(dataDir);
-  }
-}
-
-export async function getEmbeddedPostgresTestSupport(): Promise<EmbeddedPostgresTestSupport> {
-  if (!embeddedPostgresSupportPromise) {
-    embeddedPostgresSupportPromise = probeEmbeddedPostgresSupport();
-  }
-  return await embeddedPostgresSupportPromise;
-}
-
-export async function startEmbeddedPostgresTestDatabase(
-  tempDirPrefix: string,
-): Promise<EmbeddedPostgresTestDatabase> {
-  let dataDir: string | null = null;
-  let instance: EmbeddedPostgresInstance | null = null;
-
-  try {
-    const created = await createEmbeddedPostgresTestInstance(tempDirPrefix);
-    dataDir = created.dataDir;
-    instance = created.instance;
-    const { port } = created;
-    await instance.initialise();
-    await instance.start();
-
     const adminConnectionString = `postgres://paperclip:paperclip@127.0.0.1:${port}/postgres`;
     await ensurePostgresDatabase(adminConnectionString, "paperclip");
     const connectionString = `postgres://paperclip:paperclip@127.0.0.1:${port}/paperclip`;
     await applyPendingMigrations(connectionString);
-
     return {
       connectionString,
       cleanup: async () => {
@@ -193,10 +145,6 @@ export async function startEmbeddedPostgresTestDatabase(
   } catch (error) {
     await instance.stop().catch(() => {});
     fs.rmSync(dataDir, { recursive: true, force: true });
-        await instance?.stop().catch(() => {});
-        if (dataDir) cleanupEmbeddedPostgresTestDirs(dataDir);
-    await instance?.stop().catch(() => {});
-    if (dataDir) cleanupEmbeddedPostgresTestDirs(dataDir);
     throw new Error(
       `Failed to start embedded PostgreSQL test database: ${formatEmbeddedPostgresError(error)}`,
     );

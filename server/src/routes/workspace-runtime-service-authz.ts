@@ -1,11 +1,3 @@
-export function assertExecutionWorkspaceCommandAccess(): void {
-  return;
-}
-
-export function assertCanManageExecutionWorkspaceRuntimeServices(
-  _db: unknown,
-  _req: unknown,
-  _options: {
 import { and, eq, inArray, isNull, ne, or } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { agents, heartbeatRuns, issues, projects } from "@paperclipai/db";
@@ -17,6 +9,7 @@ import { parseProjectExecutionWorkspacePolicy } from "../services/execution-work
 import { isLowTrustRuntimeManagementAllowed } from "../services/low-trust-runtime-containment.js";
 import { resolveCoreTrustPreset, type TrustPresetResolution } from "../services/trust-preset-resolver.js";
 import { readObject } from "../lib/objects.js";
+
 const WORKSPACE_RUNTIME_ELIGIBLE_ISSUE_STATUSES: string[] = [
   "backlog",
   "todo",
@@ -30,6 +23,8 @@ function readRunIssueId(context: Record<string, unknown> | null) {
   const paperclipIssue = readObject(context?.paperclipIssue);
   const nestedIssueId = paperclipIssue?.id;
   return typeof nestedIssueId === "string" && isUuidLike(nestedIssueId) ? nestedIssueId : null;
+}
+
 async function listReportingSubtreeAgentIds(db: Db, companyId: string, actorAgentId: string) {
   const companyAgents = await db
     .select({
@@ -58,6 +53,8 @@ async function listReportingSubtreeAgentIds(db: Db, companyId: string, actorAgen
     }
   }
   return [...visited];
+}
+
 async function assertAgentCanManageRuntimeServicesForWorkspace(
   db: Db,
   req: Request,
@@ -202,6 +199,8 @@ async function assertAgentCanManageRuntimeServicesForWorkspace(
     return;
   }
   throw forbidden("Missing permission to manage workspace runtime services");
+}
+
 function assertLowTrustCanManageRuntimeForActor(input: {
   companyId: string;
   actorAgent: {
@@ -230,6 +229,8 @@ function assertLowTrustCanManageRuntimeForActor(input: {
   if (resolution.kind !== "low_trust_review") return resolution;
   if (isLowTrustRuntimeManagementAllowed(resolution)) return resolution;
   throw forbidden("Low-trust runs cannot manage workspace runtime services unless the boundary grants runtime.manage");
+}
+
 function assertLowTrustCanManageRuntimeForIssue(input: {
   actorAgent: {
     id: string;
@@ -274,6 +275,8 @@ function assertLowTrustCanManageRuntimeForIssue(input: {
   if (resolution.kind !== "low_trust_review") return;
   if (isLowTrustRuntimeManagementAllowed(resolution)) return;
   throw forbidden("Low-trust runs cannot manage workspace runtime services unless the boundary grants runtime.manage");
+}
+
 export async function assertCanManageProjectWorkspaceRuntimeServices(
   db: Db,
   req: Request,
@@ -285,6 +288,8 @@ export async function assertCanManageProjectWorkspaceRuntimeServices(
   assertCompanyAccess(req, input.companyId);
   if (req.actor.type === "board") return;
   await assertAgentCanManageRuntimeServicesForWorkspace(db, req, input);
+}
+
 export async function assertCanManageExecutionWorkspaceRuntimeServices(
   db: Db,
   req: Request,
@@ -293,9 +298,12 @@ export async function assertCanManageExecutionWorkspaceRuntimeServices(
     executionWorkspaceId: string;
     sourceIssueId: string | null;
   },
-): void {
-  return;
+): Promise<void> {
+  assertCompanyAccess(req, input.companyId);
+  if (req.actor.type === "board") return;
+  await assertAgentCanManageRuntimeServicesForWorkspace(db, req, {
+    companyId: input.companyId,
+    executionWorkspaceId: input.executionWorkspaceId,
+    sourceIssueId: input.sourceIssueId,
+  });
 }
-
-// Stub alias for upstream compatibility
-export const assertCanManageProjectWorkspaceRuntimeServices = assertCanManageExecutionWorkspaceRuntimeServices;

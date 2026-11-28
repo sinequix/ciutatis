@@ -1,5 +1,4 @@
 export { companyService } from "./institutionService.js";
-export { companyService } from "./companies.js";
 export { companyArtifactsService } from "./company-artifacts.js";
 export { companySearchService } from "./company-search.js";
 // REMOVED: export { feedbackService } from "./feedback.js";

@@ -12,6 +12,7 @@ import type { AppEnv } from "../lib/types.js";
 import { assertBoard, assertCompanyAccess, getActorInfo } from "../lib/authz.js";
 import { badRequest, notFound } from "../lib/errors.js";
 import { logActivity } from "../lib/activity.js";
+import { enforceBudgetHardStop, listBudgetOverview, upsertBudgetPolicy } from "../lib/budgets.js";
 
 const METERED_BILLING_TYPE = "metered_api";
 const SUBSCRIPTION_BILLING_TYPES = ["subscription_included", "subscription_overage"] as const;
@@ -54,11 +55,19 @@ export function costCompanyRoutes() {
       return c.json({ error: "Agent can only report its own costs" }, 403);
     }
 
+    const company = await db
+      .select({ governmentId: companies.governmentId })
+      .from(companies)
+      .where(eq(companies.id, companyId))
+      .then((rows) => rows[0] ?? null);
+    if (!company?.governmentId) return c.json({ error: "Company has no government" }, 422);
+
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
     await db.insert(costEvents).values({
       id,
       companyId,
+      governmentId: company.governmentId,
       agentId: body.agentId,
       issueId: body.issueId ?? null,
       projectId: body.projectId ?? null,
@@ -78,6 +87,12 @@ export function costCompanyRoutes() {
     });
 
     const [event] = await db.select().from(costEvents).where(eq(costEvents.id, id));
+
+    await enforceBudgetHardStop(db, {
+      companyId,
+      agentId: body.agentId ?? null,
+      projectId: body.projectId ?? null,
+    });
 
     const actorInfo = getActorInfo(c);
     await logActivity(db, {
@@ -101,17 +116,37 @@ export function costCompanyRoutes() {
     const db = c.get("db");
     const body = await c.req.json();
 
+    const company = await db
+      .select({ governmentId: companies.governmentId })
+      .from(companies)
+      .where(eq(companies.id, companyId))
+      .then((rows) => rows[0] ?? null);
+    if (!company?.governmentId) return c.json({ error: "Company has no government" }, 422);
+
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
     await db.insert(financeEvents).values({
+      ...body,
       id,
       companyId,
-      ...body,
+      governmentId: company.governmentId,
       occurredAt: body.occurredAt ?? now,
       createdAt: now,
     });
 
     const [event] = await db.select().from(financeEvents).where(eq(financeEvents.id, id));
+    const actorInfo = getActorInfo(c);
+    await logActivity(db, {
+      companyId,
+      actorType: actorInfo.actorType,
+      actorId: actorInfo.actorId,
+      agentId: actorInfo.agentId,
+      runId: actorInfo.runId,
+      action: "finance.reported",
+      entityType: "finance_event",
+      entityId: event.id,
+      details: { amountCents: event.amountCents, kind: event.eventKind },
+    });
     return c.json(event, 201);
   });
 
@@ -425,7 +460,10 @@ export function costCompanyRoutes() {
     const companyId = c.req.param("companyId")!;
     assertBoard(c);
     assertCompanyAccess(c, companyId);
-    return c.json([]);
+    return c.json({
+      error: "Quota windows are not available on the Workers runtime",
+      availability: "selfhost-only",
+    }, 501);
   });
 
   app.get("/companies/:companyId/budgets/overview", async (c) => {
@@ -445,15 +483,65 @@ export function costCompanyRoutes() {
       .where(and(eq(budgetIncidents.companyId, companyId), eq(budgetIncidents.status, "open")))
       .then((rows) => Number(rows[0]?.count ?? 0));
 
+    const overview = await listBudgetOverview(db, companyId);
+    const pausedProjectCount = await db
+      .select({ count: sql<number>`count(*)` })
+      .from(projects)
+      .where(and(eq(projects.companyId, companyId), sql`${projects.pausedAt} is not null`))
+      .then((rows) => Number(rows[0]?.count ?? 0));
+
     return c.json({
       companyId,
-      policies: [],
-      activeIncidents: [],
+      policies: overview.policies,
+      activeIncidents: overview.activeIncidents,
       pendingApprovalCount: 0,
       pausedAgentCount,
-      pausedProjectCount: 0,
+      pausedProjectCount,
       openIncidentCount,
     });
+  });
+
+  app.post("/companies/:companyId/budgets/policies", async (c) => {
+    assertBoard(c);
+    const companyId = c.req.param("companyId")!;
+    assertCompanyAccess(c, companyId);
+    const db = c.get("db");
+    const body = await c.req.json();
+    const scopeType = body.scopeType;
+    if (scopeType !== "company" && scopeType !== "agent" && scopeType !== "project") {
+      throw badRequest("scopeType must be company, agent, or project");
+    }
+    if (typeof body.scopeId !== "string" || body.scopeId.length === 0) {
+      throw badRequest("scopeId is required");
+    }
+    if (typeof body.amount !== "number" || body.amount < 0) {
+      throw badRequest("amount must be a non-negative number");
+    }
+    if (scopeType === "company" && body.scopeId !== companyId) {
+      throw badRequest("company scopeId must match the company");
+    }
+    const actor = getActorInfo(c);
+    const policy = await upsertBudgetPolicy(db, {
+      companyId,
+      scopeType,
+      scopeId: body.scopeId,
+      amount: body.amount,
+      metric: body.metric,
+      windowKind: body.windowKind,
+      warnPercent: body.warnPercent,
+      hardStopEnabled: body.hardStopEnabled,
+      actorUserId: actor.actorId,
+    });
+    await logActivity(db, {
+      companyId,
+      actorType: actor.actorType,
+      actorId: actor.actorId,
+      action: "budget.policy_upserted",
+      entityType: "budget_policy",
+      entityId: policy.id,
+      details: { scopeType, scopeId: body.scopeId, amount: body.amount },
+    });
+    return c.json(policy, 201);
   });
 
   app.patch("/companies/:companyId/budgets", async (c) => {

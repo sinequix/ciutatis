@@ -97,6 +97,22 @@ export function companyPortabilityService(_db: Db): CompanyPortabilityService {
   return {
     async exportCompany() {
       throw new Error("Company portability not available in Ciutatis");
+    },
+    async importCompany() {
+      throw new Error("Company portability not available in Ciutatis");
+    },
+    async previewImport() {
+      throw new Error("Company portability not available in Ciutatis");
+    },
+    async exportBundle() {
+      throw new Error("Company portability not available in Ciutatis");
+    },
+    async importBundle() {
+      throw new Error("Company portability not available in Ciutatis");
+    },
+  };
+}
+
 const DEFAULT_INCLUDE: CompanyPortabilityInclude = {
   company: true,
   agents: true,
@@ -806,6 +822,7 @@ function normalizeRoutineTriggerExtension(value: unknown): CompanyPortabilityIss
   if (!isPlainRecord(value)) return null;
   const kind = asString(value.kind);
   if (!kind) return null;
+  return {
     kind,
     label: asString(value.label),
     enabled: asBoolean(value.enabled) ?? true,
@@ -829,6 +846,7 @@ function normalizeRoutineVariableExtension(value: unknown): RoutineVariable | nu
     typeof value.defaultValue === "string" || typeof value.defaultValue === "number" || typeof value.defaultValue === "boolean"
       ? value.defaultValue
       : null;
+  return {
     name,
     label: asString(value.label),
     type: type as RoutineVariable["type"],
@@ -860,6 +878,7 @@ function normalizeRoutineExtension(value: unknown): CompanyPortabilityIssueRouti
 }
 
 function buildRoutineManifestFromLiveRoutine(routine: RoutineLike): CompanyPortabilityIssueRoutineManifestEntry {
+  return {
     concurrencyPolicy: routine.concurrencyPolicy,
     catchUpPolicy: routine.catchUpPolicy,
     variables: routine.variables,
@@ -922,6 +941,7 @@ function normalizePortableProjectWorkspaceExtension(
   if (!isPlainRecord(value)) return null;
   const normalizedKey = normalizeAgentUrlKey(workspaceKey) ?? workspaceKey.trim();
   if (!normalizedKey) return null;
+  return {
     key: normalizedKey,
     name: asString(value.name) ?? normalizedKey,
     sourceType: asString(value.sourceType),
@@ -1046,6 +1066,7 @@ async function inferPortableWorkspaceGitMetadata(workspace: NonNullable<ProjectL
     defaultRef = null;
   }
 
+  return {
     repoUrl,
     repoRef,
     defaultRef,
@@ -1149,6 +1170,7 @@ async function buildPortableProjectWorkspaces(
     manifestWorkspaceByKey.set(workspaceKey, manifestWorkspace);
   }
 
+  return {
     extension: Object.keys(exportedWorkspaces).length > 0 ? exportedWorkspaces : undefined,
     manifest: manifestWorkspaces,
     workspaceKeyById,
@@ -1340,6 +1362,7 @@ function buildLegacyRoutineTriggerFromRecurrence(
     return { trigger: null, warnings, errors };
   }
 
+  return {
     trigger: {
       kind: "schedule",
       label: "Migrated legacy recurrence",
@@ -1463,6 +1486,7 @@ function uniqueProjectName(baseName: string, existingProjectSlugs: Set<string>) 
 }
 
 function normalizeInclude(input?: Partial<CompanyPortabilityInclude>): CompanyPortabilityInclude {
+  return {
     company: input?.company ?? DEFAULT_INCLUDE.company,
     agents: input?.agents ?? DEFAULT_INCLUDE.agents,
     projects: input?.projects ?? DEFAULT_INCLUDE.projects,
@@ -1532,6 +1556,7 @@ function portableFileToBuffer(entry: CompanyPortabilityFileEntry, filePath: stri
 }
 
 function bufferToPortableBinaryFile(buffer: Buffer, contentType: string | null): CompanyPortabilityFileEntry {
+  return {
     encoding: "base64",
     data: buffer.toString("base64"),
     contentType,
@@ -1770,14 +1795,6 @@ function extractPortableEnvInputs(
       agentSlug,
       projectSlug: null,
     },
-    async importCompany() {
-      throw new Error("Company portability not available in Ciutatis");
-    },
-    async previewImport() {
-      throw new Error("Company portability not available in Ciutatis");
-    },
-    async exportBundle() {
-      throw new Error("Company portability not available in Ciutatis");
     envValue,
     warnings,
   );
@@ -2359,6 +2376,7 @@ async function fetchJson<T>(url: string): Promise<T> {
   const response = await ghFetch(url, {
     headers: {
       accept: "application/vnd.github+json",
+    },
   });
   if (!response.ok) {
     throw unprocessable(`Failed to fetch ${url}: ${response.status}`);
@@ -2608,9 +2626,6 @@ function buildManifestFromPackageFiles(
       projects: projectPaths.length > 0,
       issues: taskPaths.length > 0,
       skills: skillPaths.length > 0,
-    },
-    async importBundle() {
-      throw new Error("Company portability not available in Ciutatis");
     },
   };
 }

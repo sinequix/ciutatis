@@ -2,12 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { LiveEvent } from "@paperclipai/shared";
 import { heartbeatsApi, type LiveRunForIssue } from "../../api/heartbeats";
 import { buildTranscript, getUIAdapter, type RunLogChunk, type TranscriptEntry } from "../../adapters";
-import { ApiError } from "../../api/client";
-import { instanceSettingsApi } from "../../api/instanceSettings";
-import { heartbeatsApi } from "../../api/heartbeats";
-import { buildTranscript, getUIAdapter, onAdapterChange, type RunLogChunk, type TranscriptEntry } from "../../adapters";
-import { queryKeys } from "../../lib/queryKeys";
-import { buildSameOriginWebSocketUrl } from "../../lib/websocket-url";
 
 const LOG_POLL_INTERVAL_MS = 2000;
 const LOG_READ_LIMIT_BYTES = 256_000;
@@ -23,28 +17,7 @@ function readString(value: unknown): string | null {
 }
 
 function isTerminalStatus(status: string): boolean {
-  return status === "failed" || status === "timed_out" || status === "cancelled" || status === "interrupted" || status === "succeeded";
-}
-
-function runKnownLogBytes(run: RunTranscriptSource): number | null {
-  const bytes = run.status === "queued"
-    ? run.logBytes
-    : run.lastOutputBytes ?? run.logBytes;
-  return typeof bytes === "number" && Number.isFinite(bytes) && bytes > 0 ? bytes : null;
-}
-
-export function resolveInitialLogOffset(run: RunTranscriptSource, limitBytes: number): number {
-  const knownBytes = runKnownLogBytes(run);
-  if (knownBytes === null) return 0;
-  return Math.max(0, knownBytes - Math.max(0, limitBytes));
-}
-
-function readChunkSeq(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
-}
-
-function isStructuredStreamingTextDelta(chunk: string) {
-  return /"type"\s*:\s*"(?:acpx\.text_delta|text)"/.test(chunk);
+  return status === "failed" || status === "timed_out" || status === "cancelled" || status === "succeeded";
 }
 
 function parsePersistedLogContent(
@@ -64,7 +37,7 @@ function parsePersistedLogContent(
     const trimmed = line.trim();
     if (!trimmed) continue;
     try {
-      const raw = JSON.parse(trimmed) as { ts?: unknown; stream?: unknown; chunk?: unknown; seq?: unknown };
+      const raw = JSON.parse(trimmed) as { ts?: unknown; stream?: unknown; chunk?: unknown };
       const stream = raw.stream === "stderr" || raw.stream === "system" ? raw.stream : "stdout";
       const chunk = typeof raw.chunk === "string" ? raw.chunk : "";
       const ts = typeof raw.ts === "string" ? raw.ts : new Date().toISOString();
@@ -73,7 +46,6 @@ function parsePersistedLogContent(
         ts,
         stream,
         chunk,
-        seq: readChunkSeq(raw.seq),
         dedupeKey: `log:${runId}:${ts}:${stream}:${chunk}`,
       });
     } catch {
@@ -91,10 +63,6 @@ export function useLiveRunTranscripts({
 }: UseLiveRunTranscriptsOptions) {
   const [chunksByRun, setChunksByRun] = useState<Map<string, RunLogChunk[]>>(new Map());
   const seenChunkKeysRef = useRef(new Set<string>());
-  // Highest sequenced chunk trimmed out of a run's retained window; older
-  // records re-delivered by the other transport are dropped instead of being
-  // re-inserted ahead of newer output.
-  const trimmedSeqFloorByRunRef = useRef(new Map<string, number>());
   const pendingLogRowsByRunRef = useRef(new Map<string, string>());
   const logOffsetByRunRef = useRef(new Map<string, number>());
 
@@ -116,44 +84,8 @@ export function useLiveRunTranscripts({
       let changed = false;
 
       for (const chunk of chunks) {
-        // Sequenced log chunks (persisted rows and websocket log payloads)
-        // dedupe and order by the server-assigned monotonic seq. Identical
-        // token deltas from ACP-style adapters often share the same
-        // millisecond ts and chunk text, so content-based keys drop real
-        // output; seq keeps every record and restores emit order when the
-        // websocket and the poller interleave.
-        if (typeof chunk.seq === "number") {
-          const seqFloor = trimmedSeqFloorByRunRef.current.get(runId) ?? 0;
-          if (chunk.seq <= seqFloor) continue;
-          const duplicateAt = existing.findIndex((item) => item.seq === chunk.seq);
-          if (duplicateAt !== -1) {
-            // Same record arrived via the other delivery path. Prefer the
-            // longer payload: websocket chunks may be tail-truncated while
-            // the persisted row is complete.
-            if (chunk.chunk.length > existing[duplicateAt]!.chunk.length) {
-              existing[duplicateAt] = { ts: chunk.ts, stream: chunk.stream, chunk: chunk.chunk, seq: chunk.seq };
-              changed = true;
-            }
-            continue;
-          }
-          // Insert in seq order relative to the trailing sequenced chunks so
-          // late-arriving records from the slower delivery path land where
-          // they were emitted. Unsequenced chunks act as an ordering barrier.
-          let insertAt = existing.length;
-          while (insertAt > 0) {
-            const prior = existing[insertAt - 1]!;
-            if (typeof prior.seq !== "number" || prior.seq < chunk.seq) break;
-            insertAt -= 1;
-          }
-          existing.splice(insertAt, 0, { ts: chunk.ts, stream: chunk.stream, chunk: chunk.chunk, seq: chunk.seq });
-          changed = true;
-          continue;
-        }
-
-        if (!isStructuredStreamingTextDelta(chunk.chunk)) {
-          if (seenChunkKeysRef.current.has(chunk.dedupeKey)) continue;
-          seenChunkKeysRef.current.add(chunk.dedupeKey);
-        }
+        if (seenChunkKeysRef.current.has(chunk.dedupeKey)) continue;
+        seenChunkKeysRef.current.add(chunk.dedupeKey);
         existing.push({ ts: chunk.ts, stream: chunk.stream, chunk: chunk.chunk });
         changed = true;
       }
@@ -162,15 +94,7 @@ export function useLiveRunTranscripts({
       if (seenChunkKeysRef.current.size > 12000) {
         seenChunkKeysRef.current.clear();
       }
-      if (existing.length > maxChunksPerRun) {
-        const trimmed = existing.splice(0, existing.length - maxChunksPerRun);
-        let seqFloor = trimmedSeqFloorByRunRef.current.get(runId) ?? 0;
-        for (const item of trimmed) {
-          if (typeof item.seq === "number" && item.seq > seqFloor) seqFloor = item.seq;
-        }
-        if (seqFloor > 0) trimmedSeqFloorByRunRef.current.set(runId, seqFloor);
-      }
-      next.set(runId, existing);
+      next.set(runId, existing.slice(-maxChunksPerRun));
       return next;
     });
   };
@@ -199,22 +123,6 @@ export function useLiveRunTranscripts({
       }
     }
   }, [runs]);
-    for (const runId of trimmedSeqFloorByRunRef.current.keys()) {
-      if (!knownRunIds.has(runId)) {
-        trimmedSeqFloorByRunRef.current.delete(runId);
-      }
-    }
-    for (const runId of missingTerminalLogRunIdsRef.current.keys()) {
-      if (!knownRunIds.has(runId)) {
-        missingTerminalLogRunIdsRef.current.delete(runId);
-      }
-    }
-    for (const runId of transcriptCacheRef.current.keys()) {
-      if (!knownRunIds.has(runId)) {
-        transcriptCacheRef.current.delete(runId);
-      }
-    }
-  }, [normalizedRuns]);
 
   useEffect(() => {
     if (runs.length === 0) return;
@@ -270,9 +178,8 @@ export function useLiveRunTranscripts({
 
     const connect = () => {
       if (closed) return;
-      const url = buildSameOriginWebSocketUrl(
-        `/api/companies/${encodeURIComponent(companyId)}/events/ws`,
-      );
+      const protocol = window.location.protocol === "https:" ? "wss" : "ws";
+      const url = `${protocol}://${window.location.host}/api/companies/${encodeURIComponent(companyId)}/events/ws`;
       socket = new WebSocket(url);
 
       socket.onmessage = (message) => {
@@ -306,7 +213,6 @@ export function useLiveRunTranscripts({
             ts,
             stream,
             chunk,
-            seq: readChunkSeq(payload["seq"]),
             dedupeKey: `log:${runId}:${ts}:${stream}:${chunk}`,
           }]);
           return;

@@ -92,6 +92,7 @@ export {
 // Plugin definition and lifecycle types
 export type {
   PluginDefinition,
+  CiutatisPlugin,
   PaperclipPlugin,
   PluginHealthDiagnostics,
   PluginConfigValidationResult,

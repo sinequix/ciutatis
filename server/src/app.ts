@@ -25,7 +25,9 @@ import { executionWorkspaceRoutes } from "./routes/execution-workspaces.js";
 import { caseRoutes } from "./routes/cases.js";
 import { fileResourceRoutes } from "./routes/file-resources.js";
 import { pipelineRoutes } from "./routes/pipelines.js";
-import { goalRoutes } from "./routes/goals.js";
+import { objectiveRoutes } from "./routes/objectives.js";
+import { governmentRoutes } from "./routes/governments.js";
+import { usageDailyRoutes } from "./routes/usage-daily.js";
 import { boardChatRoutes } from "./routes/board-chat.js";
 import { approvalRoutes } from "./routes/approvals.js";
 import { secretRoutes } from "./routes/secrets.js";
@@ -269,7 +271,6 @@ export async function createApp(
       );
     });
   }
-  api.use("/companies", companyRoutes(db));
   api.use(agentRoutes(db, { pluginWorkerManager: workerManager }));
   api.use(assetRoutes(db, opts.storageService));
   api.use(projectRoutes(db));
@@ -279,6 +280,7 @@ export async function createApp(
   api.use(executionWorkspaceRoutes(db));
   api.use(openApiRoutes());
   api.use("/companies", companyRoutes(db, opts.storageService));
+  api.use("/institutions", companyRoutes(db, opts.storageService));
   api.use(llmRoutes(db));
   api.use(companySkillRoutes(db));
   api.use(builtInAgentRoutes(db));
@@ -292,7 +294,9 @@ export async function createApp(
   api.use(routineRoutes(db, { pluginWorkerManager: workerManager }));
   api.use(pipelineRoutes(db));
   api.use(executionWorkspaceRoutes(db, { pluginWorkerManager: workerManager }));
-  api.use(goalRoutes(db));
+  api.use(objectiveRoutes(db));
+  api.use(governmentRoutes(db));
+  api.use(usageDailyRoutes(db));
   api.use(boardChatRoutes(db, { deploymentMode: opts.deploymentMode }));
   api.use(approvalRoutes(db, { pluginWorkerManager: workerManager }));
   api.use(secretRoutes(db));

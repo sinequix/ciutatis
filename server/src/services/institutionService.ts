@@ -1,7 +1,8 @@
-import { and, count, eq, gte, inArray, lt, sql } from "drizzle-orm";
+import { and, count, eq, gte, inArray, isNull, lt, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import {
   companies,
+  governments,
   companyLogos,
   assets,
   agents,
@@ -129,7 +130,9 @@ export function companyService(db: Db) {
       && error !== null
       && "code" in error
       && (error as { code?: string }).code === "23505"
-      && constraint === "companies_issue_prefix_idx";
+      && (constraint === "companies_issue_prefix_idx"
+        || constraint === "companies_government_issue_prefix_idx"
+        || constraint === "companies_government_slug_idx");
   }
 
   async function createCompanyWithUniquePrefix(data: typeof companies.$inferInsert) {
@@ -140,7 +143,11 @@ export function companyService(db: Db) {
       try {
         const rows = await db
           .insert(companies)
-          .values({ ...data, issuePrefix: candidate })
+          .values({
+            ...data,
+            issuePrefix: candidate,
+            slug: data.slug ?? candidate.toLowerCase(),
+          })
           .returning();
         return rows[0];
       } catch (error) {
@@ -168,7 +175,30 @@ export function companyService(db: Db) {
     },
 
     create: async (data: typeof companies.$inferInsert) => {
-      const created = await createCompanyWithUniquePrefix(data);
+      let governmentId = data.governmentId;
+      if (!governmentId) {
+        const [government] = await db
+          .insert(governments)
+          .values({
+            name: data.name,
+            countryCode: "XX",
+            jurisdictionType: "self_host",
+            status: "active",
+            enrollmentStatus: "active",
+            enrolledAt: new Date(),
+          })
+          .returning();
+        governmentId = government.id;
+      }
+      const created = await createCompanyWithUniquePrefix({
+        ...data,
+        governmentId,
+        kind: data.kind ?? "institution",
+      });
+      await db
+        .update(governments)
+        .set({ primaryInstitutionId: created.id, updatedAt: new Date() })
+        .where(and(eq(governments.id, governmentId), isNull(governments.primaryInstitutionId)));
       await environmentsSvc.ensureLocalEnvironment(created.id);
       const row = await getCompanyQuery(db)
         .where(eq(companies.id, created.id))

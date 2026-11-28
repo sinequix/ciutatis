@@ -20,6 +20,7 @@ import {
   type AgentDesiredSkillEntry,
   type AgentSkillSnapshot,
   type InstanceSchedulerHeartbeatAgent,
+  type PermissionKey,
   upsertAgentInstructionsFileSchema,
   updateAgentInstructionsBundleSchema,
   updateAgentPermissionsSchema,
@@ -54,7 +55,8 @@ import {
   workspaceOperationService,
 } from "../services/index.js";
 import { conflict, forbidden, HttpError, notFound, unprocessable } from "../errors.js";
-import { assertBoard, assertCompanyAccess, assertInstanceAdmin, getActorInfo } from "./authz.js";
+import { assertAgentCapacity } from "../services/entitlements.js";
+import { assertBoard, assertCompanyAccess, assertCompanyPermission, assertInstanceAdmin, getActorInfo } from "./authz.js";
 import {
   assertNoAgentHostWorkspaceCommandMutation,
   collectAgentAdapterWorkspaceCommandPaths,
@@ -751,16 +753,19 @@ export function agentRoutes(
     );
   }
 
-  async function assertCanCreateAgentsForCompany(req: Request, companyId: string) {
-    assertCompanyAccess(req, companyId);
-    const decision = await access.decide({
-      actor: req.actor,
-      action: "agents:create",
-      resource: { type: "company", companyId },
-    });
-    if (!decision.allowed) {
-      throw forbidden(decision.explanation, authorizationDeniedDetails(decision));
+  async function requireAgentPermission(req: Request, res: Response, id: string, permissionKey: PermissionKey) {
+    const agent = await svc.getById(id);
+    if (!agent) {
+      res.status(404).json({ error: "Agent not found" });
+      return null;
     }
+    await assertCompanyPermission(req, agent.companyId, permissionKey);
+    return agent;
+  }
+
+  async function assertCanCreateAgentsForCompany(req: Request, companyId: string) {
+    await assertCompanyPermission(req, companyId, "agents:create");
+    await assertAgentCapacity(db, companyId);
     if (req.actor.type !== "agent") return null;
     const actorAgent = req.actor.agentId ? await svc.getById(req.actor.agentId) : null;
     if (!actorAgent || actorAgent.companyId !== companyId) {
@@ -814,7 +819,7 @@ export function agentRoutes(
     }
     assertCompanyAccess(req, agent.companyId);
     if (req.actor.type === "board") {
-      await assertBoardCanManageAgentsForCompany(req, agent.companyId);
+      await assertCompanyPermission(req, agent.companyId, "institutions:read");
     }
     return agent;
   }
@@ -2307,7 +2312,7 @@ export function agentRoutes(
       res.status(404).json({ error: "Agent not found" });
       return;
     }
-    await assertBoardCanManageAgentsForCompany(req, agent.companyId);
+    await assertCompanyPermission(req, agent.companyId, "institutions:read");
     assertCompanyAccess(req, agent.companyId);
 
     const state = await heartbeat.getRuntimeState(id);
@@ -2322,7 +2327,7 @@ export function agentRoutes(
       res.status(404).json({ error: "Agent not found" });
       return;
     }
-    await assertBoardCanManageAgentsForCompany(req, agent.companyId);
+    await assertCompanyPermission(req, agent.companyId, "institutions:read");
     assertCompanyAccess(req, agent.companyId);
 
     const sessions = await heartbeat.listTaskSessions(id);
@@ -2342,7 +2347,7 @@ export function agentRoutes(
       res.status(404).json({ error: "Agent not found" });
       return;
     }
-    await assertBoardCanManageAgentsForCompany(req, agent.companyId);
+    await assertCompanyPermission(req, agent.companyId, "agents:update");
     assertCompanyAccess(req, agent.companyId);
 
     const taskKey =
@@ -2975,7 +2980,7 @@ export function agentRoutes(
       res.status(404).json({ error: "Agent not found" });
       return;
     }
-    assertCompanyAccess(req, existing.companyId);
+    await assertCompanyPermission(req, existing.companyId, "agents:update");
 
     if (hasOwn(req.body as object, "permissions")) {
       res.status(422).json({ error: "Use /api/agents/:id/permissions for permission changes" });
@@ -3128,7 +3133,7 @@ export function agentRoutes(
   router.post("/agents/:id/pause", async (req, res) => {
     assertBoard(req);
     const id = req.params.id as string;
-    if (!(await getAccessibleAgent(req, res, id))) {
+    if (!(await requireAgentPermission(req, res, id, "agents:pause"))) {
       return;
     }
     const agent = await svc.pause(id);
@@ -3154,7 +3159,7 @@ export function agentRoutes(
   router.post("/agents/:id/resume", async (req, res) => {
     assertBoard(req);
     const id = req.params.id as string;
-    const existing = await getAccessibleAgent(req, res, id);
+    const existing = await requireAgentPermission(req, res, id, "agents:pause");
     if (!existing) {
       return;
     }
@@ -3185,7 +3190,7 @@ export function agentRoutes(
   router.post("/agents/:id/clear-error", async (req, res) => {
     assertBoard(req);
     const id = req.params.id as string;
-    const existing = await getAccessibleAgent(req, res, id);
+    const existing = await requireAgentPermission(req, res, id, "agents:pause");
     if (!existing) {
       return;
     }
@@ -3217,7 +3222,7 @@ export function agentRoutes(
   router.post("/agents/:id/approve", async (req, res) => {
     assertBoard(req);
     const id = req.params.id as string;
-    const existing = await getAccessibleAgent(req, res, id);
+    const existing = await requireAgentPermission(req, res, id, "agents:create");
     if (!existing) {
       return;
     }
@@ -3271,7 +3276,7 @@ export function agentRoutes(
   router.post("/agents/:id/terminate", async (req, res) => {
     assertBoard(req);
     const id = req.params.id as string;
-    const existing = await getAccessibleAgent(req, res, id);
+    const existing = await requireAgentPermission(req, res, id, "agents:terminate");
     if (!existing) {
       return;
     }
@@ -3341,7 +3346,7 @@ export function agentRoutes(
   router.delete("/agents/:id", async (req, res) => {
     assertBoard(req);
     const id = req.params.id as string;
-    if (!(await getAccessibleAgent(req, res, id))) {
+    if (!(await requireAgentPermission(req, res, id, "agents:terminate"))) {
       return;
     }
     const agent = await svc.remove(id);
@@ -3365,7 +3370,7 @@ export function agentRoutes(
   router.get("/agents/:id/keys", async (req, res) => {
     assertBoard(req);
     const id = req.params.id as string;
-    const agent = await getAccessibleAgent(req, res, id);
+    const agent = await requireAgentPermission(req, res, id, "agents:keys.manage");
     if (!agent) {
       return;
     }
@@ -3376,7 +3381,7 @@ export function agentRoutes(
   router.post("/agents/:id/keys", validate(createAgentKeySchema), async (req, res) => {
     assertBoard(req);
     const id = req.params.id as string;
-    const agent = await getAccessibleAgent(req, res, id);
+    const agent = await requireAgentPermission(req, res, id, "agents:keys.manage");
     if (!agent) {
       return;
     }
@@ -3406,7 +3411,7 @@ export function agentRoutes(
     assertBoard(req);
     const id = req.params.id as string;
     const keyId = req.params.keyId as string;
-    const agent = await getAccessibleAgent(req, res, id);
+    const agent = await requireAgentPermission(req, res, id, "agents:keys.manage");
     if (!agent) {
       return;
     }
@@ -3461,15 +3466,10 @@ export function agentRoutes(
       res.status(404).json({ error: "Agent not found" });
       return;
     }
-    assertCompanyAccess(req, agent.companyId);
-
-    if (req.actor.type === "agent") {
-      if (req.actor.agentId !== id) {
-        res.status(403).json({ error: "Agent can only invoke itself" });
-        return;
-      }
-    } else {
-      await assertBoardCanManageAgentsForCompany(req, agent.companyId);
+    await assertCompanyPermission(req, agent.companyId, "agents:invoke");
+    if (req.actor.type === "agent" && req.actor.agentId !== id) {
+      res.status(403).json({ error: "Agent can only invoke itself" });
+      return;
     }
     if (agent.orgChainHealth?.status === "invalid_org_chain") {
       res.status(409).json({
@@ -3535,15 +3535,10 @@ export function agentRoutes(
       res.status(404).json({ error: "Agent not found" });
       return;
     }
-    assertCompanyAccess(req, agent.companyId);
-
-    if (req.actor.type === "agent") {
-      if (req.actor.agentId !== id) {
-        res.status(403).json({ error: "Agent can only invoke itself" });
-        return;
-      }
-    } else {
-      await assertBoardCanManageAgentsForCompany(req, agent.companyId);
+    await assertCompanyPermission(req, agent.companyId, "agents:invoke");
+    if (req.actor.type === "agent" && req.actor.agentId !== id) {
+      res.status(403).json({ error: "Agent can only invoke itself" });
+      return;
     }
     if (agent.orgChainHealth?.status === "invalid_org_chain") {
       res.status(409).json({
@@ -3613,7 +3608,7 @@ export function agentRoutes(
       res.status(404).json({ error: "Agent not found" });
       return;
     }
-    await assertBoardCanManageAgentsForCompany(req, agent.companyId);
+    await assertCompanyPermission(req, agent.companyId, "agents:update");
     assertCompanyAccess(req, agent.companyId);
     if (agent.adapterType !== "claude_local") {
       res.status(400).json({ error: "Login is only supported for claude_local agents" });

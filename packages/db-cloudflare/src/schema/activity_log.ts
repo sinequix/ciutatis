@@ -2,12 +2,14 @@ import { sqliteTable, text, index } from "drizzle-orm/sqlite-core";
 import { companies } from "./companies.js";
 import { agents } from "./agents.js";
 import { heartbeatRuns } from "./heartbeat_runs.js";
+import { governments } from "./governments.js";
 
 export const activityLog = sqliteTable(
   "activity_log",
   {
     id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
     companyId: text("company_id").notNull().references(() => companies.id),
+    governmentId: text("government_id").notNull().references(() => governments.id),
     actorType: text("actor_type").notNull().default("system"),
     actorId: text("actor_id").notNull(),
     action: text("action").notNull(),

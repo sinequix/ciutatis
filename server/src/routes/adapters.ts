@@ -51,7 +51,6 @@ function adapterPayload(type: string) {
   };
 }
 
-export function adapterRoutes(): Router {
 interface AdapterCapabilities {
   supportsInstructionsBundle: boolean;
   supportsSkills: boolean;
@@ -59,6 +58,8 @@ interface AdapterCapabilities {
   requiresMaterializedRuntimeSkills: boolean;
   supportsModelProfiles: boolean;
   supportsAcp: boolean;
+}
+
 interface AdapterInfo {
   type: string;
   label: string;
@@ -75,6 +76,8 @@ interface AdapterInfo {
   version?: string;
   packageName?: string;
   isLocalPath?: boolean;
+}
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -85,6 +88,8 @@ function resolveAdapterPackageDir(record: AdapterPluginRecord): string {
   return record.localPath
     ? path.resolve(record.localPath)
     : path.resolve(getAdapterPluginsDir(), "node_modules", record.packageName);
+}
+
 /**
  * Read `version` from the adapter's package.json on disk.
  * This is the source of truth for what is actually installed (npm or local path).
@@ -98,15 +103,22 @@ function readAdapterPackageVersionFromDisk(record: AdapterPluginRecord): string 
   } catch {
     return undefined;
   }
+}
+
 function buildAdapterCapabilities(adapter: ServerAdapterModule): AdapterCapabilities {
+  return {
     supportsInstructionsBundle: adapter.supportsInstructionsBundle ?? false,
     supportsSkills: Boolean(adapter.listSkills || adapter.syncSkills),
     supportsLocalAgentJwt: adapter.supportsLocalAgentJwt ?? false,
     requiresMaterializedRuntimeSkills: adapter.requiresMaterializedRuntimeSkills ?? false,
     supportsModelProfiles: Boolean(adapter.modelProfiles?.length || adapter.listModelProfiles),
     supportsAcp: Boolean(adapter.acp),
+  };
+}
+
 function buildAdapterInfo(adapter: ServerAdapterModule, externalRecord: AdapterPluginRecord | undefined, disabledSet: Set<string>): AdapterInfo {
   const fromDisk = externalRecord ? readAdapterPackageVersionFromDisk(externalRecord) : undefined;
+  return {
     type: adapter.type,
     label: adapter.type, // ServerAdapterModule doesn't have a separate "label" field; type serves as label
     source: externalRecord ? "external" : "builtin",
@@ -121,6 +133,9 @@ function buildAdapterInfo(adapter: ServerAdapterModule, externalRecord: AdapterP
     version: fromDisk ?? externalRecord?.version,
     packageName: externalRecord?.packageName,
     isLocalPath: externalRecord?.localPath ? true : undefined,
+  };
+}
+
 /**
  * Normalize a local path that may be a Windows path into a WSL-compatible path.
  *
@@ -143,6 +158,8 @@ async function normalizeLocalPath(rawPath: string): Promise<string> {
     }
   }
   return rawPath;
+}
+
 /**
  * Register an external adapter module into the server registry via the
  * hot-install path, resolving `sessionManagement` identically to how the
@@ -155,6 +172,8 @@ async function normalizeLocalPath(rawPath: string): Promise<string> {
  */
 function registerWithSessionManagement(adapter: ServerAdapterModule): void {
   registerServerAdapter(resolveExternalAdapterRegistration(adapter));
+}
+
 // ---------------------------------------------------------------------------
 // Router
 // ---------------------------------------------------------------------------
@@ -184,7 +203,7 @@ export function adapterRoutes() {
     res.status(201).json(adapterPayload(adapter.type));
   });
 
-  router.patch("/adapters/:type", (req, res) => {
+  router.patch("/adapters/:type", async (req, res) => {
     const { packageName, isLocalPath = false, version } = req.body as AdapterInstallRequest;
     if (!packageName || typeof packageName !== "string") {
       res.status(400).json({ error: "packageName is required and must be a string." });
@@ -288,6 +307,8 @@ export function adapterRoutes() {
         res.status(500).json({ error: `Failed to install adapter: ${message}` });
       }
     }
+  });
+
   router.get("/adapters/:type", async (req, res) => {
     assertBoardOrgAccess(req);
     const adapterType = req.params.type;
@@ -299,6 +320,8 @@ export function adapterRoutes() {
     const externalRecord = getAdapterPluginByType(adapterType);
     const disabledSet = new Set(getDisabledAdapterTypes());
     res.json(buildAdapterInfo(adapter, externalRecord, disabledSet));
+  });
+
   /**
    * PATCH /api/adapters/:type
    *
@@ -321,7 +344,7 @@ export function adapterRoutes() {
     res.json(adapterPayload(type));
   });
 
-  router.delete("/adapters/:type", (req, res) => {
+  router.delete("/adapters/:type", async (req, res) => {
     assertInstanceAdmin(req);
     const type = req.params.type as string;
     unregisterServerAdapter(type);

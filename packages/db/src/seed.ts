@@ -1,5 +1,5 @@
 import { createDb } from "./client.js";
-import { companies, agents, goals, projects, issues } from "./schema/index.js";
+import { companies, agents, goals, projects, issues, governments } from "./schema/index.js";
 
 const url = process.env.DATABASE_URL;
 if (!url) throw new Error("DATABASE_URL is required");
@@ -8,6 +8,17 @@ const db = createDb(url);
 
 console.log("Seeding database...");
 
+const [government] = await db
+  .insert(governments)
+  .values({
+    name: "Ciutatis Demo",
+    countryCode: "XX",
+    jurisdictionType: "municipality",
+    status: "active",
+    enrollmentStatus: "active",
+  })
+  .returning();
+
 const [company] = await db
   .insert(companies)
   .values({
@@ -15,6 +26,9 @@ const [company] = await db
     description: "A demo autonomous company",
     status: "active",
     budgetMonthlyCents: 50000,
+    governmentId: government!.id,
+    slug: "ciutatis-demo",
+    issuePrefix: "DEMO",
   })
   .returning();
 

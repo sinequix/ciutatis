@@ -1,6 +1,7 @@
 import { createDb, type Db } from "./client.js";
 import {
   institutions,
+  governments,
   instanceSettings,
   agents,
   agentApiKeys,
@@ -38,6 +39,19 @@ export async function seedCiutatisCompany(d1: D1Database) {
 export async function seedWithDb(db: Db) {
   const now = new Date().toISOString();
   const companyId = crypto.randomUUID();
+  const governmentId = crypto.randomUUID();
+
+  await db.insert(governments).values({
+    id: governmentId,
+    name: "Ciutatis",
+    countryCode: "XX",
+    jurisdictionType: "municipality",
+    status: "active",
+    enrollmentStatus: "active",
+    primaryInstitutionId: companyId,
+    createdAt: now,
+    updatedAt: now,
+  });
 
   const [company] = await db
     .insert(institutions)
@@ -50,6 +64,8 @@ export async function seedWithDb(db: Db) {
         "track objectives, and govern agent work.",
       status: "active",
       issuePrefix: "CIU",
+      slug: "ciutatis",
+      governmentId,
       issueCounter: 0,
       budgetMonthlyCents: 100_000,
       spentMonthlyCents: 0,

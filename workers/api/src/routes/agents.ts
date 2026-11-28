@@ -18,7 +18,7 @@ import {
 } from "@ciutatis/db-cloudflare";
 import { isUuidLike, normalizeAgentUrlKey } from "@paperclipai/shared";
 import type { AppContext, AppEnv } from "../lib/types.js";
-import { assertBoard, assertCompanyAccess, getActorInfo } from "../lib/authz.js";
+import { assertBoard, assertCompanyAccess, assertCompanyPermission, getActorInfo } from "../lib/authz.js";
 import { notFound, forbidden, conflict, unprocessable, badRequest } from "../lib/errors.js";
 import { logActivity } from "../lib/activity.js";
 import { hashToken } from "../lib/crypto.js";
@@ -228,7 +228,10 @@ export function agentRoutes() {
     if (type === "cloudflare_workers_ai") {
       return c.json(cloudflareWorkersAiModels);
     }
-    return c.json([]);
+    return c.json({
+      error: "Adapter model catalog is not available on the Workers runtime",
+      availability: "selfhost-only",
+    }, 501);
   });
 
   app.post("/companies/:companyId/adapters/:type/test-environment", async (c) => {
@@ -693,7 +696,7 @@ export function agentRoutes() {
   app.post("/companies/:companyId/agents", async (c) => {
     const db = c.get("db");
     const companyId = c.req.param("companyId")!;
-    assertCompanyAccess(c, companyId);
+    await assertCompanyPermission(c, companyId, "agents:create");
     const body = await c.req.json();
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
@@ -851,7 +854,7 @@ export function agentRoutes() {
     const id = c.req.param("id")!;
     const agent = await db.select().from(agents).where(eq(agents.id, id)).then((r: any[]) => r[0] ?? null);
     if (!agent) throw notFound("Agent not found");
-    assertCompanyAccess(c, agent.companyId);
+    await assertCompanyPermission(c, agent.companyId, "agents:pause");
     const now = new Date().toISOString();
     await db.update(agents).set({ status: "paused", updatedAt: now }).where(eq(agents.id, id));
     const actorInfo = getActorInfo(c);
@@ -875,7 +878,7 @@ export function agentRoutes() {
     const id = c.req.param("id")!;
     const agent = await db.select().from(agents).where(eq(agents.id, id)).then((r: any[]) => r[0] ?? null);
     if (!agent) throw notFound("Agent not found");
-    assertCompanyAccess(c, agent.companyId);
+    await assertCompanyPermission(c, agent.companyId, "agents:pause");
     const now = new Date().toISOString();
     await db.update(agents).set({ status: "idle", updatedAt: now }).where(eq(agents.id, id));
     const actorInfo = getActorInfo(c);
@@ -899,7 +902,7 @@ export function agentRoutes() {
     const id = c.req.param("id")!;
     const agent = await db.select().from(agents).where(eq(agents.id, id)).then((r: any[]) => r[0] ?? null);
     if (!agent) throw notFound("Agent not found");
-    assertCompanyAccess(c, agent.companyId);
+    await assertCompanyPermission(c, agent.companyId, "agents:terminate");
     const now = new Date().toISOString();
     await db.update(agents).set({ status: "terminated", updatedAt: now }).where(eq(agents.id, id));
     const actorInfo = getActorInfo(c);
@@ -923,7 +926,7 @@ export function agentRoutes() {
     const id = c.req.param("id")!;
     const agent = await db.select().from(agents).where(eq(agents.id, id)).then((r: any[]) => r[0] ?? null);
     if (!agent) throw notFound("Agent not found");
-    assertCompanyAccess(c, agent.companyId);
+    await assertCompanyPermission(c, agent.companyId, "agents:terminate");
     await db.delete(agents).where(eq(agents.id, id));
     const actorInfo = getActorInfo(c);
     await logActivity(db, {

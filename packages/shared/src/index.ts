@@ -1,3 +1,23 @@
+export {
+  USAGE_DAILY_CSV_COLUMNS,
+  usageDailyToCsv,
+  RUNTIME_AVAILABILITY,
+  type UsageDailyCsvColumn,
+  type UsageDailyExportRow,
+  type RuntimeAvailability,
+} from "./usage-daily.js";
+export {
+  getCompanyMemberRoles,
+  grantsForHumanRole,
+  isHumanRole,
+  isInstitutionPermission,
+  isReadOnlyPermission,
+  normalizeHumanRole,
+  parseHumanRole,
+  resolveHumanInviteRole,
+  type HumanRole,
+  type RoleGrant,
+} from "./company-member-roles.js";
 export { agentAdapterTypeSchema, optionalAgentAdapterTypeSchema } from "./adapter-type.js";
 export {
   getAgentOrgChainHealth,
@@ -422,7 +442,33 @@ export {
   type PluginApiRouteCheckoutPolicy,
   type PluginEventType,
   type PluginBridgeErrorCode,
+  type TenantBootstrapStatus,
+  type TenantInstanceStatus,
+  type TenantRoutingMode,
+  type TenantProvisioningJobKind,
+  type TenantProvisioningJobStatus,
+  type TenantProvisioningJobTrigger,
+  type TenantProvisioningStep,
 } from "./constants.js";
+
+export {
+  ARGENTINA_TENANT_ROUTING_CONFIG,
+  getTenantRoutingCountryConfig,
+} from "./tenant-routing-configs/index.js";
+export {
+  deriveTenantDispatcherKey,
+  deriveTenantPathPrefix,
+  deriveTenantPathPrefixFromDispatcherKey,
+  deriveTenantRoute,
+  deriveTenantUrl,
+  deriveTenantWorkerName,
+  parseTenantRoutePathname,
+  type DerivedTenantRoute,
+  type TenantRouteInput,
+  type TenantRouteOptions,
+} from "./tenant-routing.js";
+export type { CreateTenantInstance, UpdateTenantInstance } from "./validators/tenant-instance.js";
+export type { TenantProvisioner } from "./cloudflare-provisioning.js";
 
 export {
   ALL_INTERFACES_BIND_HOST,
@@ -1399,8 +1445,12 @@ export {
   type ReleaseIssueTreeHold,
   createGoalSchema,
   updateGoalSchema,
+  createObjectiveSchema,
+  updateObjectiveSchema,
   type CreateGoal,
   type UpdateGoal,
+  type CreateObjective,
+  type UpdateObjective,
   createApprovalSchema,
   upsertBudgetPolicySchema,
   resolveBudgetIncidentSchema,

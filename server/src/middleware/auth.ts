@@ -8,6 +8,7 @@ import {
   agents,
   authUsers,
   companies,
+  governments,
   companyMemberships,
   heartbeatRuns,
   instanceUserRoles,
@@ -383,19 +384,38 @@ export async function resolveCloudTenantActor(db: Db, req: Request): Promise<Exp
     .delete(instanceUserRoles)
     .where(and(eq(instanceUserRoles.userId, userId), eq(instanceUserRoles.role, "instance_admin")));
 
+  const issuePrefix = issuePrefixForCloudStack(stackId);
+  const [government] = await db
+    .insert(governments)
+    .values({
+      name: companyName,
+      countryCode: "XX",
+      jurisdictionType: "self_host",
+      status: "active",
+      enrollmentStatus: "active",
+      enrolledAt: now,
+    })
+    .returning();
   await db
     .insert(companies)
     .values({
       id: companyId,
+      governmentId: government.id,
       name: companyName,
       description: `Provisioned by Paperclip Cloud for stack ${stackId}.`,
       status: "active",
-      issuePrefix: issuePrefixForCloudStack(stackId),
+      issuePrefix,
+      slug: issuePrefix.toLowerCase(),
+      kind: "institution",
       updatedAt: now,
     })
     .onConflictDoNothing({
       target: companies.id,
     });
+  await db
+    .update(governments)
+    .set({ primaryInstitutionId: companyId, updatedAt: now })
+    .where(eq(governments.id, government.id));
 
   const membershipRole = stackRole === "owner" || stackRole === "admin" ? "owner" : stackRole;
   const membership = await db

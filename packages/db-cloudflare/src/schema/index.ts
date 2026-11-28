@@ -45,6 +45,8 @@ export { tenantInstances } from "./tenant_instances.js";
 export { geoEntities } from "./geo_entities.js";
 export { tenantProvisioningJobs } from "./tenant_provisioning_jobs.js";
 export { instanceUserRoles } from "./instance_user_roles.js";
+export { governments } from "./governments.js";
+export { usageDaily } from "./usage_daily.js";
 export { agents } from "./agents.js";
 export { principalPermissionGrants } from "./principal_permission_grants.js";
 export { invites } from "./invites.js";

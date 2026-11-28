@@ -52,7 +52,7 @@ async function getMonthlySpendTotal(
 export function costService(db: Db, budgetHooks: BudgetServiceHooks = {}) {
   const budgets = budgetService(db, budgetHooks);
   return {
-    createEvent: async (companyId: string, data: Omit<typeof costEvents.$inferInsert, "companyId">) => {
+    createEvent: async (companyId: string, data: Omit<typeof costEvents.$inferInsert, "companyId" | "governmentId">) => {
       const agent = await db
         .select()
         .from(agents)
@@ -64,11 +64,19 @@ export function costService(db: Db, budgetHooks: BudgetServiceHooks = {}) {
         throw unprocessable("Agent does not belong to company");
       }
 
+      const company = await db
+        .select({ governmentId: companies.governmentId })
+        .from(companies)
+        .where(eq(companies.id, companyId))
+        .then((rows) => rows[0] ?? null);
+      if (!company?.governmentId) throw unprocessable("Company has no government");
+
       const event = await db
         .insert(costEvents)
         .values({
           ...data,
           companyId,
+          governmentId: data.governmentId ?? company.governmentId,
           biller: data.biller ?? data.provider,
           billingType: data.billingType ?? "unknown",
           cachedInputTokens: data.cachedInputTokens ?? 0,

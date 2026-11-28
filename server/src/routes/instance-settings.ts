@@ -1,6 +1,7 @@
 import { Router, type Request } from "express";
 import type { Db } from "@paperclipai/db";
 import {
+  governments,
   instanceSettings,
   tenantInstances,
   tenantProvisioningJobs,
@@ -27,6 +28,7 @@ import {
 import { forbidden } from "../errors.js";
 import { validate } from "../middleware/validate.js";
 import { heartbeatService, instanceSettingsService, logActivity } from "../services/index.js";
+import { logAudit } from "../services/audit-log.js";
 import { environmentService } from "../services/environments.js";
 import { assertEnvironmentSelectionForCompany } from "./environment-selection.js";
 import { assertBoardOrgAccess, getActorInfo } from "./authz.js";
@@ -750,6 +752,21 @@ export function instanceSettingsRoutes(db: Db) {
       .set({ status: "paused", updatedAt: new Date() })
       .where(eq(tenantInstances.id, tenantId))
       .returning();
+    const government = await db
+      .select({ id: governments.id })
+      .from(governments)
+      .where(eq(governments.tenantInstanceId, tenantId))
+      .then((rows) => rows[0] ?? null);
+    const actor = getActorInfo(req);
+    await logAudit(db, {
+      governmentId: government?.id ?? null,
+      actorType: "user",
+      actorId: actor.actorId,
+      action: "government.paused",
+      entityType: "tenant_instance",
+      entityId: tenantId,
+      details: { status: "paused" },
+    });
     const latest = (await latestJobsByTenant()).get(tenantId) ?? null;
     res.json(toTenant(updated ?? existing, latest, provisioning));
   });
@@ -764,6 +781,21 @@ export function instanceSettingsRoutes(db: Db) {
       .set({ status: "archived", updatedAt: new Date() })
       .where(eq(tenantInstances.id, tenantId))
       .returning();
+    const government = await db
+      .select({ id: governments.id })
+      .from(governments)
+      .where(eq(governments.tenantInstanceId, tenantId))
+      .then((rows) => rows[0] ?? null);
+    const actor = getActorInfo(req);
+    await logAudit(db, {
+      governmentId: government?.id ?? null,
+      actorType: "user",
+      actorId: actor.actorId,
+      action: "government.archived",
+      entityType: "tenant_instance",
+      entityId: tenantId,
+      details: { status: "archived" },
+    });
     const job = await createProvisioningJob({
       tenantId,
       kind: "archive",

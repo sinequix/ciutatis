@@ -1,4 +1,4 @@
-import { and, desc, eq, ilike, isNull, max, or } from "drizzle-orm";
+import { and, desc, eq, ilike, inArray, isNull, max, or } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import {
   assets,
@@ -9,6 +9,7 @@ import {
   issues,
 } from "@paperclipai/db";
 import type { Issue, IssueAttachment, IssueComment } from "@paperclipai/shared";
+import { conflict, notFound } from "../errors.js";
 
 export interface IssueFilters {
   companyId?: string;
@@ -68,7 +69,7 @@ export interface IssueService {
   addComment(_companyIdOrIssueId: string, _issueIdOrBody: string, _bodyOrOpts?: string | Record<string, unknown>, _opts?: unknown, _meta?: unknown): Promise<IssueComment | null>;
   getRelationSummaries(_companyIdOrIssueId: string, _issueId?: string): Promise<IssueRelationsSummary>;
   update(_idOrCompanyId: string, _inputOrIssueId: IssueUpdateInput | string, _inputOrTx?: IssueUpdateInput | unknown): Promise<Issue | null>;
-  checkout(_issueId: string, _agentId: string, _statuses: string[], _runId: string): Promise<void>;
+  checkout(issueId: string, agentId: string, statuses: string[], runId: string): Promise<Issue>;
   assertCheckoutOwner?(_issueId: string, _agentId: string, _runId?: string | null): Promise<{ adoptedFromRunId: string | null }>;
   remove?(_issueId: string): Promise<Issue | null>;
   listAttachments?(_issueId: string): Promise<IssueAttachment[]>;
@@ -251,13 +252,41 @@ export function issueService(db: Db): IssueService {
         .returning();
       return row ? shapeIssue(row) : null;
     },
-    async checkout(issueId, agentId, _statuses, runId) {
-      await db.update(issues).set({
-        assigneeAgentId: agentId,
-        checkoutRunId: runId,
-        status: "in_progress",
-        updatedAt: new Date(),
-      }).where(eq(issues.id, issueId));
+    async checkout(issueId, agentId, statuses, runId) {
+      const now = new Date();
+      const updated = await db
+        .update(issues)
+        .set({
+          assigneeAgentId: agentId,
+          checkoutRunId: runId,
+          status: "in_progress",
+          startedAt: now,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(issues.id, issueId),
+            inArray(issues.status, statuses),
+            or(isNull(issues.assigneeAgentId), eq(issues.assigneeAgentId, agentId)),
+          ),
+        )
+        .returning()
+        .then((rows) => rows[0] ?? null);
+      if (updated) return shapeIssue(updated);
+
+      const current = await db
+        .select({
+          status: issues.status,
+          assigneeAgentId: issues.assigneeAgentId,
+        })
+        .from(issues)
+        .where(eq(issues.id, issueId))
+        .then((rows) => rows[0] ?? null);
+      if (!current) throw notFound("Issue not found");
+      throw conflict("Checkout conflict", {
+        status: current.status,
+        assigneeAgentId: current.assigneeAgentId,
+      });
     },
     async assertCheckoutOwner() {
       return { adoptedFromRunId: null };

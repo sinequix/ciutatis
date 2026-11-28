@@ -1,6 +1,6 @@
 import { and, desc, eq, gte, lte, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
-import { agents, costEvents, financeEvents, goals, heartbeatRuns, issues, projects } from "@paperclipai/db";
+import { agents, companies, costEvents, financeEvents, goals, heartbeatRuns, issues, projects } from "@paperclipai/db";
 import { notFound, unprocessable } from "../errors.js";
 
 export interface FinanceDateRange {
@@ -40,7 +40,7 @@ export function financeService(db: Db) {
   const estimatedDebitExpr = sql<number>`coalesce(sum(case when ${financeEvents.direction} = 'debit' and ${financeEvents.estimated} = true then ${financeEvents.amountCents} else 0 end), 0)::int`;
 
   return {
-    createEvent: async (companyId: string, data: Omit<typeof financeEvents.$inferInsert, "companyId">) => {
+    createEvent: async (companyId: string, data: Omit<typeof financeEvents.$inferInsert, "companyId" | "governmentId">) => {
       if (data.agentId) await assertBelongsToCompany(db, agents, data.agentId, companyId, "Agent");
       if (data.issueId) await assertBelongsToCompany(db, issues, data.issueId, companyId, "Issue");
       if (data.projectId) await assertBelongsToCompany(db, projects, data.projectId, companyId, "Project");
@@ -48,11 +48,19 @@ export function financeService(db: Db) {
       if (data.heartbeatRunId) await assertBelongsToCompany(db, heartbeatRuns, data.heartbeatRunId, companyId, "Heartbeat run");
       if (data.costEventId) await assertBelongsToCompany(db, costEvents, data.costEventId, companyId, "Cost event");
 
+      const company = await db
+        .select({ governmentId: companies.governmentId })
+        .from(companies)
+        .where(eq(companies.id, companyId))
+        .then((rows) => rows[0] ?? null);
+      if (!company?.governmentId) throw unprocessable("Company has no government");
+
       const event = await db
         .insert(financeEvents)
         .values({
           ...data,
           companyId,
+          governmentId: data.governmentId ?? company.governmentId,
           currency: data.currency ?? "USD",
           direction: data.direction ?? "debit",
           estimated: data.estimated ?? false,

@@ -2,6 +2,7 @@ import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import {
   createDb,
   agents,
+  companies,
   agentRuntimeState,
   agentWakeupRequests,
   heartbeatRunEvents,
@@ -50,7 +51,7 @@ type WakeupActorType = "user" | "agent" | "system" | null;
 interface QueueHostedHeartbeatInput {
   db: Db;
   env: Env;
-  executionCtx: ExecutionContext;
+  executionCtx: { waitUntil(promise: Promise<unknown>): void };
   agentId: string;
   source?: WakeupSource | string | null;
   triggerDetail?: WakeupTriggerDetail | string;
@@ -479,7 +480,13 @@ export async function enqueueHostedHeartbeatRun(
     contextSnapshot: { ...(input.contextSnapshot ?? {}) },
   });
 
+  const company = await db
+    .select({ status: companies.status })
+    .from(companies)
+    .where(eq(companies.id, agent.companyId))
+    .then((rows) => rows[0] ?? null);
   const unsupported =
+    company?.status === "paused" ||
     agent.status === "paused" ||
     agent.status === "terminated" ||
     agent.status === "pending_approval" ||

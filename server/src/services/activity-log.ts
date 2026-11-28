@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { eq } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
-import { activityLog } from "@paperclipai/db";
+import { activityLog, companies } from "@paperclipai/db";
 import { PLUGIN_EVENT_TYPES, type PluginEventType } from "@paperclipai/shared";
 import type { PluginEvent } from "@paperclipai/plugin-sdk";
 import { publishLiveEvent } from "./live-events.js";
@@ -58,21 +59,37 @@ export interface LogActivityInput {
   entityId: string;
   agentId?: string | null;
   runId?: string | null;
+  governmentId?: string | null;
+  actorRole?: string | null;
+  requestId?: string | null;
+  ip?: string | null;
   details?: Record<string, unknown> | null;
 }
 
 export async function logActivity(db: Db, input: LogActivityInput) {
+  const governmentId = input.governmentId ?? await db
+    .select({ governmentId: companies.governmentId })
+    .from(companies)
+    .where(eq(companies.id, input.companyId))
+    .then((rows) => rows[0]?.governmentId ?? null);
+  if (!governmentId) {
+    throw new Error(`Company ${input.companyId} has no government`);
+  }
   const sanitizedDetails = input.details ? sanitizeRecord(input.details) : null;
   const redactedDetails = sanitizedDetails ? redactCurrentUserValue(sanitizedDetails) : null;
   await db.insert(activityLog).values({
     companyId: input.companyId,
+    governmentId,
     actorType: input.actorType,
     actorId: input.actorId,
+    actorRole: input.actorRole ?? null,
     action: input.action,
     entityType: input.entityType,
     entityId: input.entityId,
     agentId: input.agentId ?? null,
     runId: input.runId ?? null,
+    requestId: input.requestId ?? null,
+    ip: input.ip ?? null,
     details: redactedDetails as Record<string, unknown> | null,
   });
 

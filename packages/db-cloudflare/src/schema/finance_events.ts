@@ -6,12 +6,14 @@ import { projects } from "./projects.js";
 import { goals } from "./goals.js";
 import { heartbeatRuns } from "./heartbeat_runs.js";
 import { costEvents } from "./cost_events.js";
+import { governments } from "./governments.js";
 
 export const financeEvents = sqliteTable(
   "finance_events",
   {
     id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
     companyId: text("company_id").notNull().references(() => companies.id),
+    governmentId: text("government_id").notNull().references(() => governments.id),
     agentId: text("agent_id").references(() => agents.id),
     issueId: text("issue_id").references(() => issues.id),
     projectId: text("project_id").references(() => projects.id),

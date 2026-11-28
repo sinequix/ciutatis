@@ -35,6 +35,7 @@ import type { AppEnv } from "../lib/types.js";
 import {
   assertBoard,
   assertCompanyAccess,
+  assertCompanyPermission,
   getActorInfo,
 } from "../lib/authz.js";
 import { resolveIssueByRef } from "../lib/issues.js";
@@ -519,38 +520,58 @@ export function requestRoutes() {
     const issue = await resolveIssueByRef(db, rawId);
     if (!issue) throw notFound("Issue not found");
     const issueId = issue.id;
-    assertCompanyAccess(c, issue.companyId);
+    await assertCompanyPermission(c, issue.companyId, "tasks:checkout");
 
     const body = await c.req.json();
     if (!body.agentId) throw badRequest("agentId is required");
 
-    if (issue.checkoutRunId) {
-      throw conflict("Issue is already checked out");
-    }
-
-    const expectedStatuses = body.expectedStatuses ?? ["backlog", "todo", "in_progress"];
-    if (!expectedStatuses.includes(issue.status)) {
-      throw conflict(`Issue status "${issue.status}" not in expected statuses`);
-    }
-
     const actor = c.get("actor");
-    const runId = actor.type === "agent" ? actor.runId : undefined;
-    if (!runId) throw badRequest("runId is required for checkout");
+    if (actor.type === "agent" && actor.agentId !== body.agentId) {
+      throw forbidden("Agent can only checkout as itself");
+    }
+    const runId = actor.runId;
+    if (actor.type === "agent" && !runId) throw badRequest("runId is required for checkout");
+
+    const expectedStatuses = Array.isArray(body.expectedStatuses) && body.expectedStatuses.length > 0
+      ? body.expectedStatuses
+      : ["todo", "backlog", "blocked"];
 
     const now = new Date().toISOString();
-    await db
+    const claimed = await db
       .update(issues)
       .set({
-        checkoutRunId: runId,
-        executionRunId: runId,
         assigneeAgentId: body.agentId,
-        status: issue.status === "backlog" ? "todo" : issue.status,
-        executionLockedAt: now,
+        status: "in_progress",
+        startedAt: now,
+        checkoutRunId: runId ?? null,
+        executionRunId: runId ?? null,
+        executionLockedAt: runId ? now : null,
         updatedAt: now,
-      } as any)
-      .where(eq(issues.id, issueId));
+      })
+      .where(
+        and(
+          eq(issues.id, issueId),
+          inArray(issues.status, expectedStatuses),
+          or(isNull(issues.assigneeAgentId), eq(issues.assigneeAgentId, body.agentId)),
+        ),
+      )
+      .returning();
 
-    const updated = await db.select().from(issues).where(eq(issues.id, issueId)).then((r: any[]) => r[0]);
+    const updated = claimed[0];
+    if (!updated) {
+      const current = await db
+        .select({
+          status: issues.status,
+          assigneeAgentId: issues.assigneeAgentId,
+        })
+        .from(issues)
+        .where(eq(issues.id, issueId))
+        .then((rows) => rows[0] ?? null);
+      throw conflict("Checkout conflict", {
+        status: current?.status ?? null,
+        assigneeAgentId: current?.assigneeAgentId ?? null,
+      });
+    }
 
     const actorInfo = getActorInfo(c);
     await logActivity(db, {
