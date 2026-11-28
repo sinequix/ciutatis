@@ -17,6 +17,10 @@ function asString(value: unknown, fallback = ""): string {
   return typeof value === "string" ? value : fallback;
 }
 
+export function resetParserState(): void {
+  // The current parser keeps no module state. Tests still reset between cases.
+}
+
 function extractTextContent(content: string | Array<{ type: string; text?: string }>): string {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";

@@ -30,6 +30,10 @@ export function resolveCiutatisInstanceRoot(): string {
   return path.resolve(resolveCiutatisHomeDir(), "instances", resolveCiutatisInstanceId());
 }
 
+export const resolvePaperclipHomeDir = resolveCiutatisHomeDir;
+export const resolvePaperclipInstanceId = resolveCiutatisInstanceId;
+export const resolvePaperclipInstanceRoot = resolveCiutatisInstanceRoot;
+
 export function resolveDefaultConfigPath(): string {
   return path.resolve(resolveCiutatisInstanceRoot(), "config.json");
 }
