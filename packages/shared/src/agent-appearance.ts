@@ -28,7 +28,9 @@ export function randomAgentAppearance(): AgentAppearance {
   const bytes = new Uint32Array(1);
   // Rejection sampling avoids modulo bias.
   const limit = Math.floor(0x100000000 / AGENT_PALETTE_IDS.length) * AGENT_PALETTE_IDS.length;
-  do { globalThis.crypto.getRandomValues(bytes); } while (bytes[0] >= limit);
+  const webCrypto = (globalThis as { crypto?: { getRandomValues(bytes: Uint32Array): Uint32Array } }).crypto;
+  if (!webCrypto) throw new Error("crypto.getRandomValues is unavailable");
+  do { webCrypto.getRandomValues(bytes); } while (bytes[0] >= limit);
   return appearanceForPalette(AGENT_PALETTE_IDS[bytes[0] % AGENT_PALETTE_IDS.length]);
 }
 /** Must match the migration: rolling base-31 hash, modulo 17 at every step. */
