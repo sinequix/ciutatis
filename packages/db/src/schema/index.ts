@@ -117,14 +117,19 @@ export { secretAccessEvents } from "./secret_access_events.js";
 export { pipelineCases, pipelineCaseIssueLinks, pipelineCaseBlockers, pipelineDocuments, pipelineCaseDocuments, pipelineAutomationExecutions } from "./pipeline_cases.js";
 
 export { routineDocuments } from "./routine_documents.js";
-export { routines } from "./routines.js";
-export { routineTriggers } from "./routine_triggers.js";
+export {
+  routines,
+  routineRevisions,
+  routineTriggers,
+  routineWebhookTestReceipts,
+  routineRuns,
+} from "./routines.js";
 export { issueThreadInteractions } from "./issue_thread_interactions.js";
 
 
 
 // Upstream exports added in the 2026-11-28 merge.
-// Excludes feedback/telemetry, inbox-dismissals, company-skills product, and the full routines product.
+// Feedback votes and board-auth tables stay out until that product decision.
 export { chatSlackRegistrations } from "./chat_slack_registrations.js";
 export { companyTransferRuns } from "./company_transfer_runs.js";
 export { companyOnboardingSeeds } from "./company_onboarding_seeds.js";
@@ -302,47 +307,25 @@ export {
   type AgentSetupProgressItemRecord,
 } from "./agent_setup_progress.js";
 
-// Stub exports for upstream compatibility - tables intentionally removed from Ciutatis
-// These are minimal table definitions to satisfy upstream type requirements
-import { sql } from "drizzle-orm";
-import { pgTable, uuid, text, timestamp, jsonb, index, uniqueIndex } from "drizzle-orm/pg-core";
-import { institutions } from "./institutions.js";
-import { requests } from "./requests.js";
-import { requestComments } from "./request_comments.js";
-import { heartbeatRuns } from "./heartbeat_runs.js";
-import { agents } from "./agents.js";
-
-export { companySkills } from "./company_skills.js";
-
-export const issueRelations = pgTable(
-  "issue_relations",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    companyId: uuid("company_id").notNull().references(() => institutions.id),
-    issueId: uuid("issue_id").notNull().references(() => requests.id),
-    type: text("type").notNull(),
-    relatedIssueId: uuid("related_issue_id").notNull().references(() => requests.id),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (table) => ({
-    issueIdx: index("issue_relations_issue_idx").on(table.issueId),
-    companyIdx: index("issue_relations_company_idx").on(table.companyId),
-  })
-);
-
-
-export const issueInboxArchives = pgTable(
-  "issue_inbox_archives",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    companyId: uuid("company_id").notNull().references(() => institutions.id),
-    issueId: uuid("issue_id").notNull().references(() => requests.id),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (table) => ({
-    issueIdx: index("issue_inbox_archives_issue_idx").on(table.issueId),
-    companyIdx: index("issue_inbox_archives_company_idx").on(table.companyId),
-  })
-);
+export {
+  companySkills,
+  companySkillMutationReceipts,
+  companySkillVersions,
+  companySkillRepositorySnapshots,
+  skillPackageDeletions,
+  companySkillStars,
+  companySkillComments,
+  companySkillTestInputs,
+  companySkillTestRunTemplates,
+  companySkillTestRuns,
+} from "./company_skills.js";
+export type {
+  SkillPackageStorageReceipt,
+  SkillPackageUpload,
+  SkillPackageRestoreRecipe,
+  SkillPackageFileMapping,
+} from "./company_skills.js";
+export { issueRelations } from "./issue_relations.js";
+export { issueInboxArchives } from "./issue_inbox_archives.js";
+export { issueExecutionDecisions } from "./issue_execution_decisions.js";
+export { inboxDismissals } from "./inbox_dismissals.js";

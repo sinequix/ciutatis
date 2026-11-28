@@ -1,10 +1,10 @@
-// Stub telemetry module - telemetry feature intentionally removed from Ciutatis
-// This file exists only to satisfy upstream imports
+// Telemetry stays off in this Ciutatis build. The type matches the shared
+// client so routine and skill events typecheck, and every getter returns
+// undefined so those call sites no-op.
 
-export interface TelemetryClient {
-  capture(): void;
-  track(_event: string, _properties?: Record<string, unknown>): void;
-}
+import type { TelemetryClient as SharedTelemetryClient } from "@paperclipai/shared/telemetry";
+
+export type TelemetryClient = SharedTelemetryClient;
 
 export function getTelemetryClient(): TelemetryClient | undefined {
   return undefined;
@@ -21,4 +21,3 @@ export function initTelemetry(_options: { enabled?: boolean } | undefined): void
 export function shutdownTelemetry(): Promise<void> {
   return Promise.resolve();
 }
-
