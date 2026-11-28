@@ -15,7 +15,9 @@ This walks you through setup, configures your environment, and gets Ciutatis run
 
 ## Local Development
 
-Prerequisites: Node.js 20+ and pnpm 9+.
+For contributors working on Ciutatis itself. Prerequisites: Node.js 24.11+ and pnpm 9+.
+
+Clone the repository, then:
 
 ```sh
 pnpm install

@@ -6,10 +6,19 @@ interface NewIssueDefaults {
   workMode?: IssueWorkMode;
   priority?: string;
   projectId?: string;
+  projectWorkspaceId?: string;
+  goalId?: string;
+  parentId?: string;
+  parentIdentifier?: string;
+  parentTitle?: string;
+  executionWorkspaceId?: string;
+  executionWorkspaceMode?: string;
   assigneeAgentId?: string;
   assigneeUserId?: string;
   title?: string;
   description?: string;
+  /** Open the created task after submission; disabled unless the caller opts in. */
+  navigateOnCreate?: boolean;
 }
 
 interface NewGoalDefaults {

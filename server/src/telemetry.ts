@@ -13,3 +13,12 @@ export function getTelemetryClient(): TelemetryClient | undefined {
 export function createTelemetryClient(): TelemetryClient | undefined {
   return undefined;
 }
+
+export function initTelemetry(_options: { enabled?: boolean } | undefined): void {
+  // Ciutatis: telemetry intentionally disabled; upstream callers no-op here.
+}
+
+export function shutdownTelemetry(): Promise<void> {
+  return Promise.resolve();
+}
+

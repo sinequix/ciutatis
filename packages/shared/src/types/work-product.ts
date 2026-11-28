@@ -71,3 +71,25 @@ export type RequestWorkProductType = IssueWorkProductType;
 export type RequestWorkProductProvider = IssueWorkProductProvider;
 export type RequestWorkProductStatus = IssueWorkProductStatus;
 export type RequestWorkProductReviewState = IssueWorkProductReviewState;
+export type PullRequestWorkProductState = "open" | "draft" | "merged" | "closed";
+
+export interface PullRequestWorkProductMetadata {
+  repo: string;
+  number: number;
+  baseRef: string;
+  headRef: string;
+  additions: number;
+  deletions: number;
+  changedFiles: number;
+  state: PullRequestWorkProductState;
+  draft: boolean;
+}
+
+export interface CommitWorkProductMetadata {
+  repo: string;
+  sha: string;
+  branch: string;
+  additions: number;
+  deletions: number;
+  changedFiles: number;
+}

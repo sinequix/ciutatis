@@ -1,51 +1,72 @@
-import type { PermissionKey } from "@paperclipai/shared";
-import {
-  grantsForHumanRole,
-  parseHumanRole,
-  resolveHumanInviteRole,
-  type HumanRole,
-  type RoleGrant,
-} from "./company-member-roles.js";
+import { PERMISSION_KEYS } from "@paperclipai/shared";
+import type { HumanCompanyMembershipRole } from "@paperclipai/shared";
+import { NEW_STANDARD_AGENT_DEFAULT_GRANT_KEYS, newStandardAgentGrantScope } from "../lib/agent-permissions.js";
+import { grantsForHumanRole } from "./company-member-roles.js";
 
-function requestedGrants(defaultsPayload: Record<string, unknown> | null | undefined): RoleGrant[] | null {
-  if (!defaultsPayload) return null;
-  const human = defaultsPayload.human;
-  if (!human || typeof human !== "object") return null;
-  const grants = (human as Record<string, unknown>).grants;
-  if (!Array.isArray(grants)) return null;
-  const parsed: RoleGrant[] = [];
-  for (const entry of grants) {
-    if (!entry || typeof entry !== "object") continue;
-    const permissionKey = (entry as Record<string, unknown>).permissionKey;
-    if (typeof permissionKey !== "string") continue;
-    const scope = (entry as Record<string, unknown>).scope;
-    parsed.push({
-      permissionKey: permissionKey as PermissionKey,
-      scope: scope && typeof scope === "object" && !Array.isArray(scope)
-        ? scope as Record<string, unknown>
-        : null,
+export function grantsFromDefaults(
+  defaultsPayload: Record<string, unknown> | null | undefined,
+  key: "human" | "agent"
+): Array<{
+  permissionKey: (typeof PERMISSION_KEYS)[number];
+  scope: Record<string, unknown> | null;
+}> {
+  if (!defaultsPayload || typeof defaultsPayload !== "object") return [];
+  const scoped = defaultsPayload[key];
+  if (!scoped || typeof scoped !== "object") return [];
+  const grants = (scoped as Record<string, unknown>).grants;
+  if (!Array.isArray(grants)) return [];
+  const validPermissionKeys = new Set<string>(PERMISSION_KEYS);
+  const result: Array<{
+    permissionKey: (typeof PERMISSION_KEYS)[number];
+    scope: Record<string, unknown> | null;
+  }> = [];
+  for (const item of grants) {
+    if (!item || typeof item !== "object") continue;
+    const record = item as Record<string, unknown>;
+    if (typeof record.permissionKey !== "string") continue;
+    if (!validPermissionKeys.has(record.permissionKey)) continue;
+    result.push({
+      permissionKey: record.permissionKey as (typeof PERMISSION_KEYS)[number],
+      scope:
+        record.scope &&
+        typeof record.scope === "object" &&
+        !Array.isArray(record.scope)
+          ? (record.scope as Record<string, unknown>)
+          : null,
     });
   }
-  return parsed;
+  return result;
+}
+
+export function agentJoinGrantsFromDefaults(
+  defaultsPayload: Record<string, unknown> | null | undefined,
+  agentId: string,
+): Array<{
+  permissionKey: (typeof PERMISSION_KEYS)[number];
+  scope: Record<string, unknown> | null;
+}> {
+  const grants = grantsFromDefaults(defaultsPayload, "agent");
+  // Invitation approval replaces the whole grant set after agent creation.
+  // Retain new-agent defaults, but never widen an explicitly scoped grant.
+  for (const permissionKey of NEW_STANDARD_AGENT_DEFAULT_GRANT_KEYS) {
+    if (!grants.some((grant) => grant.permissionKey === permissionKey)) {
+      grants.push({ permissionKey, scope: newStandardAgentGrantScope(permissionKey, agentId) });
+    }
+  }
+  return grants;
 }
 
 export function humanJoinGrantsFromDefaults(
   defaultsPayload: Record<string, unknown> | null | undefined,
-  role?: HumanRole | null,
-): RoleGrant[] {
-  const resolved = role ?? resolveHumanInviteRole(defaultsPayload) ?? parseHumanRole(
-    typeof defaultsPayload?.human === "object" && defaultsPayload.human
-      ? (defaultsPayload.human as Record<string, unknown>).role as string | undefined
-      : undefined,
-  );
-  if (!resolved) return [];
-  const ceiling = grantsForHumanRole(resolved);
-  const allowed = new Set(ceiling.map((grant) => grant.permissionKey));
-  const requested = requestedGrants(defaultsPayload);
-  if (!requested) return ceiling;
-  return requested.filter((grant) => allowed.has(grant.permissionKey));
-}
-
-export function getInviteGrants(): HumanRole[] {
-  return ["owner", "admin", "operator", "viewer", "auditor"];
+  membershipRole: HumanCompanyMembershipRole
+): Array<{
+  permissionKey: (typeof PERMISSION_KEYS)[number];
+  scope: Record<string, unknown> | null;
+}> {
+  const grants = grantsFromDefaults(defaultsPayload, "human");
+  if (grants.length === 0) return grantsForHumanRole(membershipRole);
+  if (!grants.some((grant) => grant.permissionKey === "commentary:view")) {
+    grants.push({ permissionKey: "commentary:view", scope: null });
+  }
+  return grants;
 }

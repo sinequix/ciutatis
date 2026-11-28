@@ -122,8 +122,6 @@ FROM duplicate_names
 WHERE environments."id" = duplicate_names."id"
   AND duplicate_names.rn > 1;
 --> statement-breakpoint
-ALTER TABLE "instance_settings" ADD COLUMN IF NOT EXISTS "general" jsonb DEFAULT '{}'::jsonb NOT NULL;
---> statement-breakpoint
 INSERT INTO "instance_settings" (
   "id",
   "singleton_key",

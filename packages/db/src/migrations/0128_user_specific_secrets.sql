@@ -63,17 +63,11 @@ ALTER TABLE "issues" ADD COLUMN IF NOT EXISTS "responsible_user_id" text;
 --> statement-breakpoint
 ALTER TABLE "heartbeat_runs" ADD COLUMN IF NOT EXISTS "responsible_user_id" text;
 --> statement-breakpoint
-DO $$ BEGIN
-	IF to_regclass('public.routines') IS NOT NULL THEN
-		ALTER TABLE "routines" ADD COLUMN IF NOT EXISTS "responsible_user_id" text;
-	END IF;
-	IF to_regclass('public.routine_revisions') IS NOT NULL THEN
-		ALTER TABLE "routine_revisions" ADD COLUMN IF NOT EXISTS "responsible_user_id" text;
-	END IF;
-	IF to_regclass('public.routine_runs') IS NOT NULL THEN
-		ALTER TABLE "routine_runs" ADD COLUMN IF NOT EXISTS "responsible_user_id" text;
-	END IF;
-END $$;
+ALTER TABLE "routines" ADD COLUMN IF NOT EXISTS "responsible_user_id" text;
+--> statement-breakpoint
+ALTER TABLE "routine_revisions" ADD COLUMN IF NOT EXISTS "responsible_user_id" text;
+--> statement-breakpoint
+ALTER TABLE "routine_runs" ADD COLUMN IF NOT EXISTS "responsible_user_id" text;
 --> statement-breakpoint
 DO $$ BEGIN
 	IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'user_secret_definitions_company_id_companies_id_fk') THEN
@@ -177,14 +171,8 @@ CREATE INDEX IF NOT EXISTS "issues_company_responsible_user_idx" ON "issues" USI
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "heartbeat_runs_company_responsible_user_idx" ON "heartbeat_runs" USING btree ("company_id","responsible_user_id","created_at");
 --> statement-breakpoint
-DO $$ BEGIN
-	IF to_regclass('public.routines') IS NOT NULL THEN
-		CREATE INDEX IF NOT EXISTS "routines_company_responsible_user_idx" ON "routines" USING btree ("company_id","responsible_user_id");
-	END IF;
-	IF to_regclass('public.routine_revisions') IS NOT NULL THEN
-		CREATE INDEX IF NOT EXISTS "routine_revisions_company_responsible_user_idx" ON "routine_revisions" USING btree ("company_id","responsible_user_id","created_at");
-	END IF;
-	IF to_regclass('public.routine_runs') IS NOT NULL THEN
-		CREATE INDEX IF NOT EXISTS "routine_runs_company_responsible_user_idx" ON "routine_runs" USING btree ("company_id","responsible_user_id","created_at");
-	END IF;
-END $$;
+CREATE INDEX IF NOT EXISTS "routines_company_responsible_user_idx" ON "routines" USING btree ("company_id","responsible_user_id");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "routine_revisions_company_responsible_user_idx" ON "routine_revisions" USING btree ("company_id","responsible_user_id","created_at");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "routine_runs_company_responsible_user_idx" ON "routine_runs" USING btree ("company_id","responsible_user_id","created_at");

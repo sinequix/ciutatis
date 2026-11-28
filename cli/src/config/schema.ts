@@ -7,12 +7,16 @@ export {
   loggingConfigSchema,
   serverConfigSchema,
   authConfigSchema,
+  updatesConfigSchema,
   storageConfigSchema,
   storageLocalDiskConfigSchema,
   storageS3ConfigSchema,
   secretsConfigSchema,
   secretsLocalEncryptedConfigSchema,
-  type CiutatisConfig,
+  mergePaperclipConfig,
+  findPaperclipConfigKeyWarnings,
+  type ConfigKeyWarning,
+  type PaperclipConfig,
   type LlmConfig,
   type DatabaseBackupConfig,
   type DatabaseConfig,
@@ -25,4 +29,9 @@ export {
   type SecretsConfig,
   type SecretsLocalEncryptedConfig,
   type ConfigMeta,
-} from "@paperclipai/shared";
+  type UpdatesConfig,
+} from "../../../packages/shared/src/config-schema.js";
+
+import type { PaperclipConfig } from "../../../packages/shared/src/config-schema.js";
+
+export type CiutatisConfig = PaperclipConfig;

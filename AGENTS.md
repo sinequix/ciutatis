@@ -157,3 +157,16 @@ Environment prerequisites (Node 20+, pnpm 9+) are already provisioned, and the s
   - `pnpm test:run` runs suites sequentially and hard-stops on the first failing project; a pre-existing tar round-trip test in `packages/adapters/cursor-local/src/server/execute.test.ts` fails deterministically and aborts the aggregate. Individual suites (shared, db, adapter-utils, server + embedded-PG, etc.) do pass.
   - Dev mode uses `tsx`, so `pnpm dev` runs regardless of these `tsc`/build failures. Do not assume a red typecheck/build/test means a broken environment — verify against `main` before attributing failures to your change.
 - Reset local dev DB: `rm -rf ~/.paperclip/instances/default/db` then restart `pnpm dev`.
+
+## Scoped repository rules
+
+`rules/*.mdc` (inherited from upstream) holds architecture rules that reviewers
+apply to a pull request. Each file starts with a short header: `description` is
+a one-sentence summary of the rule, `globs` lists the files it covers, and
+`alwaysApply: true` means it covers the whole repository. List the headers to
+see which rules exist before you change covered files:
+
+```sh
+grep -E '^(description|globs|alwaysApply):' rules/*.mdc
+```
+

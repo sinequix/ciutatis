@@ -1,21 +1,27 @@
 const BOARD_ROUTE_ROOTS = new Set([
   "dashboard",
+  "responsibilities",
   "companies",
   "company",
   "skills",
   "teams-catalog",
   "org",
   "agents",
+  "chats",
+  "apps",
   "projects",
   "requests",
   "issues",
+  "tasks",
   "goals",
   "objectives",
   "artifacts",
+  "tools",
   "approvals",
   "costs",
   "usage",
   "activity",
+  "audit",
   "decisions",
   "inbox",
   "institution",
@@ -31,9 +37,11 @@ const BOARD_ROUTE_ROOTS = new Set([
   "u",
   "settings",
   "timeline",
+  "cases",
+  "status",
 ]);
 
-const GLOBAL_ROUTE_ROOTS = new Set(["auth", "invite", "board-claim", "council-claim", "docs", "instance", "app", "en", "es"]);
+const GLOBAL_ROUTE_ROOTS = new Set(["auth", "invite", "board-claim", "council-claim", "cli-auth", "mcp-connect", "dot-connect", "assistant-connections", "docs", "instance", "app", "en", "es"]);
 
 export function normalizeCompanyPrefix(prefix: string): string {
   return prefix.trim().toUpperCase();
@@ -70,9 +78,9 @@ export function extractCompanyPrefixFromPath(pathname: string): string | null {
   const segments = pathname.split("/").filter(Boolean);
   if (segments.length === 0) return null;
   const first = segments[0]!.toLowerCase();
-  if (GLOBAL_ROUTE_ROOTS.has(first) || BOARD_ROUTE_ROOTS.has(first)) {
-    return null;
-  }
+  if (GLOBAL_ROUTE_ROOTS.has(first)) return null;
+  const companyTaskPath = first !== "issues" && segments[1]?.toLowerCase() === "issues";
+  if (BOARD_ROUTE_ROOTS.has(first) && !companyTaskPath) return null;
   return normalizeCompanyPrefix(segments[0]!);
 }
 
@@ -93,11 +101,6 @@ export function applyCompanyPrefix(path: string, companyPrefix: string | null | 
  * Build a company-prefixed href for an experimental Cases route, e.g.
  * `caseHref("PAP", "PAP-C5")` → `/PAP/cases/PAP-C5`.
  *
- * Case paths carry identifiers like `PAP-C5` in the first segment, which the
- * generic {@link applyCompanyPrefix} mistakes for a company prefix ("CASES") and
- * therefore leaves `/cases/...` unprefixed — every case link then only resolves
- * via the PAP-13002 unprefixed→prefixed redirect. This builder emits the
- * prefixed href directly so case-to-case navigation matches the rest of the app.
  * Falls back to the unprefixed path (still valid via the redirect) when no
  * company is active.
  */

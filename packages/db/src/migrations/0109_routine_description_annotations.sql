@@ -17,7 +17,7 @@ DO $$ BEGIN
 END $$;
 --> statement-breakpoint
 DO $$ BEGIN
-	IF to_regclass('public.routines') IS NOT NULL AND NOT EXISTS (
+	IF NOT EXISTS (
 		SELECT 1 FROM "pg_constraint" WHERE "conname" = 'routine_documents_routine_id_routines_id_fk'
 	) THEN
 		ALTER TABLE "routine_documents" ADD CONSTRAINT "routine_documents_routine_id_routines_id_fk" FOREIGN KEY ("routine_id") REFERENCES "public"."routines"("id") ON DELETE cascade ON UPDATE no action;
@@ -47,7 +47,7 @@ ALTER TABLE "document_annotation_threads" ALTER COLUMN "issue_id" DROP NOT NULL;
 ALTER TABLE "document_annotation_comments" ALTER COLUMN "issue_id" DROP NOT NULL;
 --> statement-breakpoint
 DO $$ BEGIN
-	IF to_regclass('public.routines') IS NOT NULL AND NOT EXISTS (
+	IF NOT EXISTS (
 		SELECT 1 FROM "pg_constraint" WHERE "conname" = 'document_annotation_threads_routine_id_routines_id_fk'
 	) THEN
 		ALTER TABLE "document_annotation_threads" ADD CONSTRAINT "document_annotation_threads_routine_id_routines_id_fk" FOREIGN KEY ("routine_id") REFERENCES "public"."routines"("id") ON DELETE cascade ON UPDATE no action;
@@ -55,7 +55,7 @@ DO $$ BEGIN
 END $$;
 --> statement-breakpoint
 DO $$ BEGIN
-	IF to_regclass('public.routines') IS NOT NULL AND NOT EXISTS (
+	IF NOT EXISTS (
 		SELECT 1 FROM "pg_constraint" WHERE "conname" = 'document_annotation_comments_routine_id_routines_id_fk'
 	) THEN
 		ALTER TABLE "document_annotation_comments" ADD CONSTRAINT "document_annotation_comments_routine_id_routines_id_fk" FOREIGN KEY ("routine_id") REFERENCES "public"."routines"("id") ON DELETE cascade ON UPDATE no action;
@@ -88,7 +88,6 @@ DECLARE
 	created_document_id uuid;
 	created_revision_id uuid;
 BEGIN
-	IF to_regclass('public.routines') IS NOT NULL THEN
 	FOR routine_row IN
 		SELECT *
 		FROM "routines"
@@ -168,5 +167,4 @@ BEGIN
 		)
 		ON CONFLICT DO NOTHING;
 	END LOOP;
-	END IF;
 END $$;

@@ -55,33 +55,25 @@ FROM "run_responsible_user_updated_at_sweeps" AS sweep
 WHERE h."company_id" = sweep."company_id"
   AND h."updated_at" = sweep."sweep_at";
 --> statement-breakpoint
-DO $$ BEGIN
-	IF to_regclass('public.routine_runs') IS NOT NULL THEN
-		UPDATE "routine_runs" AS rr
-		SET "updated_at" = GREATEST(
-		  rr."created_at",
-		  COALESCE(CASE WHEN rr."triggered_at" <= sweep."sweep_at" THEN rr."triggered_at" END, rr."created_at"),
-		  COALESCE(CASE WHEN rr."completed_at" <= sweep."sweep_at" THEN rr."completed_at" END, rr."created_at")
-		)
-		FROM "run_responsible_user_updated_at_sweeps" AS sweep
-		WHERE rr."company_id" = sweep."company_id"
-		  AND rr."updated_at" = sweep."sweep_at";
-	END IF;
-END $$;
+UPDATE "routine_runs" AS rr
+SET "updated_at" = GREATEST(
+  rr."created_at",
+  COALESCE(CASE WHEN rr."triggered_at" <= sweep."sweep_at" THEN rr."triggered_at" END, rr."created_at"),
+  COALESCE(CASE WHEN rr."completed_at" <= sweep."sweep_at" THEN rr."completed_at" END, rr."created_at")
+)
+FROM "run_responsible_user_updated_at_sweeps" AS sweep
+WHERE rr."company_id" = sweep."company_id"
+  AND rr."updated_at" = sweep."sweep_at";
 --> statement-breakpoint
-DO $$ BEGIN
-	IF to_regclass('public.routines') IS NOT NULL THEN
-		UPDATE "routines" AS r
-		SET "updated_at" = GREATEST(
-		  r."created_at",
-		  COALESCE(CASE WHEN r."last_triggered_at" <= sweep."sweep_at" THEN r."last_triggered_at" END, r."created_at"),
-		  COALESCE(CASE WHEN r."last_enqueued_at" <= sweep."sweep_at" THEN r."last_enqueued_at" END, r."created_at")
-		)
-		FROM "run_responsible_user_updated_at_sweeps" AS sweep
-		WHERE r."company_id" = sweep."company_id"
-		  AND r."updated_at" = sweep."sweep_at";
-	END IF;
-END $$;
+UPDATE "routines" AS r
+SET "updated_at" = GREATEST(
+  r."created_at",
+  COALESCE(CASE WHEN r."last_triggered_at" <= sweep."sweep_at" THEN r."last_triggered_at" END, r."created_at"),
+  COALESCE(CASE WHEN r."last_enqueued_at" <= sweep."sweep_at" THEN r."last_enqueued_at" END, r."created_at")
+)
+FROM "run_responsible_user_updated_at_sweeps" AS sweep
+WHERE r."company_id" = sweep."company_id"
+  AND r."updated_at" = sweep."sweep_at";
 --> statement-breakpoint
 UPDATE "companies" AS c
 SET "updated_at" = c."created_at"

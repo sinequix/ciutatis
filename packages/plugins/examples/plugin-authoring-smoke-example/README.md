@@ -14,7 +14,7 @@ pnpm test
 ## Install Into Ciutatis
 
 ```bash
-pnpm paperclipai plugin install ./
+npx paperclipai plugin install ./
 ```
 
 ## Build Options

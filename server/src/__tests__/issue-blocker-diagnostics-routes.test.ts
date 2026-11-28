@@ -19,6 +19,7 @@ import {
 } from "./helpers/embedded-postgres.js";
 import { errorHandler } from "../middleware/index.js";
 import { issueRoutes } from "../routes/issues.js";
+import { uniqueIssuePrefix } from "./helpers/issue-prefix.js";
 
 const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
 const describeEmbeddedPostgres = embeddedPostgresSupport.supported ? describe : describe.skip;
@@ -74,7 +75,7 @@ async function seedCompany(db: Db, label = "Diagnostics") {
   const nonce = randomUUID().slice(0, 8);
   const [company] = await db.insert(companies).values({
     name: `${label} ${nonce}`,
-    issuePrefix: `DG${nonce.slice(0, 4).toUpperCase()}`,
+    issuePrefix: uniqueIssuePrefix("DG"),
     defaultResponsibleUserId: "board-user",
   }).returning();
   return company!;
@@ -344,7 +345,9 @@ describeEmbeddedPostgres("issue blocker diagnostics route", () => {
     const res = await request(createApp(db, agentActor(companyB, agentB, runB!.id)))
       .get(`/api/issues/${issueA.id}/diagnostics/blockers`);
 
-    expect(res.status, JSON.stringify(res.body)).toBe(403);
+    // Uniform 404 so cross-tenant ids are indistinguishable from missing ones.
+    expect(res.status, JSON.stringify(res.body)).toBe(404);
+    expect(res.body.error).toBe("Issue not found");
   });
 
   it("caps blocker output and withholds readiness when truncated", async () => {

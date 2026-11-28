@@ -12,6 +12,7 @@ export const defaultCreateValues: CreateConfigValues = {
   dangerouslySkipPermissions: true,
   search: false,
   dangerouslyBypassSandbox: false,
+  codexLegacySandboxBypass: undefined,
   command: "",
   args: "",
   extraArgs: "",
