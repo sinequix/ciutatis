@@ -63,7 +63,7 @@ export async function promptServer(opts?: {
     defaultValue: currentServer?.host ?? hostDefault,
     placeholder: hostDefault,
     validate: (val) => {
-      if (!val.trim()) return "Host is required";
+      if (!val?.trim()) return "Host is required";
     },
   });
 

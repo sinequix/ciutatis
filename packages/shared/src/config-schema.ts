@@ -16,8 +16,9 @@ export const configMetaSchema = z.object({
 }).passthrough();
 
 export const llmConfigSchema = z.object({
-  provider: z.enum(["claude", "openai"]),
+  provider: z.enum(["claude", "openai", "cloudflare_workers_ai"]),
   apiKey: z.string().optional(),
+  accountId: z.string().optional(),
 }).passthrough();
 
 export const databaseBackupConfigSchema = z.object({
@@ -114,7 +115,7 @@ export const paperclipConfigSchema = z
     database: databaseConfigSchema,
     logging: loggingConfigSchema,
     server: serverConfigSchema,
-    telemetry: telemetryConfigSchema,
+    telemetry: telemetryConfigSchema.optional(),
     updates: updatesConfigSchema.optional(),
     auth: authConfigSchema.default({
       baseUrlMode: "auto",

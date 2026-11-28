@@ -46,7 +46,7 @@ export async function runSnapshotThread(request: SnapshotThreadRequest): Promise
     const options = { workerData: request, env: { ...process.env, TMPDIR: directory, TMP: directory, TEMP: directory } };
     worker = source
       ? new Worker(`import(${JSON.stringify(pathToFileURL(createRequire(import.meta.url).resolve("tsx/esm/api")).href)}).then(({tsImport}) => tsImport(${JSON.stringify(url.href)}, ${JSON.stringify(import.meta.url)}));`, { ...options, eval: true })
-      : new Worker(url, options);
+      : new Worker(url.href, options);
     const child = worker;
     const response = await new Promise<SnapshotThreadResponse>((resolve, reject) => {
       let result: SnapshotThreadResponse | undefined;

@@ -464,6 +464,13 @@ export const INSTANCE_FEATURE_CATALOG: Record<InstanceFeatureKey, FeatureCatalog
     cloudDefault: false,
     selfHostedDefault: false,
   },
+  enableCloudSync: {
+    title: "Cloud sync",
+    description: "Allow this instance to sync company state with Paperclip Cloud.",
+    tier: "managed",
+    cloudDefault: false,
+    selfHostedDefault: false,
+  },
   enableCloudTrialInference: {
     title: "Cloud starter inference",
     description:

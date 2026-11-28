@@ -4,6 +4,12 @@ import path from "node:path";
 const DEFAULT_INSTANCE_ID = "default";
 const INSTANCE_ID_RE = /^[a-zA-Z0-9_-]+$/;
 
+export const resolvePaperclipHomeDir = resolveCiutatisHomeDir;
+
+export function resolveDefaultCliAuthPath(): string {
+  return path.resolve(resolveCiutatisHomeDir(), "cli-auth.json");
+}
+
 export function resolveCiutatisHomeDir(): string {
   const envHome = process.env.PAPERCLIP_HOME?.trim();
   if (envHome) return path.resolve(expandHomePrefix(envHome));

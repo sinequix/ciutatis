@@ -51,15 +51,8 @@ export function resolveCommandContext(
   const { name: profileName, profile } = resolveProfile(context, options.profile);
 
   const apiBase = resolveApiBase(options, profile);
-
-  const apiKey =
-    options.apiKey?.trim() ||
-    process.env.PAPERCLIP_API_KEY?.trim() ||
-    readKeyFromProfileEnv(profile);
   const resolvedApiKey = resolveApiKey(options, profile);
-  const explicitApiKey = resolvedApiKey.value;
-  const storedBoardCredential = explicitApiKey ? null : getStoredBoardCredential(apiBase);
-  const apiKey = explicitApiKey || storedBoardCredential?.token;
+  const apiKey = resolvedApiKey.value;
 
   const companyId =
     options.companyId?.trim() ||
@@ -80,8 +73,72 @@ export function resolveCommandContext(
     profileName,
     profile,
     json: Boolean(options.json),
-    authSource: explicitApiKey ? resolvedApiKey.source : storedBoardCredential ? "stored_board" : "none",
+    authSource: resolvedApiKey.source,
   };
+}
+
+export function resolveApiBase(options: Pick<BaseClientOptions, "apiBase" | "config">, profile: ClientContextProfile = {}): string {
+  return normalizeApiBase(
+    options.apiBase?.trim() ||
+    process.env.PAPERCLIP_API_URL?.trim() ||
+    profile.apiBase ||
+    inferApiBaseFromConfig(options.config),
+  );
+}
+
+export function normalizeApiBase(apiBase: string): string {
+  return apiBase.trim().replace(/\/+$/, "");
+}
+
+export function apiPath(strings: TemplateStringsArray, ...values: Array<string | number | boolean | null | undefined>): string {
+  let path = strings[0] ?? "";
+  values.forEach((value, index) => {
+    if (value === null || value === undefined || String(value).trim() === "") {
+      throw new Error("Cannot build API path with an empty path segment.");
+    }
+    path += `${encodeURIComponent(String(value))}${strings[index + 1] ?? ""}`;
+  });
+  return path;
+}
+
+export function inferContentTypeFromPath(filePath: string): string | undefined {
+  const ext = filePath.split(/[\\/]/).pop()?.split(".").pop()?.toLowerCase();
+  if (!ext) return undefined;
+  return {
+    avif: "image/avif",
+    csv: "text/csv",
+    gif: "image/gif",
+    htm: "text/html",
+    html: "text/html",
+    jpeg: "image/jpeg",
+    jpg: "image/jpeg",
+    json: "application/json",
+    m4v: "video/x-m4v",
+    md: "text/markdown",
+    mov: "video/quicktime",
+    mp4: "video/mp4",
+    pdf: "application/pdf",
+    png: "image/png",
+    qt: "video/quicktime",
+    svg: "image/svg+xml",
+    txt: "text/plain",
+    webm: "video/webm",
+    webp: "image/webp",
+    zip: "application/zip",
+  }[ext];
+}
+
+function resolveApiKey(
+  options: Pick<BaseClientOptions, "apiKey">,
+  profile: ClientContextProfile,
+): { value: string | undefined; source: "explicit" | "env" | "profile_env" | "none" } {
+  const optionValue = options.apiKey?.trim();
+  if (optionValue) return { value: optionValue, source: "explicit" };
+  const envValue = process.env.PAPERCLIP_API_KEY?.trim();
+  if (envValue) return { value: envValue, source: "env" };
+  const profileEnvValue = readKeyFromProfileEnv(profile);
+  if (profileEnvValue) return { value: profileEnvValue, source: "profile_env" };
+  return { value: undefined, source: "none" };
 }
 
 export function printOutput(data: unknown, opts: { json?: boolean; label?: string } = {}): void {

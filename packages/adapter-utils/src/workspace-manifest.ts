@@ -178,7 +178,7 @@ export function workspacePathMatcher(paths?: WorkspacePaths): { matches(relative
 export class WorkspaceNulParser {
   private readonly pending = Buffer.alloc(WORKSPACE_PATH_MAX_BYTES);
   private length = 0;
-  private readonly decoder = new TextDecoder("utf-8", { fatal: true });
+  private readonly decoder = new TextDecoder("utf-8", { fatal: true } as ConstructorParameters<typeof TextDecoder>[1]);
   constructor(private readonly record: (relative: string) => void) {}
   write(chunk: Buffer): void {
     let start = 0;

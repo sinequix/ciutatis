@@ -259,7 +259,7 @@ async function startNetworkAllowlistProxy(
       writeProxyError(response, 403, "network_target_denied", "Network target denied by Paperclip sandbox policy.");
       return;
     }
-    const upstream = http.request(target, {
+    const upstream = http.request(target.href, {
       method: request.method,
       headers: { ...request.headers, host: target.host },
     }, (upstreamResponse) => {

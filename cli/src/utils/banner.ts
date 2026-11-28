@@ -11,6 +11,8 @@ const CIUTATIS_ART = [
 
 const TAGLINE = "Civic Operations Platform — AI-powered governance";
 
+export const printPaperclipCliBanner = printCiutatisCliBanner;
+
 export function printCiutatisCliBanner(): void {
   const lines = [
     "",
