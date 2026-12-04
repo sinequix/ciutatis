@@ -7,7 +7,7 @@
 //   tsx scripts/migration-compatibility.ts <file.sql>...   classify the named files
 //   tsx scripts/migration-compatibility.ts --check [--base <ref>]
 //       fail when a migration added since the merge base with <ref>
-//       (default origin/master, then master) is `unknown` or `requires_staging`
+//       (default upstream/master, then origin/master, then master) is `unknown` or `requires_staging`
 //       without an override
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -48,7 +48,7 @@ function git(args: string[]): string | null {
 
 /** Journal migrations split by whether the merge base has them, or null without git history. */
 function migrationsAddedSince(requestedBase: string | null): { base: string; prior: string[]; files: string[] } | null {
-  for (const ref of requestedBase ? [requestedBase] : ["upstream/master", "origin/main", "main", "origin/master", "master"]) {
+  for (const ref of requestedBase ? [requestedBase] : ["upstream/master", "origin/master", "master"]) {
     const base = git(["merge-base", "HEAD", ref])?.trim();
     if (!base) continue;
     // ls-tree lists the current directory (the migrations folder) of the base.

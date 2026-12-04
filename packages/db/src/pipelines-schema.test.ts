@@ -2,7 +2,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   agents,
   companies,
-  governments,
   createDb,
   documents,
   issues,
@@ -49,17 +48,7 @@ describeEmbeddedPostgres("pipeline schema", () => {
   });
 
   it("persists one row per pipeline table and enforces unique keys and required checks", async () => {
-    const [government] = await db.insert(governments).values({
-      name: "Pipeline Government",
-      countryCode: "XX",
-      jurisdictionType: "municipality",
-    }).returning();
-    const [company] = await db.insert(companies).values({
-      name: "Pipeline Co",
-      issuePrefix: "PIP",
-      slug: "pipeline-co",
-      governmentId: government.id,
-    }).returning();
+    const [company] = await db.insert(companies).values({ name: "Pipeline Co", issuePrefix: "PIP" }).returning();
     const [agent] = await db.insert(agents).values({
       companyId: company.id,
       name: "Pipeline Agent",

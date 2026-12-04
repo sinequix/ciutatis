@@ -10,7 +10,6 @@ import {
   agents,
   authUsers,
   companies,
-  governments,
   companyMemberships,
   heartbeatRuns,
   instanceUserRoles,
@@ -32,6 +31,7 @@ import type { BetterAuthSessionResult } from "../auth/better-auth.js";
 import { logger } from "./logger.js";
 import { localAgentProcessBoundary, type LocalAgentProcessBoundary } from "./local-agent-process-boundary.js";
 import { resolveRequestRunIdentity } from "../services/run-identity.js";
+import { boardAuthService } from "../services/board-auth.js";
 import { preparedStatement } from "../services/prepared-statements.js";
 import { retryIdempotentDatabaseOperation } from "../database-retry.js";
 import { beginIdleTrackedWork } from "../services/task-admission.js";
@@ -273,13 +273,21 @@ const publicRoutineWebhookPath = /^\/api\/routine-triggers\/public\/[a-f0-9]{24}
 const publicMcpGatewayProtocolPath = /^\/mcp\/gateways\/gw_[a-f0-9]{32}\/?$/i;
 
 export function actorMiddleware(db: Db, opts: ActorMiddlewareOptions): RequestHandler {
+  const boardAuth = boardAuthService(db);
   const localBoundary = opts.deploymentMode === "local_trusted"
     ? opts.localAgentProcessBoundary === undefined ? localAgentProcessBoundary() : opts.localAgentProcessBoundary
     : null;
   const authenticate: RequestHandler = async (req, _res, next) => {
     req.actor =
       opts.deploymentMode === "local_trusted"
-        ? { type: "board", userId: "local-board", isInstanceAdmin: true, source: "local_implicit" }
+        ? {
+            type: "board",
+            userId: "local-board",
+            userName: "Local Board",
+            userEmail: null,
+            isInstanceAdmin: true,
+            source: "local_implicit",
+          }
         : { type: "none", source: "none" };
 
     // Routine ingress authenticates its own bearer/signature. Never interpret
@@ -345,6 +353,7 @@ export function actorMiddleware(db: Db, opts: ActorMiddlewareOptions): RequestHa
             userName: session.user.name ?? null,
             userEmail: session.user.email ?? null,
             companyIds: memberships.map((row) => row.companyId),
+            memberships,
             isInstanceAdmin: Boolean(roleRow),
             runId: runIdHeader ?? undefined,
             source: "session",
@@ -369,11 +378,49 @@ export function actorMiddleware(db: Db, opts: ActorMiddlewareOptions): RequestHa
     }
 
     const verifiedClaims = verifyLocalAgentJwt(token);
+    const boardKey = verifiedClaims ? null : await boardAuth.findBoardApiKeyByToken(token);
+    if (boardKey) {
+      const access = await boardAuth.resolveBoardAccess(boardKey.userId);
+      if (access.user) {
+        await boardAuth.touchBoardApiKey(boardKey.id);
+        const scopedCompanyIds = boardKey.companyId
+          ? access.companyIds.filter((id) => id === boardKey.companyId)
+          : access.companyIds;
+        const scopedMemberships = boardKey.companyId
+          ? access.memberships.filter((m) => m.companyId === boardKey.companyId)
+          : access.memberships;
+        const hasKeyRestriction = Boolean(
+          boardKey.companyId || boardKey.lockedProfile || boardKey.scopes,
+        );
+        req.actor = {
+          type: "board",
+          userId: boardKey.userId,
+          userName: access.user?.name ?? null,
+          userEmail: access.user?.email ?? null,
+          companyIds: scopedCompanyIds,
+          memberships: scopedMemberships,
+          isInstanceAdmin: hasKeyRestriction ? false : access.isInstanceAdmin,
+          ignoreInstanceAdmin: hasKeyRestriction ? true : undefined,
+          keyId: boardKey.id,
+          keyCompanyId: boardKey.companyId ?? null,
+          keyLockedProfile: boardKey.lockedProfile ?? null,
+          keyScopes: boardKey.scopes ?? null,
+          runId: runIdHeader || undefined,
+          source: "board_key",
+        };
+        if (isCloudManagedInstance() && (!hasKeyRestriction && access.isInstanceAdmin || scopedCompanyIds.length)) {
+          _res.once("finish", () => { if (_res.statusCode >= 200 && _res.statusCode < 400) idleApiActivity.record(); });
+        }
+        next();
+        return;
+      }
+    }
+
     const key = verifiedClaims ? null : await db
       .select()
       .from(agentApiKeys)
       .where(and(eq(agentApiKeys.keyHash, hashToken(token)), isNull(agentApiKeys.revokedAt)))
-      .then((rows) => rows[0] ?? null);
+      .then((rows) => rows.find((row) => !row.expiresAt || row.expiresAt.getTime() > Date.now()) ?? null);
 
     if (!key) {
       const claims = verifiedClaims;
@@ -970,50 +1017,22 @@ async function insertCloudTenantCompany(
   db: Db,
   input: { companyId: string; companyName: string; now: Date },
 ): Promise<void> {
-  const existing = await db
-    .select({ id: companies.id })
-    .from(companies)
-    .where(eq(companies.id, input.companyId))
-    .then((rows) => rows[0]);
-  if (existing) return;
-
-  const [government] = await db
-    .insert(governments)
-    .values({
-      name: input.companyName,
-      countryCode: "XX",
-      jurisdictionType: "self_host",
-      status: "active",
-      enrollmentStatus: "active",
-      enrolledAt: input.now,
-    })
-    .returning();
-  if (!government) throw new Error("Unable to provision tenant government");
-
   const base = deriveIssuePrefixBase(input.companyName);
   for (let attempt = 1; attempt <= MAX_ISSUE_PREFIX_ATTEMPTS; attempt += 1) {
-    const issuePrefix = `${base}${issuePrefixSuffixForAttempt(attempt)}`;
     try {
       await db
         .insert(companies)
         .values({
           id: input.companyId,
-          governmentId: government.id,
           name: input.companyName,
           description: null,
           status: "active",
-          issuePrefix,
-          slug: issuePrefix.toLowerCase(),
-          kind: "institution",
+          issuePrefix: `${base}${issuePrefixSuffixForAttempt(attempt)}`,
           updatedAt: input.now,
         })
         .onConflictDoNothing({
           target: companies.id,
         });
-      await db
-        .update(governments)
-        .set({ primaryInstitutionId: input.companyId, updatedAt: input.now })
-        .where(eq(governments.id, government.id));
       return;
     } catch (error) {
       if (!isIssuePrefixConflict(error)) throw error;

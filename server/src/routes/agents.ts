@@ -16,7 +16,7 @@ import { connectionManagementGuard, connectionRequestContext, connectionRequestU
 import { cancellationRequestId } from "../services/native-runtime/native-cancellation-request.js";
 import { NATIVE_CLEANUP_SETTLING_MESSAGE } from "../services/native-runtime/completed-turn-cleanup.js";
 import { agentHarnessType, isEnvironmentDriverSupportedForAdapter, normalizeClaudeRunnerOptions, type AgentConfigurationWarning, type AgentRunnerChoice } from "@paperclipai/shared";
-import { resolveNewAgentRunnerForCompany } from "../services/agent-runner-selection.js";
+import { assertRunnerTaskEnvironmentSupportsHarness, resolveNewAgentRunnerForCompany } from "../services/agent-runner-selection.js";
 import { PLUGIN_RUNNER_AI_CONNECTION_REQUIRED, pluginEnvironmentRunnerTaskDriver, pluginRunnerAiConnectionRequiredMessage, pluginRunnerAiConnectionRequiredTestResult } from "../services/plugin-runner-ai-connection.js";
 import { agentEnvironmentTestService } from "../services/agent-environment-test.js";
 import { qualifyAgentRunner } from "../services/agent-runner-qualification.js";
@@ -69,7 +69,7 @@ import { issueRunPresenceService } from "../services/issue-run-presence.js";
 import { returnStoppedWaitingTaskToTodo } from "../services/heartbeat/stopped-waiting-task.js";
 import { selectDashboardRunIds } from "../services/dashboard-run-selection.js";
 import { Router, type NextFunction, type Request, type Response } from "express";
-import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
+import { generateKeyPairSync, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
@@ -77,11 +77,11 @@ import type { Db } from "@paperclipai/db";
 import type { ChatChannelService } from "../services/chat-channels.js";
 import { activityLog, agents as agentsTable, chatConversations, companies, heartbeatRuns, issues as issuesTable, projects as projectsTable } from "@paperclipai/db";
 import { and, desc, eq, inArray, not, sql } from "drizzle-orm";
+import { sha256Digest } from "../services/feedback-redaction.js";
 import {
   agentSkillSyncSchema,
   agentMineInboxQuerySchema,
   ADAPTER_AGNOSTIC_KEYS,
-  AGENT_DEFAULT_MAX_CONCURRENT_RUNS,
   createAgentKeySchema,
   createAgentHireSchema,
   createAgentSchema,
@@ -95,7 +95,6 @@ import {
   type AgentSkillAssignmentMode,
   type AgentSkillSnapshot,
   type InstanceSchedulerHeartbeatAgent,
-  type PermissionKey,
   upsertAgentInstructionsFileSchema,
   restoreAgentInstructionSchema,
   resolveAgentInstructionCandidateSchema,
@@ -147,8 +146,7 @@ import {
   syncInstructionsBundleConfigFromFilePath,
   workspaceOperationService,
 } from "../services/index.js";
-import { assertAgentCapacity } from "../services/entitlements.js";
-import { badRequest, conflict, forbidden, HttpError, notFound, unauthorized, unprocessable } from "../errors.js";
+import { badRequest, conflict, forbidden, HttpError, notFound, unprocessable } from "../errors.js";
 import { ONBOARDING_FIRST_TASK_SKILL_KEY, PAPERCLIP_CORE_SKILL_KEYS } from "../services/company-skills.js";
 import { createRunSecretRedactionRegistry } from "../services/run-secret-redaction.js";
 import { agentBudgetPage, assertAuthenticated, assertBoard, assertCompanyAccess, COMPANY_BUDGETS_PAGE, assertInstanceAdmin, buildActorSecretContext, getAccessibleResource, getActorInfo, hasCompanyAccess } from "./authz.js";
@@ -159,10 +157,11 @@ import {
   collectAgentAdapterWorkspaceCommandPaths,
 } from "./workspace-command-authz.js";
 import type { PluginWorkerManager } from "../services/plugin-worker-manager.js";
+import { importAgentEnvironmentSkillsInBackground } from "../services/environment-skills.js";
 import { environmentService } from "../services/environments.js";
 
 import { environmentRuntimeService } from "../services/environment-runtime.js";
-import { pluginSupportsLoginPty, resolvePluginEnvironmentDriver, resolvePluginSandboxProviderDriverByKey } from "../services/plugin-environment-driver.js";
+import { pluginDriverLoginAdapters, resolvePluginEnvironmentDriver, resolvePluginSandboxProviderDriverByKey, sandboxProviderSupportsLoginPty } from "../services/plugin-environment-driver.js";
 import type { AdapterExecutionTarget } from "@paperclipai/adapter-utils/execution-target";
 import type {
   AdapterEnvironmentCheck,
@@ -229,7 +228,7 @@ import {
   SetupTokenSessionError,
   assessConfidentialStartup,
   evaluateConfidentialTransport,
-  isTerminalSessionState,
+  SETUP_TOKEN_ACTIVE_STATES,
   SETUP_TOKEN_START_FAILED,
   SETUP_TOKEN_SESSION_NOT_FOUND,
   SETUP_TOKEN_PROVIDER_UNSUPPORTED,
@@ -531,23 +530,6 @@ async function withHireRunLock<T>(key: string, fn: () => Promise<T>): Promise<T>
   }
 }
 
-function stableStringify(value: unknown): string {
-  if (value === null || typeof value !== "object") {
-    return JSON.stringify(value);
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map((entry) => stableStringify(entry)).join(",")}]`;
-  }
-  const entries = Object.entries(value as Record<string, unknown>)
-    .sort(([left], [right]) => left.localeCompare(right))
-    .map(([key, entry]) => `${JSON.stringify(key)}:${stableStringify(entry)}`);
-  return `{${entries.join(",")}}`;
-}
-
-function sha256Digest(value: unknown) {
-  return createHash("sha256").update(stableStringify(value)).digest("hex");
-}
-
 export function agentRoutes(
   db: Db,
   options: {
@@ -742,7 +724,7 @@ export function agentRoutes(
           row.companyId === key.companyId &&
           row.ownerUserId === key.ownerUserId &&
           row.adapterType === key.adapterType &&
-          !isTerminalSessionState(row.state) &&
+          SETUP_TOKEN_ACTIVE_STATES.includes(row.state) &&
           row.deadline > now
         ) {
           return { ...row };
@@ -899,8 +881,8 @@ export function agentRoutes(
       // earlier, so a managed reconciliation can rebind the environment to an
       // unsupported provider between the gate and the acquire; this fails closed
       // before the lease and the pseudo-terminal.
-      assertProviderSupportsLoginPty: (environmentId) =>
-        assertCodexLoginProviderCapability(environmentId),
+      assertProviderSupportsLoginPty: (environmentId, adapterType) =>
+        assertDeviceLoginProviderCapability(environmentId, adapterType),
       // Wire the live Codex pseudo-terminal opener through the plugin worker
       // manager route. The opener sets the sandbox `CODEX_HOME` to the same
       // server-controlled session home the descriptor-bound credential read
@@ -1491,39 +1473,16 @@ export function agentRoutes(
     );
   }
 
-  async function assertCompanyPermission(req: Request, companyId: string, permissionKey: PermissionKey) {
-    assertCompanyAccess(req, companyId);
-    if (req.actor.type === "agent") {
-      if (!req.actor.agentId) throw forbidden("Permission denied");
-      const allowed = await access.hasPermission(companyId, "agent", req.actor.agentId, permissionKey);
-      if (!allowed) throw forbidden("Permission denied");
-      return;
-    }
-    if (req.actor.type !== "board") throw unauthorized();
-    if (req.actor.source === "local_implicit") return;
-    const allowed = await access.canUser(companyId, req.actor.userId, permissionKey);
-    if (!allowed) throw forbidden("Permission denied");
-  }
-
-  async function requireAgentPermission(req: Request, res: Response, id: string, permissionKey: PermissionKey) {
-    const agent = await svc.getById(id);
-    if (!agent) {
-      res.status(404).json({ error: "Agent not found" });
-      return null;
-    }
-    await assertCompanyPermission(req, agent.companyId, permissionKey);
-    return agent;
-  }
-
   async function assertCanCreateAgentsForCompany(req: Request, companyId: string, options?: { hiring?: true }) {
     assertCompanyAccess(req, companyId);
-    await assertAgentCapacity(db, companyId);
     const decision = await access.decide({
       actor: req.actor,
       action: "agents:create",
       resource: { type: "company", companyId },
     });
     if (!decision.allowed) {
+      // An agent denied hiring otherwise searches other routes for an override.
+      // Say the denial is final and where a person can act instead.
       const explanation = options?.hiring && req.actor.type === "agent" && decision.reason === "deny_missing_grant"
         ? `${decision.explanation} This agent cannot hire or create agents, and no other route overrides this denial. A board user can hire the agent directly, or turn on hiring for this agent on its permissions page.`
         : decision.explanation;
@@ -1622,8 +1581,9 @@ export function agentRoutes(
     companyId: string,
     environmentId: string,
     options: { requireSetupTokenLoginProvider?: boolean; agentId?: string; adapterType?: string; selectComputer?: boolean },
-  ): Promise<string | undefined> {
-    const target = await resolveLoginEnvironmentTarget(db, { companyId, environmentId, ...options });
+    start?: { workerManager?: PluginWorkerManager },
+  ) {
+    const target = await resolveLoginEnvironmentTarget(db, { companyId, environmentId, ...options }, start);
     // Gate the Claude setup-token login on the provider capability. Only a
     // sandbox provider that advertises the setup-token login capability
     // implements the setup-token pseudo-terminal methods. The setup-token start
@@ -1632,9 +1592,9 @@ export function agentRoutes(
     // reconciliation that rebinds the environment to an unsupported provider
     // still fails closed before the lease and the pseudo-terminal.
     if (options.requireSetupTokenLoginProvider) {
-      await assertSetupTokenLoginProviderCapability(environmentId);
+      await assertSetupTokenLoginProviderCapability(target.environment.id);
     }
-    return target.agentId;
+    return target;
   }
 
   /**
@@ -1642,11 +1602,12 @@ export function agentRoutes(
    * capability. It resolves the effective provider from the current environment
    * config, then reads the static capability from the provider plugin manifest. It
    * never checks the provider by name. A missing provider, a missing plugin, a
-   * non-plugin provider, and a provider without the flag all return false. Both
-   * login flows share this resolver, so both gates read the same current
-   * capability.
+   * non-plugin provider, and a provider without the flag all return false. A
+   * plugin environment driver must also host this adapter's sign-in on its
+   * running worker. Both login flows share this resolver, so both gates read the
+   * same current capability.
    */
-  async function resolveProviderSupportsLoginPty(environmentId: string, requireCredentialRead = false): Promise<boolean> {
+  async function resolveProviderSupportsLoginPty(environmentId: string, adapterType: string): Promise<boolean> {
     const environment = await environmentsSvc.getById(environmentId);
     const config =
       environment?.config && typeof environment.config === "object"
@@ -1657,14 +1618,14 @@ export function agentRoutes(
       try {
         const resolved = await resolvePluginEnvironmentDriver({ db, workerManager: options.pluginWorkerManager, config: config as unknown as import("@paperclipai/shared").PluginEnvironmentConfig });
         const methods = options.pluginWorkerManager.getWorker(resolved.plugin.id)?.supportedMethods ?? [];
-        return pluginSupportsLoginPty(resolved.driver, methods, requireCredentialRead);
+        return pluginDriverLoginAdapters(resolved.driver, methods).includes(adapterType);
       } catch { return false; }
     }
     const provider = typeof config.provider === "string" ? config.provider : "";
     const resolved = provider
       ? await resolvePluginSandboxProviderDriverByKey({ db, driverKey: provider })
       : null;
-    return resolved?.driver.supportsLoginPty === true;
+    return resolved ? sandboxProviderSupportsLoginPty(resolved.driver) : false;
   }
 
   /**
@@ -1674,7 +1635,7 @@ export function agentRoutes(
    * so no session row, lease, or pseudo-terminal starts.
    */
   async function assertSetupTokenLoginProviderCapability(environmentId: string): Promise<void> {
-    if (!(await resolveProviderSupportsLoginPty(environmentId))) {
+    if (!(await resolveProviderSupportsLoginPty(environmentId, "claude_local"))) {
       throw unprocessable(SETUP_TOKEN_PROVIDER_UNSUPPORTED, {
         code: SETUP_TOKEN_PROVIDER_UNSUPPORTED_CODE,
       });
@@ -1682,15 +1643,15 @@ export function agentRoutes(
   }
 
   /**
-   * Fails closed when the environment provider does not advertise the login
-   * pseudo-terminal capability that the Codex device login needs. It reads the
-   * current provider capability. The Codex route runs it before any session or
+   * Fails closed when the environment provider does not host the device login
+   * for this adapter. It reads the current provider capability. The device
+   * login route runs it before any session or
    * lease state, and the lease-acquisition path runs it again from current runtime
    * state before the provider lease. It fails closed with the fixed, typed error,
    * so no session row, lease, or pseudo-terminal starts.
    */
-  async function assertCodexLoginProviderCapability(environmentId: string): Promise<void> {
-    if (!(await resolveProviderSupportsLoginPty(environmentId, true))) {
+  async function assertDeviceLoginProviderCapability(environmentId: string, adapterType: string): Promise<void> {
+    if (!(await resolveProviderSupportsLoginPty(environmentId, adapterType))) {
       throw unprocessable(DEVICE_LOGIN_PROVIDER_UNSUPPORTED, {
         code: DEVICE_LOGIN_PROVIDER_UNSUPPORTED_CODE,
       });
@@ -1775,7 +1736,7 @@ export function agentRoutes(
     const agent = await getAccessibleResource(req, res, svc.getById(id), "Agent not found");
     if (!agent) return null;
     if (req.actor.type === "board") {
-      await assertCompanyPermission(req, agent.companyId, "institutions:read");
+      await assertBoardCanManageAgentsForCompany(req, agent.companyId);
     }
     return agent;
   }
@@ -2282,9 +2243,6 @@ export function agentRoutes(
     if (parseBooleanLike(heartbeat.enabled) == null) {
       heartbeat.enabled = false;
     }
-    if (parseNumberLike(heartbeat.maxConcurrentRuns) == null) {
-      heartbeat.maxConcurrentRuns = AGENT_DEFAULT_MAX_CONCURRENT_RUNS;
-    }
 
     normalizedRuntimeConfig.heartbeat = heartbeat;
 
@@ -2592,14 +2550,8 @@ export function agentRoutes(
       return (updated as T | null) ?? { ...agent, adapterConfig: nextAdapterConfig };
     }
 
-    const bundleInput = input?.files
+    const files = input?.files
       ?? await loadDefaultAgentInstructionsBundle(resolveDefaultAgentInstructionsBundleRole(agent.role));
-    // Convert bundle files to Record<string, string> format
-    const files: Record<string, string> = Array.isArray((bundleInput as { files?: unknown }).files)
-      ? Object.fromEntries(
-        ((bundleInput as { files: Array<{ path: string; content: string }> }).files).map((f) => [f.path, f.content]),
-      )
-      : (bundleInput as Record<string, string>);
     const materialized = await instructions.materializeManagedBundle(
       agent,
       files,
@@ -3514,6 +3466,7 @@ export function agentRoutes(
           adapterType: type, adapterConfig: adapterConfigForTest,
           runner: testRunner,
           defaultEnvironmentId: requestedEnvironmentId,
+          pluginWorkers: options.pluginWorkerManager,
         });
       type = selection.adapterType;
       adapterConfigForTest = { ...selection.adapterConfig,
@@ -3808,14 +3761,19 @@ export function agentRoutes(
       const type = req.params.type as string;
       await assertCanCreateAgentsForCompany(req, companyId);
       const environmentId = asNonEmptyString(req.query.environmentId);
+      const onAgentComputer = environmentId
+        ? (await environmentsSvc.getById(environmentId))?.driver === "plugin"
+        : false;
       if (environmentId) {
-        await assertAdapterTestEnvironmentForCompany(companyId, environmentId, type);
+        await assertAdapterTestEnvironmentForCompany(companyId, environmentId, onAgentComputer ? "paperclip_runner" : type);
       }
       res.setHeader("Cache-Control", "no-store");
 
       let status: AdapterAuthSignal = "unknown";
       try {
-        if (type === "claude_local") {
+        if (onAgentComputer) {
+          status = "unknown";
+        } else if (type === "claude_local") {
           status = await evaluateClaudeAuthSignal(req, companyId, environmentId);
         } else if (type === "codex_local") {
           status = await evaluateCodexAuthSignal(req, companyId, environmentId);
@@ -3856,21 +3814,21 @@ export function agentRoutes(
         requestSchema: startAdapterAuthSessionRequestSchema,
         invalidRequestError: "The device login start request is invalid.",
         requestOverrides: { adapterType: type },
-        resolveTargetAgentId: async (data) => {
+        resolveTarget: async (data) => {
           // The device login runs on a real pseudo-terminal, so it needs a
           // provider that advertises the login pseudo-terminal capability. Gate
           // the route on the current provider capability before any session or
           // lease state. The lease-acquisition path re-checks it from current
           // runtime state before the provider lease.
-          const targetAgentId = await resolveSandboxLoginTarget(companyId, data.environmentId, {
+          const target = await resolveSandboxLoginTarget(companyId, data.environmentId, {
             agentId: data.agentId, adapterType: data.adapterType, selectComputer: Boolean(data.aiConnection),
-          });
-          await assertCodexLoginProviderCapability(data.environmentId);
-          return targetAgentId;
+          }, { workerManager: options.pluginWorkerManager });
+          await assertDeviceLoginProviderCapability(target.environment.id, data.adapterType);
+          return target;
         },
       });
       if (!resolved) return;
-      const { ownerUserId: startedByUserId, data, targetAgentId } = resolved;
+      const { ownerUserId: startedByUserId, data, target } = resolved;
 
       if (req.actor.type === "agent" && !data.aiConnection) throw forbidden("Agent logins must save a managed AI account");
       if (data.aiConnection) {
@@ -3882,8 +3840,9 @@ export function agentRoutes(
       try {
         result = await adapterLoginService.start({
           companyId,
-          environmentId: data.environmentId,
-          agentId: targetAgentId,
+          environmentId: target.environment.id,
+          agentId: target.agentId,
+          environmentDriver: target.environment.driver,
           adapterType: type,
           startedByUserId,
           ttlSeconds: data.ttlSeconds,
@@ -4132,8 +4091,8 @@ export function agentRoutes(
           assignmentMode: req.body.mode,
           mode: snapshot.mode,
           supported: snapshot.supported,
-          entryCount: snapshot.entries?.length ?? 0,
-          warningCount: snapshot.warnings?.length ?? 0,
+          entryCount: snapshot.entries.length,
+          warningCount: snapshot.warnings.length,
         },
       });
 
@@ -4513,8 +4472,12 @@ export function agentRoutes(
       );
     }
 
-    const rollbackWarnings = await checkAgentProtectedEnvironmentKeys(db, rollbackAdapterConfig,
-      typeof rollbackConfig.defaultEnvironmentId === "string" ? rollbackConfig.defaultEnvironmentId : null);
+    const rollbackEnvironmentId = typeof rollbackConfig.defaultEnvironmentId === "string" ? rollbackConfig.defaultEnvironmentId : null;
+    await assertRunnerTaskEnvironmentSupportsHarness(db, existing.companyId, {
+      adapterType: rollbackAdapterType, adapterConfig: rollbackAdapterConfig,
+      defaultEnvironmentId: rollbackEnvironmentId, pluginWorkers: options.pluginWorkerManager,
+    });
+    const rollbackWarnings = await checkAgentProtectedEnvironmentKeys(db, rollbackAdapterConfig, rollbackEnvironmentId);
 
     const actor = getActorInfo(req);
     const updated = await svc.rollbackConfigRevision(id, revisionId, {
@@ -4547,7 +4510,7 @@ export function agentRoutes(
     const id = req.params.id as string;
     const agent = await getAccessibleResource(req, res, svc.getById(id), "Agent not found");
     if (!agent) return;
-    await assertCompanyPermission(req, agent.companyId, "institutions:read");
+    await assertBoardCanManageAgentsForCompany(req, agent.companyId);
 
     const state = await heartbeat.getRuntimeState(id);
     res.json(state);
@@ -4558,7 +4521,7 @@ export function agentRoutes(
     const id = req.params.id as string;
     const agent = await getAccessibleResource(req, res, svc.getById(id), "Agent not found");
     if (!agent) return;
-    await assertCompanyPermission(req, agent.companyId, "institutions:read");
+    await assertBoardCanManageAgentsForCompany(req, agent.companyId);
 
     const sessions = await heartbeat.listTaskSessions(id);
     res.json(
@@ -4574,7 +4537,7 @@ export function agentRoutes(
     const id = req.params.id as string;
     const agent = await getAccessibleResource(req, res, svc.getById(id), "Agent not found");
     if (!agent) return;
-    await assertCompanyPermission(req, agent.companyId, "agents:update");
+    await assertBoardCanManageAgentsForCompany(req, agent.companyId);
 
     const taskKey: string | null = req.body.taskKey ?? null;
     const state = await heartbeat.resetRuntimeSession(id, { taskKey });
@@ -4708,7 +4671,7 @@ export function agentRoutes(
     }
     if (inheritRuntimeFrom === "caller" && hireRunner !== undefined) throw unprocessable("inheritRuntimeFrom=caller cannot be combined with runner");
     let configurationWarnings: AgentConfigurationWarning[] = [];
-    Object.assign(hireInput, await resolveNewAgentRunnerForCompany(db, companyId, { ...hireInput, runner: hireRunner,
+    Object.assign(hireInput, await resolveNewAgentRunnerForCompany(db, companyId, { ...hireInput, runner: hireRunner, pluginWorkers: options.pluginWorkerManager,
       onConfigurationWarnings: warnings => { configurationWarnings = warnings; } }));
     hireInput.adapterType = await assertSelectableAdapterType(hireInput.adapterType, hireInput.adapterConfig, companyId);
     const rawHireAdapterConfig = (hireInput.adapterConfig ?? {}) as Record<string, unknown>;
@@ -4882,7 +4845,7 @@ export function agentRoutes(
           ) ?? {};
         const requestedRuntimeConfig =
           redactEventPayload(
-            (normalizedHireInput.runtimeConfig ?? agent.runtimeConfig) as Record<string, unknown>,
+            (agent.runtimeConfig ?? normalizedHireInput.runtimeConfig) as Record<string, unknown>,
           ) ?? {};
         const requestedMetadata =
           redactEventPayload(
@@ -5059,7 +5022,7 @@ export function agentRoutes(
     assertExternalInstructionsAdmin(req, { id: agentId, companyId, name: createInput.name, adapterConfig: requestedCreateConfig });
     let configurationWarnings: AgentConfigurationWarning[] = [];
     Object.assign(createInput, await resolveNewAgentRunnerForCompany(db, companyId, { ...createInput, runner: createRunner, setupOnly: Boolean(setupId),
-      onConfigurationWarnings: warnings => { configurationWarnings = warnings; } }));
+      pluginWorkers: options.pluginWorkerManager, onConfigurationWarnings: warnings => { configurationWarnings = warnings; } }));
     createInput.adapterType = await assertSelectableAdapterType(createInput.adapterType, createInput.adapterConfig, companyId);
     const rawCreateAdapterConfig = (createInput.adapterConfig ?? {}) as Record<string, unknown>;
     assertProviderTraceSettingTransition(req, createInput.runtimeConfig);
@@ -5157,6 +5120,7 @@ export function agentRoutes(
         if (!(await assertAgentReadAllowed(req, res, createdAgent))) return;
         await assertCanReadConfigurations(req, companyId);
       }
+      importAgentEnvironmentSkillsInBackground(db, createdAgent);
       res.status(201).json({ ...redactAgentRowForResponse(createdAgent), ...(configurationWarnings.length ? { configurationWarnings } : {}) });
       return;
     }
@@ -5797,7 +5761,7 @@ export function agentRoutes(
       Object.assign(patchData, await resolveNewAgentRunnerForCompany(db, existing.companyId, {
         adapterType: convertingPi || convertingGrok ? existing.adapterType : typeof patchData.adapterType === "string" ? patchData.adapterType : existing.adapterType,
         adapterConfig: config, runner: runner ?? "paperclip", setupOnly: existing.lifecycleHolds?.includes("setup"),
-        onConfigurationWarnings: warnings => { configurationWarnings = warnings; },
+        pluginWorkers: options.pluginWorkerManager, onConfigurationWarnings: warnings => { configurationWarnings = warnings; },
         defaultEnvironmentId: hasOwn(patchData, "defaultEnvironmentId") ? patchData.defaultEnvironmentId as string | null : existing.defaultEnvironmentId,
       }));
     }
@@ -6003,6 +5967,12 @@ export function agentRoutes(
           allowedSandboxProviders: allowedSandboxProvidersForAgent(requestedAdapterType),
         },
       );
+      await assertRunnerTaskEnvironmentSupportsHarness(db, existing.companyId, {
+        adapterType: requestedAdapterType,
+        adapterConfig: asRecord(patchData.adapterConfig ?? existing.adapterConfig) ?? {},
+        defaultEnvironmentId: nextDefaultEnvironmentId,
+        pluginWorkers: options.pluginWorkerManager,
+      });
       const protectedKeyWarnings = await checkAgentProtectedEnvironmentKeys(db, patchData.adapterConfig ?? existing.adapterConfig, nextDefaultEnvironmentId);
       configurationWarnings.push(...protectedKeyWarnings.filter(warning => !configurationWarnings.some(existing => existing.field === warning.field)));
     }
@@ -6079,7 +6049,7 @@ export function agentRoutes(
   router.post("/agents/:id/pause", async (req, res) => {
     assertBoard(req);
     const id = req.params.id as string;
-    if (!(await requireAgentPermission(req, res, id, "agents:pause"))) {
+    if (!(await getAccessibleAgent(req, res, id))) {
       return;
     }
     const agent = await svcLifecycle.pauseAgent(id);
@@ -6104,7 +6074,7 @@ export function agentRoutes(
 
   router.post("/agents/:id/resume", async (req, res) => {
     const id = req.params.id as string;
-    const existing = await requireAgentPermission(req, res, id, "agents:pause");
+    const existing = await getAccessibleAgent(req, res, id);
     if (!existing) {
       return;
     }
@@ -6140,7 +6110,7 @@ export function agentRoutes(
   router.post("/agents/:id/clear-error", async (req, res) => {
     assertBoard(req);
     const id = req.params.id as string;
-    const existing = await requireAgentPermission(req, res, id, "agents:pause");
+    const existing = await getAccessibleAgent(req, res, id);
     if (!existing) {
       return;
     }
@@ -6172,7 +6142,7 @@ export function agentRoutes(
   router.post("/agents/:id/approve", async (req, res) => {
     assertBoard(req);
     const id = req.params.id as string;
-    const existing = await requireAgentPermission(req, res, id, "agents:create");
+    const existing = await getAccessibleAgent(req, res, id);
     if (!existing) {
       return;
     }
@@ -6207,7 +6177,7 @@ export function agentRoutes(
 
   router.post("/agents/:id/terminate", async (req, res) => {
     const id = req.params.id as string;
-    const existing = await requireAgentPermission(req, res, id, "agents:terminate");
+    const existing = await getAccessibleAgent(req, res, id);
     if (!existing) {
       return;
     }
@@ -6264,7 +6234,7 @@ export function agentRoutes(
   router.delete("/agents/:id", async (req, res) => {
     assertBoard(req);
     const id = req.params.id as string;
-    if (!(await requireAgentPermission(req, res, id, "agents:terminate"))) {
+    if (!(await getAccessibleAgent(req, res, id))) {
       return;
     }
     const agent = await svc.remove(id);
@@ -6285,10 +6255,19 @@ export function agentRoutes(
     res.json({ ok: true });
   });
 
+  function assertBoardKeyCanManageAgentKeys(req: Request) {
+    if (req.actor.source === "board_key" && (req.actor.keyLockedProfile || req.actor.keyScopes)) {
+      throw forbidden("Scoped or profile-locked board API keys cannot manage agent API keys", {
+        code: "scope_denied",
+      });
+    }
+  }
+
   router.get("/agents/:id/keys", async (req, res) => {
     assertBoard(req);
+    assertBoardKeyCanManageAgentKeys(req);
     const id = req.params.id as string;
-    const agent = await requireAgentPermission(req, res, id, "agents:keys.manage");
+    const agent = await getAccessibleAgent(req, res, id);
     if (!agent) {
       return;
     }
@@ -6298,8 +6277,9 @@ export function agentRoutes(
 
   router.post("/agents/:id/keys", validate(createAgentKeySchema), async (req, res) => {
     assertBoard(req);
+    assertBoardKeyCanManageAgentKeys(req);
     const id = req.params.id as string;
-    const agent = await requireAgentPermission(req, res, id, "agents:keys.manage");
+    const agent = await getAccessibleAgent(req, res, id);
     if (!agent) {
       return;
     }
@@ -6327,9 +6307,10 @@ export function agentRoutes(
 
   router.delete("/agents/:id/keys/:keyId", async (req, res) => {
     assertBoard(req);
+    assertBoardKeyCanManageAgentKeys(req);
     const id = req.params.id as string;
     const keyId = req.params.keyId as string;
-    const agent = await requireAgentPermission(req, res, id, "agents:keys.manage");
+    const agent = await getAccessibleAgent(req, res, id);
     if (!agent) {
       return;
     }
@@ -6340,7 +6321,7 @@ export function agentRoutes(
       return;
     }
 
-    const revoked = await svc.revokeKey(keyId);
+    const revoked = await svc.revokeKey(agent.id, keyId);
     if (!revoked) {
       res.status(404).json({ error: "Key not found" });
       return;
@@ -6385,7 +6366,6 @@ export function agentRoutes(
     const id = req.params.id as string;
     const agent = await getAccessibleResource(req, res, svc.getById(id), "Agent not found");
     if (!agent) return;
-    await assertCompanyPermission(req, agent.companyId, "agents:invoke");
 
     if (req.actor.type === "agent") {
       if (req.actor.agentId !== id) {
@@ -6669,7 +6649,6 @@ export function agentRoutes(
     const id = req.params.id as string;
     const agent = await getAccessibleResource(req, res, svc.getById(id), "Agent not found");
     if (!agent) return;
-    await assertCompanyPermission(req, agent.companyId, "agents:invoke");
 
     if (req.actor.type === "agent") {
       if (req.actor.agentId !== id) {
@@ -6779,7 +6758,7 @@ export function agentRoutes(
     const id = req.params.id as string;
     const agent = await getAccessibleResource(req, res, svc.getById(id), "Agent not found");
     if (!agent) return;
-    await assertCompanyPermission(req, agent.companyId, "agents:update");
+    await assertBoardCanManageAgentsForCompany(req, agent.companyId);
     if (agent.adapterType !== "claude_local") {
       res.status(400).json({ error: "Login is only supported for claude_local agents" });
       return;
@@ -7073,17 +7052,18 @@ export function agentRoutes(
         }
         return false;
       },
-      resolveTargetAgentId: (data) =>
+      resolveTarget: (data) =>
         resolveSandboxLoginTarget(companyId, data.environmentId, {
           requireSetupTokenLoginProvider: true,
           agentId: data.agentId,
           adapterType: data.adapterType,
           selectComputer: Boolean(data.aiConnection),
-        }),
+        }, { workerManager: options.pluginWorkerManager }),
     });
     if (!resolved) return;
-    const { ownerUserId, data, targetAgentId } = resolved;
-    const { environmentId, adapterType } = data;
+    const { ownerUserId, data, target } = resolved;
+    const { adapterType } = data;
+    const environmentId = target.environment.id;
     if (req.actor.type === "agent" && !data.aiConnection) throw forbidden("Agent logins must save a managed AI account");
     if (data.aiConnection) {
       await assertAiConnectionCreateAccess(db, req, companyId, data.aiConnection);
@@ -7096,7 +7076,7 @@ export function agentRoutes(
       ownerUserId,
       adapterType,
       environmentId,
-      agentId: targetAgentId,
+      agentId: target.agentId,
       confirmedOverwrite,
       aiConnection: data.aiConnection,
       managementContext: continuingConnectionManagement(connectionRequestContext(req)),

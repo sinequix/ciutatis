@@ -5,22 +5,26 @@ import { and, count as countFn, eq } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "@paperclipai/db";
 import { agents as agentsTable } from "@paperclipai/db";
-import type { CompanyPortabilityImportResult, PermissionKey } from "@paperclipai/shared";
+import type { CompanyPortabilityImportResult } from "@paperclipai/shared";
 import {
   MAX_ZIP_ENTRY_DECOMPRESSED_BYTES,
   MAX_ZIP_TOTAL_DECOMPRESSED_BYTES,
   readZipArchive,
 } from "@paperclipai/shared/portability-zip";
 import {
-  createCompanySchema,
-  updateCompanySchema,
+  DEFAULT_FEEDBACK_DATA_SHARING_TERMS_VERSION,
   SETTINGS_OPERATOR_MANAGED_ERROR_CODE,
   companyArtifactsQuerySchema,
   companyPortabilityExportSchema,
   companyPortabilityImportSchema,
   companyPortabilityPreviewSchema,
+  createCompanySchema,
+  feedbackTargetTypeSchema,
+  feedbackTraceStatusSchema,
+  feedbackVoteValueSchema,
   hidesCompanyPage,
   updateCompanyBrandingSchema,
+  updateCompanySchema,
 } from "@paperclipai/shared";
 import {
   COMPANY_IMPORT_TRANSFERS_ROUTE_PATH,
@@ -30,7 +34,7 @@ import {
   type CompanyImportTransferPartUploadResult,
   type CompanyImportTransferStatus,
 } from "@paperclipai/shared/company-import-transfer";
-import { badRequest, conflict, forbidden, notFound, unauthorized, unprocessable } from "../errors.js";
+import { badRequest, conflict, forbidden, notFound, unprocessable } from "../errors.js";
 import { authorizationDeniedDetails, issueReadSqlCondition } from "../services/authorization.js";
 import { PORTABLE_ZIP_UPLOAD_LIMIT_BYTES } from "../http/body-limits.js";
 import { logger } from "../middleware/logger.js";
@@ -51,12 +55,14 @@ import { resolvePortableExportAgentSelection } from "../services/company-portabi
 import {
   accessService,
   agentService,
+  budgetService,
   heartbeatService,
   buildExportFidelityReport,
   collectExportFidelityCounts,
   companyArtifactsService,
   companyPortabilityService,
   companyService,
+  feedbackService,
   logActivity,
   workTimelineService,
 } from "../services/index.js";
@@ -278,24 +284,11 @@ export function companyRoutes(db: Db, storage?: StorageService, options?: Compan
     cancelWorkForScope: (scope) => heartbeatService(db).cancelBudgetScopeWork(scope),
   });
   const agents = agentService(db);
-  const portability = companyPortabilityService(db);
+  const portability = companyPortabilityService(db, storage);
   const access = accessService(db);
-
-  async function assertCompanyPermission(req: Request, companyId: string, permissionKey: PermissionKey) {
-    assertCompanyAccess(req, companyId);
-    if (req.actor.type === "agent") {
-      if (!req.actor.agentId) throw forbidden("Permission denied");
-      const allowed = await access.hasPermission(companyId, "agent", req.actor.agentId, permissionKey);
-      if (!allowed) throw forbidden("Permission denied");
-      return;
-    }
-    if (req.actor.type !== "board") throw unauthorized();
-    if (req.actor.source === "local_implicit") return;
-    const allowed = await access.canUser(companyId, req.actor.userId, permissionKey);
-    if (!allowed) throw forbidden("Permission denied");
-  }
-
+  const budgets = budgetService(db);
   const artifacts = companyArtifactsService(db, storage);
+  const feedback = feedbackService(db);
   const importJobs = new Map<string, ImportJobRecord>();
   // Terminal jobs are retained in memory for an hour after they settle. A long
   // import can outlast a user stepping away, and dropping the completion after
@@ -306,10 +299,8 @@ export function companyRoutes(db: Db, storage?: StorageService, options?: Compan
   // the client now treats as a soft success once it has seen the job running).
   const importJobTerminalRetentionMs = 60 * 60 * 1000;
 
-  async function requireCompany(companyId: string) {
-    const company = await svc.getById(companyId);
-    if (!company) throw notFound("Company not found");
-    return company;
+  function parseBooleanQuery(value: unknown) {
+    return value === true || value === "true" || value === "1";
   }
 
   function parseDateQuery(value: unknown, field: string) {
@@ -372,8 +363,8 @@ export function companyRoutes(db: Db, storage?: StorageService, options?: Compan
   }
 
   async function assertSameCompanyCeoAgentOrBoard(req: Request, companyId: string, capability: string) {
+    assertCompanyAccess(req, companyId);
     if (req.actor.type === "board") {
-      await assertCompanyPermission(req, companyId, "institutions:update");
       return;
     }
     if (!req.actor.agentId) throw forbidden("Agent authentication required");
@@ -393,31 +384,34 @@ export function companyRoutes(db: Db, storage?: StorageService, options?: Compan
     if (scope !== undefined && scope !== "accessible") {
       throw badRequest("scope must be a single accessible value when provided");
     }
-    const companies = await svc.list();
+    const result = await svc.list();
     // Navigation needs the same membership scope as company detail routes.
     // Instance admins can inspect the directory without membership, but that
     // visibility alone does not let them open a company's inbox or tasks.
     if (scope === "accessible") {
-      res.json(companies.filter((company) => hasCompanyAccess(req, company.id)));
+      res.json(result.filter((company) => hasCompanyAccess(req, company.id)));
       return;
     }
     if (req.actor.source === "local_implicit" || req.actor.isInstanceAdmin) {
-      res.json(companies);
+      res.json(result);
       return;
     }
     const allowed = new Set(req.actor.companyIds ?? []);
-    res.json(companies.filter((company) => allowed.has(company.id)));
+    res.json(result.filter((company) => allowed.has(company.id)));
   });
 
   router.get("/stats", async (req, res) => {
     assertBoard(req);
+    const allowed = req.actor.source === "local_implicit" || req.actor.isInstanceAdmin
+      ? null
+      : new Set(req.actor.companyIds ?? []);
     const stats = await svc.stats();
-    if (req.actor.source === "local_implicit" || req.actor.isInstanceAdmin) {
+    if (!allowed) {
       res.json(stats);
       return;
     }
-    const allowed = new Set(req.actor.companyIds ?? []);
-    res.json(Object.fromEntries(Object.entries(stats).filter(([companyId]) => allowed.has(companyId))));
+    const filtered = Object.fromEntries(Object.entries(stats).filter(([companyId]) => allowed.has(companyId)));
+    res.json(filtered);
   });
 
   // Common malformed path when companyId is empty in "/api/companies/{companyId}/issues".
@@ -504,6 +498,34 @@ export function companyRoutes(db: Db, storage?: StorageService, options?: Compan
       return;
     }
     res.json(company);
+  });
+
+  router.get("/:companyId/feedback-traces", async (req, res) => {
+    const companyId = req.params.companyId as string;
+    assertCompanyAccess(req, companyId);
+    assertBoard(req);
+
+    const targetTypeRaw = typeof req.query.targetType === "string" ? req.query.targetType : undefined;
+    const voteRaw = typeof req.query.vote === "string" ? req.query.vote : undefined;
+    const statusRaw = typeof req.query.status === "string" ? req.query.status : undefined;
+    const issueId = typeof req.query.issueId === "string" && req.query.issueId.trim().length > 0 ? req.query.issueId : undefined;
+    const projectId = typeof req.query.projectId === "string" && req.query.projectId.trim().length > 0
+      ? req.query.projectId
+      : undefined;
+
+    const traces = await feedback.listFeedbackTraces({
+      companyId,
+      issueId,
+      projectId,
+      targetType: targetTypeRaw ? feedbackTargetTypeSchema.parse(targetTypeRaw) : undefined,
+      vote: voteRaw ? feedbackVoteValueSchema.parse(voteRaw) : undefined,
+      status: statusRaw ? feedbackTraceStatusSchema.parse(statusRaw) : undefined,
+      from: parseDateQuery(req.query.from, "from"),
+      to: parseDateQuery(req.query.to, "to"),
+      sharedOnly: parseBooleanQuery(req.query.sharedOnly),
+      includePayload: parseBooleanQuery(req.query.includePayload),
+    });
+    res.json(traces);
   });
 
   router.post("/:companyId/export", async (req, res) => {
@@ -1195,7 +1217,6 @@ export function companyRoutes(db: Db, storage?: StorageService, options?: Compan
     if (!(req.actor.source === "local_implicit" || req.actor.isInstanceAdmin)) {
       throw forbidden("Instance admin required");
     }
-    const actor = getActorInfo(req);
     const ownerPrincipalId = req.actor.userId ?? "local-board";
     const company = await svc.create({
       ...req.body,
@@ -1210,41 +1231,32 @@ export function companyRoutes(db: Db, storage?: StorageService, options?: Compan
     );
     await logActivity(db, {
       companyId: company.id,
-      actorType: actor.actorType,
-      actorId: actor.actorId,
-      agentId: actor.agentId,
-      runId: actor.runId,
+      actorType: "user",
+      actorId: req.actor.userId ?? "board",
       action: "company.created",
       entityType: "company",
       entityId: company.id,
       details: { name: company.name },
     });
+    if (company.budgetMonthlyCents > 0) {
+      await budgets.upsertPolicy(
+        company.id,
+        {
+          scopeType: "company",
+          scopeId: company.id,
+          amount: company.budgetMonthlyCents,
+          windowKind: "calendar_month_utc",
+        },
+        req.actor.userId ?? "board",
+      );
+    }
     res.status(201).json(company);
   });
 
-  router.post("/import/preview", validate(companyPortabilityPreviewSchema), async (req, res) => {
-    assertBoard(req);
-    res.json(await portability.previewImport(req.body));
-  });
-
-  router.post("/import", validate(companyPortabilityImportSchema), async (req, res) => {
-    assertBoard(req);
-    res.status(201).json(await portability.importBundle(req.body, req.actor.userId ?? null));
-  });
-
-  router.get("/:companyId", async (req, res) => {
+  router.patch("/:companyId", async (req, res) => {
     const companyId = req.params.companyId as string;
-    assertCompanyAccess(req, companyId);
-    res.json(await requireCompany(companyId));
-  });
+    await assertSameCompanyCeoAgentOrBoard(req, companyId, "company settings");
 
-  router.patch("/:companyId", validate(updateCompanySchema), async (req, res) => {
-    const companyId = req.params.companyId as string;
-    await assertCompanyPermission(
-      req,
-      companyId,
-      req.actor.type === "agent" ? "institutions:branding" : "institutions:update",
-    );
     const actor = getActorInfo(req);
     let body: Record<string, unknown>;
 
@@ -1277,6 +1289,20 @@ export function companyRoutes(db: Db, storage?: StorageService, options?: Compan
       }
     }
 
+    if (req.actor.type !== "agent") {
+      if (body.feedbackDataSharingEnabled === true && !existingCompany.feedbackDataSharingEnabled) {
+        body = {
+          ...body,
+          feedbackDataSharingConsentAt: new Date(),
+          feedbackDataSharingConsentByUserId: req.actor.userId ?? "local-board",
+          feedbackDataSharingTermsVersion:
+            typeof body.feedbackDataSharingTermsVersion === "string" && body.feedbackDataSharingTermsVersion.length > 0
+              ? body.feedbackDataSharingTermsVersion
+              : DEFAULT_FEEDBACK_DATA_SHARING_TERMS_VERSION,
+        };
+      }
+    }
+
     const transitionsToArchived =
       body.status === "archived" && existingCompany.status !== "archived";
     const transitionsArchivedToActive =
@@ -1299,7 +1325,7 @@ export function companyRoutes(db: Db, storage?: StorageService, options?: Compan
       transitionsArchivedToActive ||
       transitionsPausedToActiveWithArchivePausedAgents;
 
-    const company = await svc.update(companyId, body);
+    const company = await svc.update(companyId, body, actor);
     if (!company) {
       res.status(404).json({ error: "Company not found" });
       return;
@@ -1323,7 +1349,7 @@ export function companyRoutes(db: Db, storage?: StorageService, options?: Compan
 
   router.patch("/:companyId/branding", async (req, res) => {
     const companyId = req.params.companyId as string;
-    await assertCompanyPermission(req, companyId, "institutions:branding");
+    await assertSameCompanyCeoAgentOrBoard(req, companyId, "company branding");
     const body = updateCompanyBrandingSchema.parse(req.body);
     const company = await svc.update(companyId, body);
     if (!company) {
@@ -1348,8 +1374,9 @@ export function companyRoutes(db: Db, storage?: StorageService, options?: Compan
 
   router.post("/:companyId/archive", async (req, res) => {
     const companyId = req.params.companyId as string;
-    await assertCompanyPermission(req, companyId, "government:institutions.archive");
-    const company = await svc.archive(companyId);
+    assertCompanyAccess(req, companyId);
+    assertBoard(req);
+    const company = await svc.archive(companyId, getActorInfo(req));
     if (!company) {
       res.status(404).json({ error: "Company not found" });
       return;
@@ -1359,19 +1386,14 @@ export function companyRoutes(db: Db, storage?: StorageService, options?: Compan
 
   router.delete("/:companyId", async (req, res) => {
     const companyId = req.params.companyId as string;
-    await assertCompanyPermission(req, companyId, "government:institutions.archive");
+    assertCompanyAccess(req, companyId);
+    assertBoard(req);
     const company = await svc.remove(companyId);
     if (!company) {
       res.status(404).json({ error: "Company not found" });
       return;
     }
     res.json({ ok: true });
-  });
-
-  router.post("/:companyId/export", validate(companyPortabilityExportSchema), async (req, res) => {
-    const companyId = req.params.companyId as string;
-    await assertCompanyPermission(req, companyId, "institutions:update");
-    res.json(await portability.exportBundle(companyId, req.body));
   });
 
   return router;

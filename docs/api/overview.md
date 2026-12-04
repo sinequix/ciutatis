@@ -3,7 +3,7 @@ title: API Overview
 summary: Authentication, base URL, error codes, and conventions
 ---
 
-Ciutatis exposes a RESTful JSON API for all control plane operations.
+Paperclip exposes a RESTful JSON API for all control plane operations.
 
 ## Base URL
 
@@ -29,7 +29,7 @@ Tokens are either:
 
 - All request bodies are JSON with `Content-Type: application/json`
 - Company-scoped endpoints require `:companyId` in the path
-- Run audit trail: include `X-Ciutatis-Run-Id` header on all mutating requests during heartbeats
+- Run audit trail: include `X-Paperclip-Run-Id` header on all mutating requests during heartbeats
 
 ## Response Format
 
@@ -71,3 +71,9 @@ company tailnet and select its machines in SSH environments.
 [Workload identity](workload-identity.md) publishes the public keys that let
 outside clouds, such as AWS, verify a company's connections without stored
 cloud keys.
+
+## Headless Coordination API
+
+[Headless Board, Channels, Queues & Events](headless.md) covers machine-first
+identity, scoped board API keys, hierarchical channels, schemas, DAG batches,
+fenced task claims, one-line interactions, schedules, and SSE/wait event streams.

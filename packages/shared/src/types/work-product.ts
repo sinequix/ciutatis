@@ -65,12 +65,6 @@ export interface AttachmentArtifactWorkProductMetadata {
   originalFilename?: string | null;
 }
 
-/** Ciutatis civic aliases */
-export type RequestWorkProduct = IssueWorkProduct;
-export type RequestWorkProductType = IssueWorkProductType;
-export type RequestWorkProductProvider = IssueWorkProductProvider;
-export type RequestWorkProductStatus = IssueWorkProductStatus;
-export type RequestWorkProductReviewState = IssueWorkProductReviewState;
 export type PullRequestWorkProductState = "open" | "draft" | "merged" | "closed";
 
 export interface PullRequestWorkProductMetadata {

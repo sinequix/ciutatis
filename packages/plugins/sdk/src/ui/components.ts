@@ -404,6 +404,18 @@ export interface ProjectPickerProps {
   onConfirm?: () => void;
 }
 
+export interface ManagedRoutinesListAgent {
+  id: string;
+  name: string;
+  icon?: string | null;
+}
+
+export interface ManagedRoutinesListProject {
+  id: string;
+  name: string;
+  color?: string | null;
+}
+
 export interface ManagedRoutineMissingRef {
   resourceKind: string;
   resourceKey: string;
@@ -434,8 +446,8 @@ export interface ManagedRoutinesListItem {
 
 export interface ManagedRoutinesListProps {
   routines: ManagedRoutinesListItem[];
-  agents?: Array<{ id: string; name: string; icon?: string | null }>;
-  projects?: Array<{ id: string; name: string; color?: string | null }>;
+  agents?: ManagedRoutinesListAgent[];
+  projects?: ManagedRoutinesListProject[];
   pluginDisplayName?: string | null;
   emptyMessage?: string;
   runningRoutineKey?: string | null;
@@ -462,7 +474,7 @@ export interface ManagedRoutinesListProps {
  * @see PLUGIN_SPEC.md §19.6 — Shared Components
  */
 function createSdkUiComponent<TProps>(name: string): React.ComponentType<TProps> {
-  return function CiutatisSdkUiComponent(props: TProps) {
+  return function PaperclipSdkUiComponent(props: TProps) {
     return renderSdkUiComponent(name, props) as React.ReactNode;
   };
 }
@@ -580,7 +592,6 @@ export const AssigneePicker = createSdkUiComponent<AssigneePickerProps>("Assigne
 export const ProjectPicker = createSdkUiComponent<ProjectPickerProps>("ProjectPicker");
 
 /**
- * Renders host-managed routine rows for plugins that provision routines.
+ * Renders Paperclip's native managed routines list for plugin settings pages.
  */
 export const ManagedRoutinesList = createSdkUiComponent<ManagedRoutinesListProps>("ManagedRoutinesList");
-

@@ -1,103 +1,3 @@
-// Ciutatis civic validators
-export {
-  publicContactSubmissionSchema,
-  type PublicContactSubmissionInput,
-} from "./public-contact.js";
-
-export {
-  publicRequestCreateSchema,
-  publicRequestCommentSchema,
-  type PublicRequestCreate,
-  type PublicRequestComment,
-} from "./public-portal.js";
-
-export {
-  createInstitutionSchema,
-  updateInstitutionSchema,
-  type CreateInstitution,
-  type UpdateInstitution,
-} from "./institution.js";
-
-export {
-  createTenantInstanceSchema,
-  updateTenantInstanceSchema,
-  tenantBootstrapStatusSchema,
-  tenantProvisioningJobSchema,
-  type CreateTenantInstance,
-  type TenantProvisioningJobInput,
-  type UpdateTenantInstance,
-} from "./tenant-instance.js";
-
-export {
-  portabilitySecretRequirementSchema,
-  portabilityInstitutionManifestEntrySchema,
-  institutionPortabilityExportSchema,
-  institutionPortabilityPreviewSchema,
-  institutionPortabilityImportSchema,
-  type InstitutionPortabilityExport,
-  type InstitutionPortabilityPreview,
-  type InstitutionPortabilityImport,
-} from "./institution-portability.js";
-
-export {
-  createRequestSchema,
-  createRequestLabelSchema,
-  updateRequestSchema,
-  requestExecutionWorkspaceSettingsSchema,
-  requestAssigneeAdapterOverridesSchema,
-  checkoutRequestSchema,
-  addRequestCommentSchema,
-  linkRequestApprovalSchema,
-  createRequestAttachmentMetadataSchema,
-  REQUEST_DOCUMENT_FORMATS,
-  requestDocumentFormatSchema,
-  requestDocumentKeySchema,
-  upsertRequestDocumentSchema,
-  type CreateRequest,
-  type CreateRequestLabel,
-  type UpdateRequest,
-  type RequestExecutionWorkspaceSettings,
-  type CheckoutRequest,
-  type AddRequestComment,
-  type LinkRequestApproval,
-  type CreateRequestAttachmentMetadata,
-  type RequestDocumentFormat,
-  type UpsertRequestDocument,
-} from "./request.js";
-
-export {
-  createObjectiveSchema,
-  updateObjectiveSchema,
-  type CreateObjective,
-  type UpdateObjective,
-} from "./objective.js";
-
-
-export {
-  createRequestWorkProductSchema,
-  updateRequestWorkProductSchema,
-  requestWorkProductTypeSchema,
-  requestWorkProductStatusSchema,
-  requestWorkProductReviewStateSchema,
-  type CreateRequestWorkProduct,
-  type UpdateRequestWorkProduct,
-} from "./work-product.js";
-
-
-export {
-  createInstitutionInviteSchema,
-  updateUserInstitutionAccessSchema,
-  type CreateInstitutionInvite,
-  type UpdateUserInstitutionAccess,
-} from "./access.js";
-
-
-export {
-  issueAssigneeAdapterOverridesSchema,
-  ISSUE_DOCUMENT_FORMATS,
-} from "./issue.js";
-
-// --- upstream validators ---
 export {
   connectionsSearchInputSchema,
   connectionRequestInputSchema,
@@ -148,22 +48,9 @@ export {
   managedSettingMetadataSchema,
   patchInstanceExperimentalSettingsSchema,
   patchInstanceSettingsSchema,
-  issueGraphLivenessAutoRecoveryRequestSchema,
-  tenantProvisioningSettingsSchema,
-  patchTenantProvisioningSettingsSchema,
-  cloudflareProvisioningSettingsSchema,
-  patchCloudflareProvisioningSettingsSchema,
-  cloudflareProvisioningValidationResultSchema,
-  tenantInstanceStatusSchema,
   type InstanceExperimentalSettings,
   type PatchInstanceExperimentalSettings,
   type PatchInstanceSettings,
-  type IssueGraphLivenessAutoRecoveryRequest,
-  type TenantProvisioningSettings,
-  type PatchTenantProvisioningSettings,
-  type PatchCloudflareProvisioningSettings,
-  type CloudflareProvisioningSettings,
-  type CloudflareProvisioningValidationResult,
 } from "./instance.js";
 
 export {
@@ -537,6 +424,7 @@ export {
 } from "./document-annotation.js";
 
 export {
+  MAX_ISSUE_KV_LABELS,
   createIssueSchema,
   issueSummariesQuerySchema,
   issueChatBootstrapQuerySchema,
@@ -1059,6 +947,8 @@ export {
   connectionTokenSubjectSchema,
   startConnectionAuthorizationSchema,
   createConnectionGrantDelegationSchema,
+  replaceDedicatedAccountAgentsSchema,
+  DEDICATED_ACCOUNT_SHARE_LIMIT,
   replaceConnectionGrantMembersSchema,
   createToolTrustRuleFromActionRequestSchema,
   revokeToolTrustRuleSchema,
@@ -1151,6 +1041,7 @@ export {
   type UpsertToolCatalogEntry,
   type ConnectionTokenRequestInput,
   type CreateConnectionGrantDelegation,
+  type ReplaceDedicatedAccountAgents,
   type ReplaceConnectionGrantMembersInput,
   type ToolPolicyTestRequestInput,
   type CreateToolTrustRuleFromActionRequest,

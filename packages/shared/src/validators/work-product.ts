@@ -103,12 +103,3 @@ export const updateIssueWorkProductSchema = objectWithoutDefaults(
 ).partial();
 
 export type UpdateIssueWorkProduct = z.infer<typeof updateIssueWorkProductSchema>;
-
-/** Ciutatis civic aliases for work products */
-export const createRequestWorkProductSchema = createIssueWorkProductSchema;
-export const updateRequestWorkProductSchema = updateIssueWorkProductSchema;
-export const requestWorkProductTypeSchema = issueWorkProductTypeSchema;
-export const requestWorkProductStatusSchema = issueWorkProductStatusSchema;
-export const requestWorkProductReviewStateSchema = issueWorkProductReviewStateSchema;
-export type CreateRequestWorkProduct = CreateIssueWorkProduct;
-export type UpdateRequestWorkProduct = UpdateIssueWorkProduct;

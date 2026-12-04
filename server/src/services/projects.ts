@@ -1303,7 +1303,7 @@ export function projectService(db: Db, options: { captureWorkspaceUpdates?: bool
           data.runtimeConfig !== undefined
             ? mergeProjectWorkspaceRuntimeConfig(
                 data.metadata !== undefined
-                  ? ((data.metadata as Record<string, unknown> | null | undefined) ?? null)
+                  ? (data.metadata as Record<string, unknown> | null | undefined)
                   : ((existing.metadata as Record<string, unknown> | null | undefined) ?? null),
                 data.runtimeConfig ?? null,
               )

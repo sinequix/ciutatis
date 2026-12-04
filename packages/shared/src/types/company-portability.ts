@@ -1,4 +1,3 @@
-import type { InstitutionPortabilitySecretRequirement } from "./institution-portability.js";
 import type { AgentAppearance } from "../agent-appearance.js";
 import type { AgentRunnerChoice } from "../agent-runner.js";
 import type { AgentEnvConfig } from "./secrets.js";
@@ -452,6 +451,3 @@ export interface CompanyPortabilityExportRequest {
   expandReferencedSkills?: boolean;
   sidebarOrder?: Partial<CompanyPortabilitySidebarOrder>;
 }
-
-/** Ciutatis civic alias kept for fork API surface */
-export type CompanyPortabilitySecretRequirement = InstitutionPortabilitySecretRequirement;

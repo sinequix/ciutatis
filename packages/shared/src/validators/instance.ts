@@ -7,16 +7,7 @@ import {
   DEFAULT_BACKUP_RETENTION,
 } from "../types/instance.js";
 import { feedbackDataSharingPreferenceSchema } from "./feedback.js";
-import {
-  TENANT_ROUTING_MODES,
-  TENANT_INSTANCE_STATUSES,
-} from "../constants.js";
 import { shapeWithoutDefaults } from "./partial.js";
-import {
-  DEFAULT_ISSUE_GRAPH_LIVENESS_AUTO_RECOVERY_LOOKBACK_HOURS,
-  MAX_ISSUE_GRAPH_LIVENESS_AUTO_RECOVERY_LOOKBACK_HOURS,
-  MIN_ISSUE_GRAPH_LIVENESS_AUTO_RECOVERY_LOOKBACK_HOURS,
-} from "../types/issue-tree.js";
 
 function presetSchema<T extends readonly number[]>(presets: T, label: string) {
   return z.number().refine(
@@ -56,7 +47,6 @@ export const instanceExperimentalSettingsSchema = z.object({
   remoteWorkspaceStorageEnabled: z.boolean().default(true),
   enableIsolatedWorkspacesByDefault: z.boolean().default(false),
   enableStreamlinedLeftNavigation: z.boolean().default(true),
-  enablePipelines: z.boolean().default(false),
   enableStreamlinedUi: z.boolean().default(true),
   // Deprecated compatibility key. Apps is a standard product surface and is
   // always enabled; this remains accepted so older stored rows and managed
@@ -90,7 +80,6 @@ export const instanceExperimentalSettingsSchema = z.object({
   enableIssuePlanDecompositions: z.boolean().default(false),
   enableExperimentalFileViewer: z.boolean().default(false),
   enableExternalObjects: z.boolean().default(false),
-  enableCloudSync: z.boolean().default(false),
   enableSmokeLab: z.boolean().default(false),
   enableBuiltInAgents: z.boolean().default(false),
   enableBetaSkills: z.boolean().default(false),
@@ -106,13 +95,6 @@ export const instanceExperimentalSettingsSchema = z.object({
   enableFirstTaskPlanProposal: z.boolean().default(false),
   enableCloudTrialInference: z.boolean().default(false),
   autoRestartDevServerWhenIdle: z.boolean().default(false),
-  enableIssueGraphLivenessAutoRecovery: z.boolean().default(false),
-  issueGraphLivenessAutoRecoveryLookbackHours: z
-    .number()
-    .int()
-    .min(MIN_ISSUE_GRAPH_LIVENESS_AUTO_RECOVERY_LOOKBACK_HOURS)
-    .max(MAX_ISSUE_GRAPH_LIVENESS_AUTO_RECOVERY_LOOKBACK_HOURS)
-    .default(DEFAULT_ISSUE_GRAPH_LIVENESS_AUTO_RECOVERY_LOOKBACK_HOURS),
   enableWorkspaceBranchReconcileForward: z.boolean().default(true),
   enableWorkspaceDirtyQuarantineRepair: z.boolean().default(true),
   enableOwnerInstanceAdmin: z.boolean().default(false),
@@ -168,15 +150,6 @@ export const patchInstanceSettingsSchema = z.object({
 // fail instead of the server silently clamping the value.
 export const MAX_TASK_DRAIN_TTL_MS = 24 * 60 * 60 * 1000;
 
-export const issueGraphLivenessAutoRecoveryRequestSchema = z.object({
-  lookbackHours: z
-    .number()
-    .int()
-    .min(MIN_ISSUE_GRAPH_LIVENESS_AUTO_RECOVERY_LOOKBACK_HOURS)
-    .max(MAX_ISSUE_GRAPH_LIVENESS_AUTO_RECOVERY_LOOKBACK_HOURS)
-    .optional(),
-}).strict();
-
 export const startTaskDrainRequestSchema = z.object({
   purpose: z.literal("idle").optional(),
   ttlMs: z.number().int().positive().max(MAX_TASK_DRAIN_TTL_MS).nullable().optional(),
@@ -196,9 +169,6 @@ export type PatchInstanceExperimentalSettings = Partial<
   >
 >;
 export type PatchInstanceSettings = z.infer<typeof patchInstanceSettingsSchema>;
-export type IssueGraphLivenessAutoRecoveryRequest = z.infer<
-  typeof issueGraphLivenessAutoRecoveryRequestSchema
->;
 export type StartTaskDrainRequest = z.infer<typeof startTaskDrainRequestSchema>;
 
 export const instanceSettingsSchema = z.object({
@@ -209,63 +179,3 @@ export const instanceSettingsSchema = z.object({
   createdAt: z.union([z.date(), z.string().datetime()]),
   updatedAt: z.union([z.date(), z.string().datetime()]),
 }).strict();
-
-// --- Ciutatis tenant / Cloudflare provisioning validators ---
-export const tenantProvisioningSettingsSchema = z.object({
-  baseDomain: z.string().trim().min(1).default("ciutatis.com"),
-  pathTemplate: z.string().trim().min(1).default("/{countryCode}/{jurisdictionType}/{routeSegment}"),
-  workerNameTemplate: z.string().trim().min(1).default("ciutatis-{countryCode}-{jurisdictionType}-{routeSegment}"),
-  defaultRoutingMode: z.enum(TENANT_ROUTING_MODES).default("path"),
-}).strict();
-
-export const patchTenantProvisioningSettingsSchema = tenantProvisioningSettingsSchema.partial();
-
-export const cloudflareProvisioningSettingsSchema = z.object({
-  enabled: z.boolean().default(false),
-  accountId: z.string().trim().default(""),
-  zoneId: z.string().trim().default(""),
-  zoneName: z.string().trim().default("ciutatis.com"),
-  publicHostname: z.string().trim().default("ciutatis.com"),
-  adminHostname: z.string().trim().default("admin.ciutatis.com"),
-  landingHostname: z.string().trim().default("ciutatis.com"),
-  dispatchNamespace: z.string().trim().default("ciutatis-tenants"),
-  routingKvNamespaceId: z.string().trim().default(""),
-  routingKvNamespaceTitle: z.string().trim().nullable().default(null),
-  tenantWorkerScriptPrefix: z.string().trim().default("ciutatis-tenant"),
-  tenantDatabasePrefix: z.string().trim().default("ciutatis-tenant-db"),
-  tenantBucketPrefix: z.string().trim().default("ciutatis-tenant-r2"),
-  tenantKvPrefix: z.string().trim().default("ciutatis-tenant-kv"),
-  apiTokenConfigured: z.boolean().default(false),
-  lastValidatedAt: z.coerce.date().nullable().default(null),
-  lastValidationError: z.string().trim().nullable().default(null),
-}).strict();
-
-export const patchCloudflareProvisioningSettingsSchema = cloudflareProvisioningSettingsSchema
-  .omit({
-    apiTokenConfigured: true,
-    lastValidatedAt: true,
-    lastValidationError: true,
-  })
-  .partial();
-
-export const cloudflareProvisioningValidationResultSchema = z.object({
-  ok: z.boolean(),
-  checkedAt: z.coerce.date(),
-  accountReachable: z.boolean(),
-  zoneReachable: z.boolean(),
-  dispatchNamespaceReachable: z.boolean(),
-  routingKvReachable: z.boolean(),
-  message: z.string().trim().nullable(),
-}).strict();
-
-export const tenantInstanceStatusSchema = z.enum(TENANT_INSTANCE_STATUSES);
-
-export type TenantProvisioningSettings = z.infer<typeof tenantProvisioningSettingsSchema>;
-
-export type PatchTenantProvisioningSettings = z.infer<typeof patchTenantProvisioningSettingsSchema>;
-
-export type CloudflareProvisioningSettings = z.infer<typeof cloudflareProvisioningSettingsSchema>;
-
-export type PatchCloudflareProvisioningSettings = z.infer<typeof patchCloudflareProvisioningSettingsSchema>;
-
-export type CloudflareProvisioningValidationResult = z.infer<typeof cloudflareProvisioningValidationResultSchema>;

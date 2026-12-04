@@ -63,7 +63,6 @@ export interface InstanceExperimentalSettings {
    */
   enableIsolatedWorkspacesByDefault: boolean;
   enableStreamlinedLeftNavigation: boolean;
-  enablePipelines: boolean;
   /**
    * Use the streamlined shell, navigation, and contextual-sidebar experience.
    * Missing legacy values default on; the retired left-navigation preference
@@ -105,7 +104,6 @@ export interface InstanceExperimentalSettings {
   enableIssuePlanDecompositions: boolean;
   enableExperimentalFileViewer: boolean;
   enableExternalObjects: boolean;
-  enableCloudSync: boolean;
   enableSmokeLab: boolean;
   enableBuiltInAgents: boolean;
   enableBetaSkills: boolean;
@@ -142,8 +140,6 @@ export interface InstanceExperimentalSettings {
    */
   enableCloudTrialInference: boolean;
   autoRestartDevServerWhenIdle: boolean;
-  enableIssueGraphLivenessAutoRecovery: boolean;
-  issueGraphLivenessAutoRecoveryLookbackHours: number;
   enableWorkspaceBranchReconcileForward: boolean;
   enableWorkspaceDirtyQuarantineRepair: boolean;
   /**
@@ -231,116 +227,4 @@ export interface InstanceSettings {
   experimental: InstanceExperimentalSettingsWithManaged;
   createdAt: Date;
   updatedAt: Date;
-  tenantProvisioning?: TenantProvisioningSettings;
-  cloudflareProvisioning?: CloudflareProvisioningSettings;
-}
-
-export interface IssueGraphLivenessAutoRecoveryPreviewItem {
-  issueId: string;
-  identifier: string | null;
-  title: string;
-  state: string;
-  severity: string;
-  reason: string;
-  recoveryIssueId: string;
-  recoveryIdentifier: string | null;
-  recoveryTitle: string | null;
-  recommendedOwnerAgentId: string | null;
-  incidentKey: string;
-  latestDependencyUpdatedAt: string;
-  dependencyPath: Array<{
-    issueId: string;
-    identifier: string | null;
-    title: string;
-    status: string;
-  }>;
-}
-
-export interface IssueGraphLivenessAutoRecoveryPreview {
-  lookbackHours: number;
-  cutoff: string;
-  generatedAt: string;
-  findings: number;
-  recoverableFindings: number;
-  skippedOutsideLookback: number;
-  items: IssueGraphLivenessAutoRecoveryPreviewItem[];
-}
-
-// --- Ciutatis tenant / Cloudflare provisioning types ---
-export interface TenantProvisioningSettings {
-  baseDomain: string;
-  pathTemplate: string;
-  workerNameTemplate: string;
-  defaultRoutingMode: "path" | "subdomain" | "custom_domain";
-}
-
-export interface CloudflareProvisioningSettings {
-  enabled: boolean;
-  accountId: string;
-  zoneId: string;
-  zoneName: string;
-  publicHostname: string;
-  adminHostname: string;
-  landingHostname: string;
-  dispatchNamespace: string;
-  routingKvNamespaceId: string;
-  routingKvNamespaceTitle: string | null;
-  tenantWorkerScriptPrefix: string;
-  tenantDatabasePrefix: string;
-  tenantBucketPrefix: string;
-  tenantKvPrefix: string;
-  apiTokenConfigured: boolean;
-  lastValidatedAt: Date | null;
-  lastValidationError: string | null;
-}
-
-export interface CloudflareProvisioningValidationResult {
-  ok: boolean;
-  checkedAt: Date;
-  accountReachable: boolean;
-  zoneReachable: boolean;
-  dispatchNamespaceReachable: boolean;
-  routingKvReachable: boolean;
-  message: string | null;
-}
-
-export interface InstanceAdminOverview {
-  generatedAt: Date;
-  cloudflare: Pick<
-    CloudflareProvisioningSettings,
-    | "enabled"
-    | "accountId"
-    | "zoneName"
-    | "publicHostname"
-    | "adminHostname"
-    | "landingHostname"
-    | "dispatchNamespace"
-    | "apiTokenConfigured"
-    | "lastValidatedAt"
-    | "lastValidationError"
-  >;
-  tenants: {
-    total: number;
-    active: number;
-    provisioning: number;
-    error: number;
-    paused: number;
-    archived: number;
-    bootstrapPending: number;
-  };
-  jobs: {
-    queued: number;
-    running: number;
-    failed: number;
-  };
-  warnings: string[];
-  recentJobs: Array<{
-    id: string;
-    tenantId: string;
-    tenantName: string;
-    status: string;
-    step: string;
-    errorMessage: string | null;
-    createdAt: Date;
-  }>;
 }

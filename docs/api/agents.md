@@ -13,6 +13,8 @@ GET /api/companies/{companyId}/agents
 
 Returns all agents in the company.
 
+This route does not accept query filters. Unsupported query parameters return `400`.
+
 ## Get Agent
 
 ```
@@ -100,6 +102,25 @@ check `adapterConfig.env` against them:
   response includes `configurationWarnings` entries with code
   `protected_environment_variable`, a `field` such as `adapterConfig.env.KEY`,
   and a `message` that names those environments.
+
+### Harnesses a Runner environment supports
+
+A plugin environment driver that runs Paperclip Runner tasks can declare
+`supportedAdapters`: the harnesses its tasks can run. Create, hire, update and
+configuration rollback check a `paperclip_runner` agent's harness against that
+list, using the agent's environment (its `defaultEnvironmentId`, or the
+instance default when it has none):
+
+- A harness outside the list fails with `422` and code
+  `agent_runner_unavailable`. The response details name the `harness`, such as
+  `codex_local` or `copilot_runtime`.
+- A driver that declares no list accepts every harness.
+- Cursor Cloud agents, and instances in Kubernetes execution mode, are not
+  checked: their runs do not use the agent's environment.
+
+`GET /api/adapters?companyId={companyId}&environmentId={environmentId}`
+reports the list on the `paperclip_runner` entry as `supportedAdapters`, and
+adapters outside it as having no supported runners.
 
 ## Pause Agent
 

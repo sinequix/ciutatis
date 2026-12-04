@@ -18,11 +18,13 @@ import { fileURLToPath } from "node:url";
 import { Router } from "express";
 import type { NextFunction, Request, Response } from "express";
 import { and, desc, eq, gt, inArray, isNotNull, isNull, lte, ne } from "drizzle-orm";
+import { z } from "zod";
 import type { Db } from "@paperclipai/db";
 import {
   assets,
   agentApiKeys,
   authUsers,
+  boardApiKeys,
   companies,
   companyLogos,
   companyMemberships,
@@ -34,6 +36,7 @@ import {
 import {
   EXTERNAL_AGENT_TOOL_GUIDANCE,
   acceptInviteSchema,
+  clientScopesSchema,
   createCliAuthChallengeSchema,
   claimJoinRequestApiKeySchema,
   createBoardApiKeySchema,
@@ -60,6 +63,11 @@ import {
   badRequest,
   tooManyRequests
 } from "../errors.js";
+import {
+  actionMatchesScopePattern,
+  actionScopePatternCovers,
+  channelScopePatternCovers,
+} from "../services/headless-common.js";
 import { getHiddenSettings } from "../services/settings-visibility.js";
 import { runtimeCanonicalOrigin } from "../services/cloud-runtime-identity.js";
 
@@ -102,7 +110,7 @@ import {
   collapseDuplicatePendingHumanJoinRequests,
   findReusableHumanJoinRequest,
 } from "../lib/join-request-dedupe.js";
-import { assertAuthenticated, assertCompanyAccess, assertCompanyPermission as checkCompanyPermission } from "./authz.js";
+import { assertAuthenticated, assertCompanyAccess } from "./authz.js";
 import {
   claimBoardOwnership,
   inspectBoardClaimChallenge
@@ -123,7 +131,7 @@ const INVITE_TOKEN_PREFIX = "pcp_invite_";
 // `invites.tokenHash`; the raw value is only returned once on creation.
 const INVITE_TOKEN_ENTROPY_BYTES = 32;
 const INVITE_TOKEN_MAX_RETRIES = 5;
-const COMPANY_INVITE_TTL_MS = 10 * 60 * 1000;
+const COMPANY_INVITE_TTL_MS = 72 * 60 * 60 * 1000;
 const INVITE_RESOLUTION_DNS_TIMEOUT_MS = 3_000;
 
 export function createInviteToken() {
@@ -1272,7 +1280,6 @@ type CompanyMemberRecord = Awaited<ReturnType<typeof loadCompanyMemberRecords>>[
 
 const humanRoleRank: Record<HumanCompanyMembershipRole, number> = {
   viewer: 1,
-  auditor: 1,
   operator: 2,
   admin: 3,
   owner: 4,
@@ -1876,7 +1883,6 @@ export function buildInviteOnboardingTextDocument(
   };
 
   appendBlock(`
-    # Ciutatis OpenClaw Gateway Onboarding
     # Paperclip Agent Onboarding
 
     This document is meant to be readable by both humans and agents.
@@ -2027,7 +2033,7 @@ export function buildInviteOnboardingTextDocument(
     : [];
 
   if (connectionCandidates.length > 0) {
-    lines.push("## Suggested Ciutatis base URLs to try");
+    lines.push("## Suggested Paperclip base URLs to try");
     for (const candidate of connectionCandidates) {
       lines.push(`- ${candidate}`);
     }
@@ -2717,10 +2723,32 @@ export function accessRoutes(
     res.json({ claimed: true, userId: claimed.userId });
   });
 
+  const createCliAuthChallengeBodySchema = createCliAuthChallengeSchema
+    .extend({
+      challengeKind: z.enum(["board", "agent_key"]).optional().default("board"),
+      agentName: z.string().trim().min(1).max(120).optional().nullable(),
+      agentRole: z.string().trim().min(1).max(60).optional().nullable(),
+    })
+    .superRefine((value, ctx) => {
+      if (value.challengeKind === "agent_key" && !value.agentName?.trim()) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "agentName is required when challengeKind is 'agent_key'",
+          path: ["agentName"],
+        });
+      }
+    });
+
+  const createBoardApiKeyBodySchema = createBoardApiKeySchema.extend({
+    companyId: z.string().guid().optional().nullable(),
+    lockedProfile: z.string().trim().min(1).max(120).optional().nullable(),
+    scopes: clientScopesSchema.optional().nullable(),
+  });
+
   router.post(
     "/cli-auth/challenges",
     limitCliAuth(cliAuthCreateRateLimiter),
-    validate(createCliAuthChallengeSchema),
+    validate(createCliAuthChallengeBodySchema),
     async (req, res) => {
       const created = await boardAuth.createCliAuthChallenge(req.body);
       const approvalPath = buildCliAuthApprovalPath(
@@ -2772,6 +2800,43 @@ export function accessRoutes(
     });
   });
 
+  async function resolveCallingBoardKeyRestrictions(req: Request): Promise<{
+    companyId: string | null;
+    lockedProfile: string | null;
+    scopes: { channels?: string[]; actions?: string[] } | null;
+  }> {
+    let callingKey: {
+      companyId: string | null;
+      lockedProfile: string | null;
+      scopes: { channels?: string[]; actions?: string[] } | null;
+    } | null = null;
+    if (req.actor.source === "board_key" && req.actor.keyId) {
+      const [row] = await db
+        .select({
+          companyId: boardApiKeys.companyId,
+          lockedProfile: boardApiKeys.lockedProfile,
+          scopes: boardApiKeys.scopes,
+        })
+        .from(boardApiKeys)
+        .where(eq(boardApiKeys.id, req.actor.keyId));
+      callingKey = row ?? null;
+    }
+    return {
+      companyId: callingKey?.companyId ?? req.actor.keyCompanyId ?? null,
+      lockedProfile:
+        callingKey?.lockedProfile?.trim() || req.actor.keyLockedProfile?.trim() || null,
+      scopes: callingKey?.scopes ?? req.actor.keyScopes ?? null,
+    };
+  }
+
+  function hasBoardKeyRestrictions(restrictions: {
+    companyId: string | null;
+    lockedProfile: string | null;
+    scopes: { channels?: string[]; actions?: string[] } | null;
+  }): boolean {
+    return Boolean(restrictions.companyId || restrictions.lockedProfile || restrictions.scopes);
+  }
+
   router.post(
     "/cli-auth/challenges/:id/approve",
     validate(resolveCliAuthChallengeSchema),
@@ -2782,6 +2847,16 @@ export function accessRoutes(
         (!req.actor.userId && !isLocalImplicit(req))
       ) {
         throw unauthorized("Sign in before approving CLI access");
+      }
+      if (
+        req.actor.source !== "session" &&
+        req.actor.source !== "cloud_tenant" &&
+        !isLocalImplicit(req)
+      ) {
+        throw forbidden(
+          "Board API keys cannot approve CLI authentication challenges; sign in via browser",
+          { code: "forbidden" },
+        );
       }
       if (!isUuidLike(id)) throw badRequest("Invalid CLI auth challenge ID");
 
@@ -2797,6 +2872,8 @@ export function accessRoutes(
         status: approved.status,
         userId,
         keyId: approved.challenge.boardApiKeyId ?? null,
+        agentId: approved.challenge.approvedAgentId ?? null,
+        companyId: approved.challenge.requestedCompanyId ?? null,
         expiresAt: approved.challenge.expiresAt.toISOString(),
       });
     },
@@ -2821,14 +2898,33 @@ export function accessRoutes(
       throw unauthorized("Board authentication required");
     }
     const accessSnapshot = await boardAuth.resolveBoardAccess(req.actor.userId);
+    let isInstanceAdmin =
+      req.actor.source === "cloud_tenant"
+        ? req.actor.isInstanceAdmin === true
+        : accessSnapshot.isInstanceAdmin;
+    let companyIds = accessSnapshot.companyIds;
+    let memberships = accessSnapshot.memberships;
+
+    if (req.actor.source === "board_key") {
+      const restrictions = await resolveCallingBoardKeyRestrictions(req);
+      if (hasBoardKeyRestrictions(restrictions)) {
+        isInstanceAdmin = false;
+        const actorCompanyIds = req.actor.companyIds ?? [];
+        companyIds = restrictions.companyId
+          ? actorCompanyIds.filter((cid) => cid === restrictions.companyId)
+          : actorCompanyIds;
+        memberships = accessSnapshot.memberships.filter((m) =>
+          companyIds.includes(m.companyId),
+        );
+      }
+    }
+
     res.json({
       user: accessSnapshot.user,
       userId: req.actor.userId,
-      isInstanceAdmin: req.actor.source === "cloud_tenant"
-        ? req.actor.isInstanceAdmin === true
-        : accessSnapshot.isInstanceAdmin,
-      companyIds: accessSnapshot.companyIds,
-      memberships: accessSnapshot.memberships,
+      isInstanceAdmin,
+      companyIds,
+      memberships,
       source: req.actor.source ?? "none",
       keyId: req.actor.source === "board_key" ? req.actor.keyId ?? null : null,
     });
@@ -2838,6 +2934,14 @@ export function accessRoutes(
     if (req.actor.type !== "board" || !req.actor.userId) {
       throw unauthorized("Board authentication required");
     }
+    if (req.actor.source === "board_key") {
+      const restrictions = await resolveCallingBoardKeyRestrictions(req);
+      if (hasBoardKeyRestrictions(restrictions)) {
+        throw forbidden("Restricted board API keys cannot manage other board API keys", {
+          code: "scope_denied",
+        });
+      }
+    }
     const keys = await boardAuth.listBoardApiKeys(req.actor.userId, {
       includeInactive: req.query.includeInactive === "true",
     });
@@ -2846,24 +2950,121 @@ export function accessRoutes(
 
   router.post(
     "/board-api-keys",
-    validate(createBoardApiKeySchema),
+    validate(createBoardApiKeyBodySchema),
     async (req, res) => {
       if (req.actor.type !== "board" || !req.actor.userId) {
         throw unauthorized("Board authentication required");
       }
 
-      if (req.body.requestedCompanyId) {
-        assertCompanyAccess(req, req.body.requestedCompanyId);
+      const targetCompanyId = req.body.companyId ?? req.body.requestedCompanyId ?? null;
+      if (targetCompanyId) {
+        assertCompanyAccess(req, targetCompanyId);
+      }
+      let nextCompanyId = req.body.companyId;
+      let nextLockedProfile = req.body.lockedProfile;
+      let nextScopes = req.body.scopes;
+      if (req.actor.source === "board_key") {
+        const {
+          companyId: effectiveCallerCompanyId,
+          lockedProfile: effectiveCallerLockedProfile,
+          scopes: effectiveCallerScopes,
+        } = await resolveCallingBoardKeyRestrictions(req);
+
+        if (effectiveCallerScopes?.actions) {
+          const allowed = effectiveCallerScopes.actions.some((pattern) =>
+            actionMatchesScopePattern("board_keys.create", pattern),
+          );
+          if (!allowed) {
+            throw forbidden("Caller scopes do not allow creating board API keys", {
+              code: "scope_denied",
+            });
+          }
+        }
+        if (effectiveCallerCompanyId) {
+          if (req.body.companyId === null || (targetCompanyId && effectiveCallerCompanyId !== targetCompanyId)) {
+            throw forbidden("Board API key is scoped to another company", {
+              code: "company_scope_denied",
+            });
+          }
+          nextCompanyId = effectiveCallerCompanyId;
+        }
+        if (effectiveCallerLockedProfile) {
+          if (req.body.lockedProfile === null) {
+            throw forbidden("Profile-locked board API key cannot mint an unlocked key", {
+              code: "profile_locked",
+            });
+          }
+          if (
+            req.body.lockedProfile !== undefined &&
+            req.body.lockedProfile.trim().toLowerCase() !==
+              effectiveCallerLockedProfile.toLowerCase()
+          ) {
+            throw forbidden(
+              `Board API key is locked to profile '${effectiveCallerLockedProfile}'`,
+              { code: "profile_locked" },
+            );
+          }
+          nextLockedProfile = effectiveCallerLockedProfile;
+        }
+        if (effectiveCallerScopes) {
+          if (req.body.scopes === null) {
+            throw forbidden("Scoped board API key cannot mint an unrestricted key", {
+              code: "scope_denied",
+            });
+          }
+          if (req.body.scopes === undefined) {
+            nextScopes = effectiveCallerScopes;
+          } else {
+            const requestedScopes = req.body.scopes;
+            if (effectiveCallerScopes.channels) {
+              if (!requestedScopes.channels) {
+                throw forbidden("Child key must retain caller channel restrictions", {
+                  code: "scope_denied",
+                });
+              }
+              const allCovered = requestedScopes.channels.every((ch: string) =>
+                effectiveCallerScopes.channels!.some((allowed) =>
+                  channelScopePatternCovers(allowed, ch),
+                ),
+              );
+              if (!allCovered) {
+                throw forbidden("Child key channels exceed caller key scopes", {
+                  code: "scope_denied",
+                });
+              }
+            }
+            if (effectiveCallerScopes.actions) {
+              if (!requestedScopes.actions) {
+                throw forbidden("Child key must retain caller action restrictions", {
+                  code: "scope_denied",
+                });
+              }
+              const allCovered = requestedScopes.actions.every((act: string) =>
+                effectiveCallerScopes.actions!.some((allowed) =>
+                  actionScopePatternCovers(allowed, act),
+                ),
+              );
+              if (!allCovered) {
+                throw forbidden("Child key actions exceed caller key scopes", {
+                  code: "scope_denied",
+                });
+              }
+            }
+          }
+        }
       }
 
       const key = await boardAuth.createNamedBoardApiKey({
         userId: req.actor.userId,
         name: req.body.name,
         expiresAt: req.body.expiresAt === undefined ? undefined : req.body.expiresAt,
+        ...(nextCompanyId !== undefined ? { companyId: nextCompanyId } : {}),
+        ...(nextLockedProfile !== undefined ? { lockedProfile: nextLockedProfile } : {}),
+        ...(nextScopes !== undefined ? { scopes: nextScopes } : {}),
       });
       const companyIds = await boardAuth.resolveBoardActivityCompanyIds({
         userId: req.actor.userId,
-        requestedCompanyId: req.body.requestedCompanyId ?? null,
+        requestedCompanyId: targetCompanyId,
         boardApiKeyId: key.id,
       });
       for (const companyId of companyIds) {
@@ -2877,7 +3078,9 @@ export function accessRoutes(
           details: {
             boardApiKeyId: key.id,
             name: key.name,
-            requestedCompanyId: req.body.requestedCompanyId ?? null,
+            companyId: key.companyId ?? null,
+            lockedProfile: key.lockedProfile ?? null,
+            requestedCompanyId: targetCompanyId,
             expiresAt: key.expiresAt?.toISOString() ?? null,
           },
         });
@@ -2895,6 +3098,14 @@ export function accessRoutes(
     if (!isUuidLike(keyId)) {
       throw badRequest("Invalid board API key ID");
     }
+    if (req.actor.source === "board_key") {
+      const restrictions = await resolveCallingBoardKeyRestrictions(req);
+      if (hasBoardKeyRestrictions(restrictions)) {
+        throw forbidden("Restricted board API keys cannot manage other board API keys", {
+          code: "scope_denied",
+        });
+      }
+    }
     const key = await boardAuth.getBoardApiKeyForUser(keyId, req.actor.userId);
     if (!key) throw notFound("Board API key not found");
     const revoked = await boardAuth.revokeBoardApiKey(key.id, { userId: req.actor.userId, revokedVia: "board_api_key_lifecycle" });
@@ -2908,7 +3119,7 @@ export function accessRoutes(
       throw badRequest("Current board API key context is required");
     }
     const key = await boardAuth.assertCurrentBoardKey(
-      req.actor.keyId!,
+      req.actor.keyId,
       req.actor.userId,
     );
     await boardAuth.revokeBoardApiKey(key.id, { userId: key.userId, revokedVia: "cli_auth_logout" });
@@ -2918,9 +3129,28 @@ export function accessRoutes(
   async function assertCompanyPermission(
     req: Request,
     companyId: string,
-    permissionKey: PermissionKey,
+    permissionKey: any
   ) {
-    await checkCompanyPermission(req, companyId, permissionKey);
+    assertCompanyAccess(req, companyId);
+    if (req.actor.type === "agent") {
+      if (!req.actor.agentId) throw forbidden();
+      const allowed = await access.hasPermission(
+        companyId,
+        "agent",
+        req.actor.agentId,
+        permissionKey
+      );
+      if (!allowed) throw forbidden("Permission denied");
+      return;
+    }
+    if (req.actor.type !== "board") throw unauthorized();
+    if (isLocalImplicit(req)) return;
+    const allowed = await access.canUser(
+      companyId,
+      req.actor.userId,
+      permissionKey
+    );
+    if (!allowed) throw forbidden("Permission denied");
   }
 
   async function assertCanGenerateOpenClawInvitePrompt(
@@ -3383,6 +3613,8 @@ export function accessRoutes(
       logoHead.contentType ||
       object.contentType ||
       "application/octet-stream";
+    res.attachment(logoAsset.originalFilename || "company-logo");
+    res.setHeader("Content-Disposition", String(res.getHeader("Content-Disposition")).replace(/^attachment;/, "inline;"));
     res.setHeader("Content-Type", responseContentType);
     res.setHeader(
       "Content-Length",
@@ -3393,9 +3625,6 @@ export function accessRoutes(
     if (responseContentType === "image/svg+xml") {
       res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'");
     }
-    const filename = logoAsset.originalFilename ?? "company-logo";
-    res.setHeader("Content-Disposition", `inline; filename=\"${filename.replaceAll("\"", "")}\"`);
-
     object.stream.on("error", (err) => {
       next(err);
     });
@@ -4560,7 +4789,7 @@ export function accessRoutes(
     await assertInstanceAdmin(req);
     assertAccessAdminVisible();
     const query = searchAdminUsersQuerySchema.parse(req.query);
-    const needle = query.query?.trim().toLowerCase() ?? "";
+    const needle = query.query.trim().toLowerCase();
     const users = await db
       .select({
         id: authUsers.id,

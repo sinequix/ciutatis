@@ -2,13 +2,13 @@
   "name": "@paperclipai/adapter-claude-local",
   "version": "0.3.1",
   "license": "MIT",
-  "homepage": "https://github.com/tebayoso/ciutatis",
+  "homepage": "https://github.com/paperclipai/paperclip",
   "bugs": {
-    "url": "https://github.com/tebayoso/ciutatis/issues"
+    "url": "https://github.com/paperclipai/paperclip/issues"
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/tebayoso/ciutatis",
+    "url": "https://github.com/paperclipai/paperclip",
     "directory": "packages/adapters/claude-local"
   },
   "type": "module",

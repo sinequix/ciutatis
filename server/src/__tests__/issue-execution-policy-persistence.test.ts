@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { companies, createDb, issues } from "@paperclipai/db";
-import { buildExecutionPolicy } from "../../../apps/landing/src/admin/lib/issue-execution-policy.ts";
+import { buildExecutionPolicy } from "../../../ui/src/lib/issue-execution-policy.ts";
 import { normalizeIssueExecutionPolicy } from "../services/issue-execution-policy.js";
 import { issueService } from "../services/issues.js";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";

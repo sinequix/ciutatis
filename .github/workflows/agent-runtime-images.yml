@@ -1,6 +1,12 @@
 name: Agent runtime images
 
 on:
+  push:
+    branches: [master]
+    paths:
+      - "docker/agent-runtime/**"
+      - "tools/agent-shim/**"
+      - ".github/workflows/agent-runtime-images.yml"
   workflow_dispatch:
     inputs:
       version:
@@ -19,7 +25,7 @@ env:
 
 jobs:
   build-and-sign:
-    runs-on: [self-hosted, Linux, X64, ian-hetzner]
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
 

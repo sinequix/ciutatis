@@ -1,6 +1,6 @@
 # Plugin Authoring Smoke Example
 
-A Ciutatis plugin
+A Paperclip plugin
 
 ## Development
 
@@ -11,7 +11,7 @@ pnpm dev:ui         # local dev server with hot-reload events
 pnpm test
 ```
 
-## Install Into Ciutatis
+## Install Into Paperclip
 
 ```bash
 npx paperclipai plugin install ./

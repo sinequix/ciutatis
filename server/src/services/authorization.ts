@@ -12,6 +12,8 @@ import {
   approvals,
   issueApprovals,
   authUsers,
+  channelAccessMembers,
+  channels,
   companyMemberships,
   chatConversations,
   chatDeliveries,
@@ -51,7 +53,7 @@ import {
 } from "./trust-preset-resolver.js";
 import { logger } from "../middleware/logger.js";
 import { normalizeAgentPermissions } from "../lib/agent-permissions.js";
-import { grantsForHumanRole, isInstitutionPermission, normalizeHumanRole, parseHumanRole } from "./company-member-roles.js";
+import { grantsForHumanRole, normalizeHumanRole } from "./company-member-roles.js";
 import { isRunPhaseActive, measureRunPhase, type ExecutionPhase } from "./execution-preparation-timing.js";
 
 function measureWorkspaceAuthorization<T>(phase: Extract<ExecutionPhase, `authorization.${string}`>, work: () => T | Promise<T>): T | Promise<T> {
@@ -362,7 +364,7 @@ type IssueAuthorizationRow = {
   originId: string | null;
 };
 
-function evaluateAuthorizationPolicyForAssignment(
+export function evaluateAuthorizationPolicyForAssignment(
   policy: Record<string, unknown> | null | undefined,
   label: string,
 ): AssignmentPolicyEffect {
@@ -682,11 +684,26 @@ function issuePrivacyPrincipalCondition(actor: AuthorizationActor): SQL<boolean>
     where p.id = n.project_id and p.company_id = n.company_id and p.visibility = 'private'
       and m.subject_type = ${principal.type} and m.subject_id = ${principal.id}
   )` : sql`false`;
-  // A standalone open task without a project has no restricted ancestor.
+  const issueChannelMember = principal ? sql`exists (
+    select 1 from ${channels} ch
+    where ch.id = ${issues.channelId} and ch.company_id = ${issues.companyId} and ch.visibility = 'private'
+      and (
+        ${principal.type === "agent" ? sql`ch.created_by_agent_id = ${principal.id}` : sql`ch.created_by_user_id = ${principal.id}`}
+        or exists (
+          select 1 from ${channelAccessMembers} cm
+          where cm.channel_id = ch.id and cm.subject_type = ${principal.type} and cm.subject_id = ${principal.id}
+        )
+      )
+  )` : sql`false`;
+  const channelPrivacyGate = sql<boolean>`(${issues.channelId} is null or not exists (
+    select 1 from ${channels} ch
+    where ch.id = ${issues.channelId} and ch.company_id = ${issues.companyId} and ch.visibility = 'private'
+  ) or ${issueChannelMember})`;
+  // A standalone open task without a project or private channel has no restricted ancestor.
   // Keep the recursive predicate for every other shape, including inherited
   // privacy and delegated principals. This avoids one recursive walk per row
   // in large readable-child aggregates.
-  return sql<boolean>`((${issues.visibility} = 'open'
+  return sql<boolean>`(${channelPrivacyGate} and ((${issues.visibility} = 'open'
     and ${issues.privacyParentIssueId} is null and ${issues.projectId} is null) or exists (
     with recursive privacy_ancestors as (
       select p.id, p.company_id, p.privacy_parent_issue_id, p.visibility, p.project_id,
@@ -708,13 +725,21 @@ function issuePrivacyPrincipalCondition(actor: AuthorizationActor): SQL<boolean>
     )
     select 1 from privacy_ancestors n
     where ${implicit} or ${grant} or ${projectMember}
+      or (n.id = ${issues.id} and ${issueChannelMember}
+        and not exists (select 1 from projects pp where pp.id = n.project_id and pp.company_id = n.company_id and pp.visibility = 'private')
+        and not exists (
+          select 1 from privacy_ancestors restricted
+          left join projects private_project on private_project.id = restricted.project_id
+            and private_project.company_id = restricted.company_id
+          where restricted.id <> n.id and (restricted.visibility = 'private' or private_project.visibility = 'private')
+        ))
       or not exists (
         select 1 from privacy_ancestors restricted
         left join projects private_project on private_project.id = restricted.project_id
           and private_project.company_id = restricted.company_id
         where restricted.visibility = 'private' or private_project.visibility = 'private'
       )
-  ))`;
+  )))`;
 }
 
 function issuePrivacyCondition(actor: AuthorizationActor): SQL<boolean> {
@@ -1064,31 +1089,6 @@ function createAuthorizationService(db: Db | DbTransaction, readSnapshot?: ReadA
         action: input.action,
         reason: "deny_missing_membership",
         explanation: input.principalType === "agent" ? "This agent is not an active member of this company." : "This user is not an active member of this company.",
-      });
-    }
-
-    if (input.principalType === "user") {
-      const role = parseHumanRole(membership.membershipRole);
-      const roleGrant = role
-        ? grantsForHumanRole(role).find((grant) => grant.permissionKey === input.permissionKey)
-        : undefined;
-      if (role && roleGrant) {
-        return allow({
-          action: input.action,
-          reason: "allow_explicit_grant",
-          explanation: `Allowed by ${role} role grant ${input.permissionKey}.`,
-          grant: {
-            principalType: input.principalType,
-            principalId: input.principalId,
-            permissionKey: input.permissionKey,
-            scope: roleGrant.scope,
-          },
-        });
-      }
-      return deny({
-        action: input.action,
-        reason: "deny_missing_grant",
-        explanation: `Missing permission: ${input.permissionKey}.`,
       });
     }
 
@@ -1520,7 +1520,11 @@ function createAuthorizationService(db: Db | DbTransaction, readSnapshot?: ReadA
       return lowTrustDeny("Issue is outside this low-trust boundary.");
     }
 
-    if (input.action === "tasks:assign" || input.action === "project:write_workspace") {
+    if (input.action === "project:write_workspace") {
+      return lowTrustDeny("Low-trust agents cannot modify project workspaces.");
+    }
+
+    if (input.action === "tasks:assign") {
       if (input.resource.type !== "issue") {
         return lowTrustDeny("Low-trust task assignment is missing an issue resource.");
       }
@@ -2118,9 +2122,7 @@ function createAuthorizationService(db: Db | DbTransaction, readSnapshot?: ReadA
       // instance_admin row left behind by deployments that ran the
       // pre-hardening cloud_tenant path still elevates nothing.
       if (
-        !input.actor.ignoreInstanceAdmin &&
-        input.actor.source !== "mcp_oauth" &&
-        !isInstitutionPermission(input.action) &&
+        !input.actor.ignoreInstanceAdmin && input.actor.source !== "mcp_oauth" &&
         (input.actor.isInstanceAdmin ||
           (input.actor.source !== "cloud_tenant" && await isInstanceAdmin(input.actor.userId)))
       ) {

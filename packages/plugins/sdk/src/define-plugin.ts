@@ -3,7 +3,7 @@ import type { PluginEnvironmentTaskParams, PluginEnvironmentTaskResult } from ".
 import type { AgentLifecycleRequest, AgentLifecycleResult } from "@paperclipai/shared";
 import type { AiConnectionRouterRequest, AiConnectionRouterResult } from "@paperclipai/shared";
 /**
- * `definePlugin` — the top-level helper for authoring a Ciutatis plugin.
+ * `definePlugin` — the top-level helper for authoring a Paperclip plugin.
  *
  * Plugin authors call `definePlugin()` and export the result as the default
  * export from their worker entrypoint. The host imports the worker module,
@@ -572,7 +572,7 @@ export interface PluginDefinition {
 }
 
 // ---------------------------------------------------------------------------
-// CiutatisPlugin — the sealed object returned by definePlugin()
+// PaperclipPlugin — the sealed object returned by definePlugin()
 // ---------------------------------------------------------------------------
 
 /**
@@ -583,7 +583,7 @@ export interface PluginDefinition {
  *
  * @see PLUGIN_SPEC.md §14 — SDK Surface
  */
-export interface CiutatisPlugin {
+export interface PaperclipPlugin {
   /** The original plugin definition passed to `definePlugin()`. */
   readonly definition: PluginDefinition;
 }
@@ -593,14 +593,14 @@ export interface CiutatisPlugin {
 // ---------------------------------------------------------------------------
 
 /**
- * Define a Ciutatis plugin.
+ * Define a Paperclip plugin.
  *
  * Call this function in your worker entrypoint and export the result as the
  * default export. The host will import the module and call lifecycle methods
  * on the returned object.
  *
  * @param definition - Plugin lifecycle handlers
- * @returns A sealed `CiutatisPlugin` object for the host to consume
+ * @returns A sealed `PaperclipPlugin` object for the host to consume
  *
  * @example
  * ```ts
@@ -622,9 +622,6 @@ export interface CiutatisPlugin {
  *
  * @see PLUGIN_SPEC.md §14.1 — Example SDK Shape
  */
-export function definePlugin(definition: PluginDefinition): CiutatisPlugin {
+export function definePlugin(definition: PluginDefinition): PaperclipPlugin {
   return Object.freeze({ definition });
 }
-
-/** Upstream Paperclip alias — keep plugin-sdk APIs merge-compatible with Paperclip plugins. */
-export type PaperclipPlugin = CiutatisPlugin;

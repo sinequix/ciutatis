@@ -2,13 +2,13 @@
   "name": "@paperclipai/db",
   "version": "0.3.1",
   "license": "MIT",
-  "homepage": "https://github.com/tebayoso/ciutatis",
+  "homepage": "https://github.com/paperclipai/paperclip",
   "bugs": {
-    "url": "https://github.com/tebayoso/ciutatis/issues"
+    "url": "https://github.com/paperclipai/paperclip/issues"
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/tebayoso/ciutatis",
+    "url": "https://github.com/paperclipai/paperclip",
     "directory": "packages/db"
   },
   "type": "module",
@@ -45,7 +45,7 @@
     "generate": "pnpm run check:migrations && pnpm run clean && tsc -p tsconfig.json && drizzle-kit generate && pnpm run prune:snapshots",
     "prune:snapshots": "ls src/migrations/meta/*_snapshot.json | sort -r | tail -n +6 | xargs rm -f",
     "migrate": "pnpm run check:migrations && tsx src/migrate.ts",
-    "seed": "tsx src/seed.ts"
+    "seed": "pnpm --filter @paperclipai/server exec tsx scripts/seed.ts"
   },
   "dependencies": {
     "@paperclipai/shared": "workspace:*",

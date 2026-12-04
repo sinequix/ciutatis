@@ -2,23 +2,52 @@
 
 Guidance for human and AI contributors working in this repository.
 
+This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it.
+The invariants and rules below record what has been decided so far. If you think one of them is wrong, say so and propose the change; do not work around it.
+
 ## 1. Purpose
 
-Ciutatis is a control plane for civic coordination platforms.
-The current implementation target is V1 and is defined in `doc/SPEC-implementation.md`.
+Paperclip is a control plane for AI-agent companies.
+The code and its tests are the source of truth for current behavior.
+The focused docs under `doc/` are background. They can be out of date, so do not treat them as requirements when they disagree with the code or with the task.
 
 ## 2. Read This First
 
-Before making changes, read in this order:
+Read the doc that matches your change before you start:
 
-1. `doc/GOAL.md`
-2. `doc/PRODUCT.md`
-3. `doc/SPEC-implementation.md`
-4. `doc/DEVELOPING.md`
-5. `doc/DATABASE.md`
+| Your change touches | Read |
+| --- | --- |
+| Product behavior or scope | `doc/GOAL.md`, `doc/PRODUCT.md` |
+| Setup, commands, testing, worktrees | `doc/DEVELOPING.md` |
+| Schema, migrations, DB clients | `doc/DATABASE.md` |
+| An Apps catalog connection | `doc/connections/CONNECTOR-PLAYBOOK.md` (the canonical connection authoring runbook) |
+| Anything under `ui/` | `DESIGN.md` |
 
-`doc/SPEC.md` is long-horizon product context.
-`doc/SPEC-implementation.md` is the concrete V1 build contract.
+### Scoped repository rules
+
+`rules/*.mdc` holds the architecture rules that reviewers apply to a pull
+request. Each file starts with a short header: `description` is a one-sentence
+summary of the rule, `globs` lists the files it covers, and `alwaysApply: true`
+means it covers the whole repository.
+
+You do not need to read the rule bodies before every change. List the headers to
+see which rules exist and what each one asks for:
+
+```sh
+grep -E '^(description|globs|alwaysApply):' rules/*.mdc
+```
+
+Write the change so that it satisfies the descriptions of the rules that cover
+your files. Read the full body of a rule only in these cases:
+
+- You are making a design decision in the area the rule covers, such as adding a
+  module, a background worker, or persisted state.
+- The description does not tell you whether your change complies.
+- A reviewer cites the rule.
+
+These rules supplement this file and any applicable nested `AGENTS.md`
+instructions. See [`rules/README.md`](rules/README.md) for rule authoring and
+Greptile setup.
 
 ## 3. Repo Map
 
@@ -26,86 +55,107 @@ Before making changes, read in this order:
 - `ui/`: React + Vite board UI
 - `packages/db/`: Drizzle schema, migrations, DB clients
 - `packages/shared/`: shared types, constants, validators, API path constants
+- `packages/adapters/`: agent adapter implementations (Claude, Codex, Cursor, etc.)
+- `packages/adapter-utils/`: shared adapter utilities
+- `packages/plugins/`: plugin system packages
+- `packages/skills-catalog/`: app-shipped skills catalog (`@paperclipai/skills-catalog`)
+- `packages/teams-catalog/`: app-shipped teams catalog (`@paperclipai/teams-catalog`)
+- `cli/`: `paperclipai` CLI package (published bin, agent-facing commands)
+- `skills/`: Paperclip runtime/operational skills (not part of the app catalog)
 - `doc/`: operational and product docs
+- `doc/plans/`: dated repo plan docs, named `YYYY-MM-DD-slug.md`. A plan for a Paperclip issue goes in the issue's `plan` document instead.
+- `rules/`: scoped repository rules (see section 2)
 
-## 4. Dev Setup (Auto DB)
-
-Use embedded PGlite in dev by leaving `DATABASE_URL` unset.
-
-```sh
-pnpm install
-pnpm dev
-```
-
-This starts:
-
-- API: `http://localhost:3100`
-- UI: `http://localhost:3100` (served by API server in dev middleware mode)
-
-Quick checks:
+## 4. Dev Setup
 
 ```sh
-curl http://localhost:3100/api/health
-curl http://localhost:3100/api/companies
+node scripts/agent-preflight.mjs   # prepare a new or updated worktree
+pnpm dev                           # API and UI at http://localhost:3100
 ```
 
-Reset local dev DB:
-
-```sh
-rm -rf data/pglite
-pnpm dev
-```
+Leave `DATABASE_URL` unset to use the embedded database. See "Agent worktree
+preflight", "Start Dev", "Quick Health Checks", and "Database in Dev" in
+`doc/DEVELOPING.md`.
 
 ## 5. Core Engineering Rules
 
-1. Keep changes company-scoped.
-Every domain entity should be scoped to a company and company boundaries must be enforced in routes/services.
+1. **Keep changes company-scoped.**
+   Every domain entity should be scoped to a company and company boundaries must be enforced in routes/services. The few instance-wide exceptions are listed in [`rules/company-scope-exceptions.mdc`](rules/company-scope-exceptions.mdc). Do not add another without adding it to that list.
 
-2. Keep contracts synchronized.
-If you change schema/API behavior, update all impacted layers:
-- `packages/db` schema and exports
-- `packages/shared` types/constants/validators
-- `server` routes/services
-- `ui` API clients and pages
+2. **Keep contracts synchronized.**
+   If you change schema/API behavior, update all impacted layers:
+   - `packages/db` schema and exports
+   - `packages/shared` types/constants/validators
+   - `server` routes/services
+   - `ui` API clients and pages
 
-3. Preserve control-plane invariants.
-- Single-assignee task model
-- Atomic issue checkout semantics
-- Approval gates for governed actions
-- Budget hard-stop auto-pause behavior
-- Activity logging for mutating actions
+3. **Preserve control-plane invariants.**
+   - Single-assignee task model
+   - Atomic issue checkout semantics
+   - Approval gates for governed actions
+   - Budget hard-stop auto-pause behavior
+   - Activity logging for mutating actions
 
-4. Do not replace strategic docs wholesale unless asked.
-Prefer additive updates. Keep `doc/SPEC.md` and `doc/SPEC-implementation.md` aligned.
+4. **Keep behavior with its owning module.**
+   Provider protocols, payload parsing, and feature-specific sequencing belong to the module that owns them. Shared code uses narrow, normalized contracts. Explain any substantive change outside the owning module. See [`rules/module-boundaries.mdc`](rules/module-boundaries.mdc).
 
-5. Keep plan docs dated and centralized.
-New plan documents belong in `doc/plans/` and should use `YYYY-MM-DD-slug.md` filenames.
+5. **Keep deployment policy out of Core.**
+   Do not hardcode Cloud allowlists, provider choices, or deployment-specific
+   defaults here. Core provides generic, documented configuration mechanisms;
+   the deployment repository supplies and owns its policy. Changing a Cloud
+   policy must not require a Core code change. See
+   [harness availability](doc/harness-availability.md) for an example contract.
 
-## 6. Database Change Workflow
+## 6. Database Changes
 
-When changing data model:
-
-1. Edit `packages/db/src/schema/*.ts`
-2. Ensure new tables are exported from `packages/db/src/schema/index.ts`
-3. Generate migration:
-
-```sh
-pnpm db:generate
-```
-
-4. Validate compile:
-
-```sh
-pnpm -r typecheck
-```
-
-Notes:
-- `packages/db/drizzle.config.ts` reads compiled schema from `dist/schema/*.js`
-- `pnpm db:generate` compiles `packages/db` first
+Follow "Schema change workflow" in `doc/DATABASE.md`: edit the schema, run
+`pnpm db:generate`, then typecheck.
 
 ## 7. Verification Before Hand-off
 
-Run this full check before claiming done:
+Run the smallest check that proves the change. The default local and agent path is:
+
+```sh
+pnpm verify
+```
+
+This selects affected Vitest files with the same conservative dependency policy
+as CI. It includes committed, staged, unstaged, and untracked changes against the
+merge base with local `origin/master` (or `master`), and it reuses passing checks
+whose inputs are unchanged. Use `--base <ref>` for another base, `--explain` to
+inspect the selection, and `--no-cache` for fresh execution. See "Incremental
+local verification" in `doc/DEVELOPING.md` for how reuse and invalidation work.
+
+Follow these rules:
+
+- **Exit 2 means the change needs broader verification.** Run focused checks and
+  let required CI supply that coverage, or explicitly use `pnpm verify --full`
+  for the full local Vitest suite. Do not automatically follow exit 2 with a full
+  local run.
+- **Do not default to repo-wide checks.** Do not run repo-wide typecheck, build,
+  or test on every heartbeat when a narrower check is enough to prove the change.
+  Use the broad checks below only when they resolve an actual remaining gap, such
+  as a local platform fault or explicit full-suite qualification.
+- **Browser suites stay opt-in.** Run `pnpm test:e2e` and
+  `pnpm test:release-smoke` only when your change touches them or when you are
+  explicitly verifying CI/release flows.
+- **CI covers the final revision.** For a PR-ready handoff, run the relevant local
+  checks and require the applicable CI typecheck, build, and test checks to pass
+  for the final tested revision. Record their scope, revision, environment, and
+  result links. Fresh CI can supply broad coverage; do not duplicate a full local
+  run merely to prepare a PR, resume a chat, or repeat unchanged passing
+  verification. A selected local pass does not replace required CI, release
+  qualification, browser acceptance, or a local/platform-specific regression.
+- **Evidence expires.** After edits or a rebase, rerun affected checks and
+  invalidate evidence whose inputs or required coverage changed. Failed or
+  interrupted attempts are never passes.
+- **Report gaps.** If anything cannot be run, explicitly report what was not run
+  and why.
+- **Attach deliverables.** When you work a Paperclip issue and produce a file for
+  the user to inspect, attach it as the `paperclip` skill and
+  `doc/AGENT-ARTIFACTS.md` describe. A local filesystem path is not enough.
+
+Broad local checks:
 
 ```sh
 pnpm -r typecheck
@@ -113,60 +163,59 @@ pnpm test:run
 pnpm build
 ```
 
-If anything cannot be run, explicitly report what was not run and why.
+`pnpm test` and `pnpm test:run` run the full suite. If memory is limited, use
+`node scripts/typecheck-low-memory.mjs` instead of `pnpm -r typecheck`. See
+"Typecheck memory" in `doc/test-infrastructure.md`.
 
-## 8. API and Auth Expectations
+### Maps and Storybook
 
-- Base path: `/api`
-- Board access is treated as full-control operator context
-- Agent access uses bearer API keys (`agent_api_keys`), hashed at rest
-- Agent keys must not access other companies
+The [feature map](maps/feature-map/README.md) and the sibling
+[agent access map](maps/agent-access-map/README.md) are optional references for
+user entry points, agent entry points, permission boundaries, verification
+recipes, and coverage gaps. They record coverage scope, not proof that a live
+journey passed. Routine fixes, polish, refactors, and test changes do not require
+map updates. When you do edit a map, follow
+[the feature-map scope rule](rules/feature-map-scope.mdc) and
+[the map contract](maps/README.md), then run `node scripts/check-maps.mjs`.
 
-When adding endpoints:
+After story or recipe changes, update the affected source annotations or recipe
+and run `node scripts/storybook-catalog.mjs`. Indexes are generated and ignored;
+never commit them. See the [Storybook feature catalog](maps/storybook-map/README.md)
+for the full workflow. Structural checks are not production acceptance.
 
-- apply company access checks
-- enforce actor permissions (board vs agent)
-- write activity log entries for mutations
-- return consistent HTTP errors (`400/401/403/404/409/422/500`)
+## 8. API and Auth
+
+Every route under `server/src/routes/` that reads or writes company data checks
+company access and actor permissions, logs mutations to the activity log, and
+returns consistent HTTP errors. See [`rules/api-route-expectations.mdc`](rules/api-route-expectations.mdc).
 
 ## 9. UI Expectations
 
 - Keep routes and nav aligned with available API surface
 - Use company selection context for company-scoped pages
 - Surface failures clearly; do not silently ignore API errors
+- Follow `DESIGN.md` for every UI design decision, including the token-only rule and form footers.
 
-## 10. Definition of Done
+## 10. Fixing a Bug
+
+When you are asked to fix a bug, attempt to use test-driven development and prove the fix red-green:
+
+1. Reproduce the error yourself.
+2. Write a test that fails because of the bug.
+3. Write the fix.
+4. Run the test and confirm that it passes.
+5. Verify that the fix worked: repeat the reproduction from step 1 and confirm that the error is gone.
+
+## 11. Pull Requests
+
+Fill in every section of [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md), however you create the pull request. Do not write an ad-hoc body. See "PR Requirements" in `CONTRIBUTING.md` for the details and thinking-path examples.
+
+## 12. Definition of Done
 
 A change is done when all are true:
 
-1. Behavior matches `doc/SPEC-implementation.md`
-2. Typecheck, tests, and build pass
+1. Behavior matches what the task asked for and preserves the invariants in section 5
+2. Relevant local verification and required CI typecheck, test, and build checks pass for the final revision, with any acceptance or platform-specific gaps resolved (section 7)
 3. Contracts are synced across db/shared/server/ui
-4. Docs updated when behavior or commands change
-
-## Cursor Cloud specific instructions
-
-Environment prerequisites (Node 20+, pnpm 9+) are already provisioned, and the startup update script runs `pnpm install`. Standard commands live in `doc/DEVELOPING.md` and the root `package.json` scripts; the notes below are only the non-obvious caveats for running/testing in this VM.
-
-- Services (both MUST for full-product work):
-  - API server + embedded PostgreSQL: `pnpm dev` (watch) serves the REST API on `http://127.0.0.1:3100/api`. No external DB/Docker needed — embedded Postgres auto-starts and persists under `~/.paperclip/instances/default/db`. Health: `curl http://127.0.0.1:3100/api/health`.
-  - Web UI (Next.js `apps/landing`): `pnpm dev:landing` on `http://localhost:3000` (public marketing/portal site + admin SPA under `/admin`).
-- Non-obvious API/UI wiring caveat: the browser UI (public pages and the `/admin` SPA) calls the API via a relative same-origin `/api`. There is no local `/api` proxy in `apps/landing`, and the Express server sends no CORS headers, so a browser on `:3000` cannot reach the API on `:3100`. Same-origin `/api` only exists in production behind the edge dispatcher/worker. To exercise API/back-end behavior locally, hit the Express server directly on `:3100` (curl or the `pnpm paperclipai` CLI), or drop a prebuilt static bundle at `server/ui-dist` to have the API server serve a same-origin UI. `pnpm dev` runs API-only when `server/ui-dist` is absent (logs "UI dist not found").
-- `main` is NOT CI-gated: the `pr-verify`/`e2e` GitHub workflows target `master`, so nothing runs them on `main`. As a result the current `main` tip can (and does) carry pre-existing failures in the strict verification suite even though dev mode runs fine:
-  - `pnpm -r typecheck` and `pnpm build` currently fail on real source-level type errors (e.g. `server/src/services/public-portal.ts` builds a `PublicPlaceSummary` without the required `latitude/longitude/osmType/osmId`, plus type errors under `apps/landing/src/admin`).
-  - `pnpm test:run` runs suites sequentially and hard-stops on the first failing project; a pre-existing tar round-trip test in `packages/adapters/cursor-local/src/server/execute.test.ts` fails deterministically and aborts the aggregate. Individual suites (shared, db, adapter-utils, server + embedded-PG, etc.) do pass.
-  - Dev mode uses `tsx`, so `pnpm dev` runs regardless of these `tsc`/build failures. Do not assume a red typecheck/build/test means a broken environment — verify against `main` before attributing failures to your change.
-- Reset local dev DB: `rm -rf ~/.paperclip/instances/default/db` then restart `pnpm dev`.
-
-## Scoped repository rules
-
-`rules/*.mdc` (inherited from upstream) holds architecture rules that reviewers
-apply to a pull request. Each file starts with a short header: `description` is
-a one-sentence summary of the rule, `globs` lists the files it covers, and
-`alwaysApply: true` means it covers the whole repository. List the headers to
-see which rules exist before you change covered files:
-
-```sh
-grep -E '^(description|globs|alwaysApply):' rules/*.mdc
-```
-
+4. Docs updated when behavior or commands change. `doc/DEVELOPING.md` holds setup, commands, and everyday workflow only, and `doc/DATABASE.md` holds database setup and the rules for every schema change. Put a note about how a subsystem behaves in that subsystem's doc (see "More documentation" in `doc/DEVELOPING.md`), or leave it in the PR description when the code and tests already say it.
+5. PR description follows the [PR template](.github/PULL_REQUEST_TEMPLATE.md) with all sections filled in (including Model Used)

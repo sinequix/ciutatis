@@ -5,11 +5,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   ensureAgentJwtSecret,
   ensureToolActionSigningSecret,
-  mergeCiutatisEnvEntries,
   mergePaperclipEnvEntries,
-  readPaperclipEnvEntries,
   readAgentJwtSecretFromEnv,
-  readCiutatisEnvEntries,
+  readPaperclipEnvEntries,
   resolveAgentJwtEnvFile,
 } from "../config/env.js";
 import { agentJwtSecretCheck } from "../checks/agent-jwt-secret-check.js";
@@ -80,7 +78,7 @@ describe("agent jwt env helpers", () => {
     const configPath = tempConfigPath();
     const envPath = resolveAgentJwtEnvFile(configPath);
 
-    mergeCiutatisEnvEntries(
+    mergePaperclipEnvEntries(
       {
         PAPERCLIP_WORKTREE_COLOR: "#439edb",
       },
@@ -89,7 +87,7 @@ describe("agent jwt env helpers", () => {
 
     const contents = fs.readFileSync(envPath, "utf-8");
     expect(contents).toContain('PAPERCLIP_WORKTREE_COLOR="#439edb"');
-    expect(readCiutatisEnvEntries(envPath).PAPERCLIP_WORKTREE_COLOR).toBe("#439edb");
+    expect(readPaperclipEnvEntries(envPath).PAPERCLIP_WORKTREE_COLOR).toBe("#439edb");
   });
 
   it("preserves operator content and CRLF while updating only managed entries", () => {

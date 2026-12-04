@@ -1,40 +1,43 @@
-const TRACKED_EXTENSIONS = new Set([
-  ".cjs",
-  ".css",
-  ".html",
-  ".js",
-  ".json",
-  ".jsx",
-  ".mjs",
-  ".sql",
-  ".ts",
-  ".tsx",
-  ".yaml",
-  ".yml",
+const testDirectoryNames = new Set([
+  "__tests__",
+  "_tests",
+  "test",
+  "tests",
 ]);
 
-const IGNORED_SEGMENTS = new Set([
-  ".DS_Store",
-  ".cache",
-  ".git",
-  ".turbo",
-  ".vite",
-  "coverage",
-  "dist",
-  "node_modules",
-  "tmp",
-  "ui-dist",
+const ignoredTestConfigBasenames = new Set([
+  "jest.config.cjs",
+  "jest.config.js",
+  "jest.config.mjs",
+  "jest.config.ts",
+  "playwright.config.ts",
+  "vitest.config.ts",
 ]);
+
+const nodeDiagnosticReportPattern = /^report\.\d{8}\.\d{6}\.\d+\.\d+\.\d+\.json$/i;
 
 export function shouldTrackDevServerPath(relativePath) {
-  const normalized = String(relativePath ?? "").replace(/\\/g, "/");
-  if (!normalized || normalized.startsWith(".")) {
-    return normalized === ".env";
-  }
-  if (normalized.split("/").some((segment) => IGNORED_SEGMENTS.has(segment))) {
+  const normalizedPath = String(relativePath).replaceAll("\\", "/").replace(/^\.\/+/, "");
+  if (normalizedPath.length === 0) return false;
+
+  const segments = normalizedPath.split("/");
+  const basename = segments.at(-1) ?? normalizedPath;
+
+  if (nodeDiagnosticReportPattern.test(basename)) {
     return false;
   }
-  const lastDot = normalized.lastIndexOf(".");
-  if (lastDot === -1) return false;
-  return TRACKED_EXTENSIONS.has(normalized.slice(lastDot));
+  if (segments.includes(".paperclip")) {
+    return false;
+  }
+  if (ignoredTestConfigBasenames.has(basename)) {
+    return false;
+  }
+  if (segments.some((segment) => testDirectoryNames.has(segment))) {
+    return false;
+  }
+  if (/\.(test|spec)\.[^/]+$/i.test(basename)) {
+    return false;
+  }
+
+  return true;
 }

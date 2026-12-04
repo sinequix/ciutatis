@@ -11,7 +11,7 @@ import {
   authVerifications,
 } from "@paperclipai/db";
 import type { Config } from "../config.js";
-import { resolveCiutatisInstanceId } from "../home-paths.js";
+import { resolvePaperclipInstanceId } from "../home-paths.js";
 import {
   workspaceLoginHandoffPlugin,
   type WorkspaceHandoffExpectedIdentity,
@@ -54,7 +54,7 @@ export function legacyAccountIssuerForCreate(account: { providerId: string; issu
   return account.providerId === "credential" ? "local:credential" : null;
 }
 
-export function deriveAuthCookiePrefix(instanceId = resolveCiutatisInstanceId()): string {
+export function deriveAuthCookiePrefix(instanceId = resolvePaperclipInstanceId()): string {
   const scopedInstanceId = instanceId
     .trim()
     .replace(AUTH_COOKIE_PREFIX_INVALID_SEGMENTS_RE, "-")
@@ -236,7 +236,7 @@ export function resolveWorkspaceHandoffIdentity(
       : null);
   return {
     key,
-    instanceId: resolveCiutatisInstanceId(),
+    instanceId: resolvePaperclipInstanceId(),
     executionWorkspaceId: resolveWorkspaceHandoffLocalWorkspaceId(env),
     companyId: resolveWorkspaceHandoffLocalCompanyId(env),
     origin: configuredOrigin,

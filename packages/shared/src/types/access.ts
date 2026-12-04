@@ -168,6 +168,3 @@ export interface UserCompanyAccessResponse {
   }) | null;
   companyAccess: UserCompanyAccessEntry[];
 }
-
-/** Ciutatis civic alias */
-export type InstitutionMembership = CompanyMembership;

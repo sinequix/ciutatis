@@ -1,7 +1,8 @@
-export { companyService } from "./institutionService.js";
+export { companyService } from "./companies.js";
 export { companyArtifactsService } from "./company-artifacts.js";
 export { companySearchService } from "./company-search.js";
 export { companySearchExtractService } from "./company-search-extract.js";
+export { feedbackService } from "./feedback.js";
 export { companySkillService } from "./company-skills.js";
 export { companySkillPolicyService, normalizeSkillPolicySourceType } from "./company-skill-policy.js";
 export { folderService } from "./folders.js";
@@ -73,7 +74,6 @@ export {
   type ExternalObjectResolverSnapshot,
 } from "./external-objects.js";
 export { goalService } from "./goals.js";
-export { objectiveService } from "./objectiveService.js";
 export { responsibilityService } from "./responsibilities.js";
 export { activityService, type ActivityFilters } from "./activity.js";
 export { workTimelineService, normalizeTimelineWindow } from "./work-timeline.js";
@@ -120,11 +120,9 @@ export { classifyIssueGraphLiveness, type IssueLivenessFinding } from "./recover
 export { dashboardService } from "./dashboard.js";
 export { sidebarBadgeService } from "./sidebar-badges.js";
 export { sidebarPreferenceService } from "./sidebar-preferences.js";
-export { accessService } from "./access.js";
-// Stub exports for upstream compatibility - these services are upstream-only
-export { instanceSettingsService } from "./instance-settings.js";
-// REMOVED: export { companyPortabilityService } from "./company-portability.js";
 export { resourceMembershipService, type ResourceMembershipPolicyHook } from "./resource-memberships.js";
+export { inboxDismissalService } from "./inbox-dismissals.js";
+export { accessService } from "./access.js";
 export {
   backfillPrincipalAccessCompatibility,
   ensureHumanRoleDefaultGrants,
@@ -212,9 +210,6 @@ export {
 } from "./codex-auth-reconciliation.js";
 export { reconcilePersistedRuntimeServicesOnStartup, restartDesiredRuntimeServicesOnStartup } from "./workspace-runtime.js";
 export { createStorageServiceFromConfig, getStorageService } from "../storage/index.js";
-export { institutionService } from "./institutionService.js";
-export { issueService as requestService } from "./requestService.js";
-export { publicPortalService } from "./public-portal.js";
 export {
   managedAgentProfileService,
   CLAUDE_MANAGED_BETA_VERSION,

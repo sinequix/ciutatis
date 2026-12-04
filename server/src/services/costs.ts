@@ -117,11 +117,7 @@ export async function createCostEventInTransaction(db: Db, companyId: string, da
   }
   // Server-derived attribution stays outside the immutable receipt fingerprint;
   // replaying a receipt must not depend on later account metadata changes.
-  // Ciutatis: cost events are government-scoped; cost_events.government_id is
-  // NOT NULL in this fork's schema, so resolve it from the company at insert.
-  const [companyRow] = await db.select({ governmentId: companies.governmentId }).from(companies).where(eq(companies.id, companyId));
-  if (!companyRow?.governmentId) throw unprocessable("Company has no government");
-  const [inserted] = await db.insert(costEvents).values({ ...values, subscriptionId, costCents: sql`${values.costCents}::numeric`, reportedCostCents: values.costCents, id: data.id, companyId, governmentId: companyRow.governmentId, receiptHash })
+  const [inserted] = await db.insert(costEvents).values({ ...values, subscriptionId, costCents: sql`${values.costCents}::numeric`, reportedCostCents: values.costCents, id: data.id, companyId, receiptHash })
     .onConflictDoNothing().returning();
   if (!inserted) {
     const [winner] = values.idempotencyKey ? await db.select().from(costEvents).where(and(

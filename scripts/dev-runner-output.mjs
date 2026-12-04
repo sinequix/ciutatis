@@ -1,43 +1,93 @@
-const DEFAULT_CAPTURE_LIMIT_BYTES = 1024 * 1024;
-const DEFAULT_JSON_LIMIT_BYTES = 2 * 1024 * 1024;
+const DEFAULT_CAPTURED_OUTPUT_BYTES = 256 * 1024;
+const DEFAULT_JSON_RESPONSE_BYTES = 64 * 1024;
 
-export function createCapturedOutputBuffer(limitBytes = DEFAULT_CAPTURE_LIMIT_BYTES) {
+function normalizeByteLimit(maxBytes) {
+  return Math.max(1, Math.trunc(maxBytes));
+}
+
+export function createCapturedOutputBuffer(maxBytes = DEFAULT_CAPTURED_OUTPUT_BYTES) {
+  const limit = normalizeByteLimit(maxBytes);
   const chunks = [];
-  let capturedBytes = 0;
+  let bufferedBytes = 0;
+  let totalBytes = 0;
   let truncated = false;
 
   return {
     append(chunk) {
-      if (truncated) return;
-      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
-      const remaining = limitBytes - capturedBytes;
-      if (remaining <= 0) {
-        truncated = true;
-        return;
-      }
-      if (buffer.byteLength > remaining) {
-        chunks.push(buffer.subarray(0, remaining));
-        capturedBytes += remaining;
-        truncated = true;
-        return;
-      }
+      if (chunk === null || chunk === undefined) return;
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      if (buffer.length === 0) return;
+
       chunks.push(buffer);
-      capturedBytes += buffer.byteLength;
+      bufferedBytes += buffer.length;
+      totalBytes += buffer.length;
+
+      while (bufferedBytes > limit && chunks.length > 0) {
+        const overflow = bufferedBytes - limit;
+        const head = chunks[0];
+        if (head.length <= overflow) {
+          chunks.shift();
+          bufferedBytes -= head.length;
+          truncated = true;
+          continue;
+        }
+
+        chunks[0] = head.subarray(overflow);
+        bufferedBytes -= overflow;
+        truncated = true;
+      }
     },
+
     finish() {
-      const text = Buffer.concat(chunks).toString("utf8");
+      const body = Buffer.concat(chunks).toString("utf8");
+      if (!truncated) {
+        return {
+          text: body,
+          truncated,
+          totalBytes,
+        };
+      }
+
       return {
-        text: truncated ? `${text}\n[output truncated at ${limitBytes} bytes]` : text,
+        text: `[output truncated to last ${limit} bytes; total ${totalBytes} bytes]\n${body}`,
         truncated,
+        totalBytes,
       };
     },
   };
 }
 
-export async function parseJsonResponseWithLimit(response, limitBytes = DEFAULT_JSON_LIMIT_BYTES) {
-  const text = await response.text();
-  if (Buffer.byteLength(text, "utf8") > limitBytes) {
-    throw new Error(`JSON response exceeded the configured size limit of ${limitBytes} bytes`);
+export async function parseJsonResponseWithLimit(response, maxBytes = DEFAULT_JSON_RESPONSE_BYTES) {
+  const limit = normalizeByteLimit(maxBytes);
+  const contentLength = Number.parseInt(response.headers.get("content-length") ?? "", 10);
+  if (Number.isFinite(contentLength) && contentLength > limit) {
+    throw new Error(`Response exceeds ${limit} bytes`);
   }
+
+  if (!response.body) {
+    return JSON.parse("");
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let totalBytes = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > limit) {
+        await reader.cancel("response too large");
+        throw new Error(`Response exceeds ${limit} bytes`);
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    text += decoder.decode();
+  } finally {
+    reader.releaseLock();
+  }
+
   return JSON.parse(text);
 }

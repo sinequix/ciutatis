@@ -896,7 +896,6 @@ export async function startSandboxCallbackBridgeWorker(input: {
   let settled = false;
   let stopDeadline = Number.POSITIVE_INFINITY;
   let settleResolve: (() => void) | null = null;
-  const abortedRequestIds = new Set<string>();
   const settledPromise = new Promise<void>((resolve) => {
     settleResolve = resolve;
   });
@@ -904,22 +903,6 @@ export async function startSandboxCallbackBridgeWorker(input: {
     ((request: SandboxCallbackBridgeRequest) => authorizeSandboxCallbackBridgeRequestWithRoutes(request));
   const buildWorkerFailureMessage = (error: unknown) =>
     `Sandbox callback bridge worker failed: ${error instanceof Error ? error.message : String(error)}`;
-  const stoppedBeforeHandledMessage = "Bridge worker stopped before request could be handled.";
-
-  const writeStoppedResponse = async (
-    request: SandboxCallbackBridgeRequest,
-    requestPath: string,
-    responsePath: string,
-  ) => {
-    abortedRequestIds.add(request.id);
-    await writeBridgeResponse(input.client, requestPath, responsePath, {
-      id: request.id,
-      status: 503,
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ error: stoppedBeforeHandledMessage }),
-      completedAt: new Date().toISOString(),
-    });
-  };
 
   // Per-attempt finalization guard. Each `processRequestFile` call registers one,
   // keyed by the request file name. The guard is the completion fence between the
@@ -1667,7 +1650,7 @@ export async function startSandboxCallbackBridgeWorker(input: {
           new Promise<void>((resolve) => setTimeout(resolve, drainMs)),
         ]);
       }
-      await failPendingRequests(stoppedBeforeHandledMessage);
+      await failPendingRequests("Bridge worker stopped before request could be handled.");
     },
   };
 }

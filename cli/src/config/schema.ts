@@ -7,6 +7,7 @@ export {
   loggingConfigSchema,
   serverConfigSchema,
   authConfigSchema,
+  telemetryConfigSchema,
   updatesConfigSchema,
   storageConfigSchema,
   storageLocalDiskConfigSchema,
@@ -23,6 +24,7 @@ export {
   type LoggingConfig,
   type ServerConfig,
   type AuthConfig,
+  type TelemetryConfig,
   type StorageConfig,
   type StorageLocalDiskConfig,
   type StorageS3Config,
@@ -31,7 +33,3 @@ export {
   type ConfigMeta,
   type UpdatesConfig,
 } from "../../../packages/shared/src/config-schema.js";
-
-import type { PaperclipConfig } from "../../../packages/shared/src/config-schema.js";
-
-export type CiutatisConfig = PaperclipConfig;

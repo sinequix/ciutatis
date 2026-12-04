@@ -6,7 +6,6 @@ import { warnIfUnsupportedNodeVersion } from "@paperclipai/shared/node-version";
 import { onboard } from "./commands/onboard.js";
 import { doctor } from "./commands/doctor.js";
 import { envCommand } from "./commands/env.js";
-import { channelsCommand } from "./commands/channels.js";
 import { configure } from "./commands/configure.js";
 import { addAllowedHostname } from "./commands/allowed-hostname.js";
 import { heartbeatRun } from "./commands/heartbeat-run.js";
@@ -23,14 +22,17 @@ import { registerGoalCommands } from "./commands/client/goal.js";
 import { registerApprovalCommands } from "./commands/client/approval.js";
 import { registerActivityCommands } from "./commands/client/activity.js";
 import { registerDashboardCommands } from "./commands/client/dashboard.js";
-import { registerPipelineCommands } from "./commands/pipelines.js";
+import { registerRoutineCommands } from "./commands/routines.js";
+import { registerFeedbackCommands } from "./commands/client/feedback.js";
 import { registerSecretCommands } from "./commands/client/secrets.js";
 import { registerSkillsCommands } from "./commands/client/skills.js";
 import { registerTeamCommands } from "./commands/client/teams.js";
 import { applyDataDirOverride, type DataDirOptionLike } from "./config/data-dir.js";
-import { loadCiutatisEnvFile } from "./config/env.js";
-import { registerWorktreeCommands } from "./commands/worktree-disabled.js";
+import { loadPaperclipEnvFile } from "./config/env.js";
+import { initTelemetryFromConfigFile, flushTelemetry } from "./telemetry.js";
+import { registerWorktreeCommands } from "./commands/worktree.js";
 import { registerPluginCommands } from "./commands/client/plugin.js";
+import { registerClientAuthCommands } from "./commands/client/auth.js";
 import { registerConnectCommand } from "./commands/client/connect.js";
 import { registerTokenCommands } from "./commands/client/token.js";
 import { registerPromptCommands } from "./commands/client/prompt.js";
@@ -38,6 +40,7 @@ import { registerRunCommands } from "./commands/client/run.js";
 import { registerCostCommands } from "./commands/client/cost.js";
 import { registerWorkspaceCommands } from "./commands/client/workspace.js";
 import { registerAccessCommands } from "./commands/client/access.js";
+import { registerRoutineApiCommands } from "./commands/client/routine-api.js";
 import { registerAdapterCommands } from "./commands/client/adapter.js";
 import { registerManagedAgentCommands } from "./commands/managed-agent.js";
 import { registerAssetCommands } from "./commands/client/asset.js";
@@ -55,17 +58,24 @@ import {
   registerTestDriveCommand,
   type TestDriveOptions,
 } from "./commands/test-drive.js";
+import {
+  prepareUpEnvironment,
+  registerUpCommand,
+  type UpOptions,
+} from "./commands/up.js";
+import { registerBoardCommands } from "./commands/board/index.js";
+import { isPcBinary } from "./commands/board/client.js";
 
 const program = new Command();
 const DATA_DIR_OPTION_HELP =
-  "Ciutatis data directory root (isolates state from ~/.paperclip)";
+  "Paperclip data directory root (isolates state from ~/.paperclip)";
 
 program.enablePositionalOptions();
 
 program
-  .name("ciutatis")
-  .description("Ciutatis CLI — setup, diagnose, and configure your civic operations instance")
-  .version("0.2.7");
+  .name(isPcBinary() ? "pc" : "paperclipai")
+  .description("Paperclip CLI — setup, diagnose, and configure your instance")
+  .version(cliVersion);
 
 program
   .command("install")
@@ -109,35 +119,45 @@ program.hook("preAction", async (_thisCommand, actionCommand) => {
     });
     dataDirOptions = { ...options, dataDir: prepared.dataDir };
   }
+  if (actionCommand.name() === "up") {
+    const prepared = await prepareUpEnvironment(options as UpOptions);
+    dataDirOptions = {
+      ...options,
+      dataDir: prepared.dataDir,
+      context: typeof options.context === "string" ? options.context : undefined,
+    };
+  }
   const optionNames = new Set(actionCommand.options.map((option) => option.attributeName()));
   applyDataDirOverride(dataDirOptions, {
     hasConfigOption: optionNames.has("config"),
     hasContextOption: optionNames.has("context"),
   });
-  loadCiutatisEnvFile(options.config);
+  loadPaperclipEnvFile(options.config);
   if (actionCommand.name() === "test-drive") {
     assertTestDriveDatabaseIsolation(options.config);
   }
+  initTelemetryFromConfigFile(options.config);
 });
 
+registerUpCommand(program);
 registerTestDriveCommand(program);
 registerRuntimeCommands(program);
 
 program
   .command("onboard")
-  .description("Interactive first-run setup wizard for your civic operations instance")
+  .description("Interactive first-run setup wizard")
   .option("-c, --config <path>", "Path to config file")
   .option("-d, --data-dir <path>", DATA_DIR_OPTION_HELP)
   .option("--bind <mode>", "Quickstart reachability preset (loopback, lan, tailnet)")
   .option("-y, --yes", "Accept quickstart defaults (trusted local loopback unless --bind is set) and start immediately", false)
   .option("--install-service", "Install and start the background service after onboarding")
   .option("--no-install-service", "Do not install or suggest the background service")
-  .option("--run", "Start Ciutatis immediately after saving config", false)
+  .option("--run", "Start Paperclip immediately after saving config", false)
   .action(onboard);
 
 program
   .command("doctor")
-  .description("Run diagnostic checks on your Ciutatis setup")
+  .description("Run diagnostic checks on your Paperclip setup")
   .option("-c, --config <path>", "Path to config file")
   .option("-d, --data-dir <path>", DATA_DIR_OPTION_HELP)
   .option("--repair", "Attempt to repair issues automatically")
@@ -155,14 +175,6 @@ program
   .action(envCommand);
 
 program
-  .command("channels")
-  .description("Show the release channels and which one this install follows")
-  .option("--json", "Machine-readable output")
-  .action(async (opts) => {
-    await channelsCommand(opts);
-  });
-
-program
   .command("configure")
   .description("Update configuration sections")
   .option("-c, --config <path>", "Path to config file")
@@ -177,7 +189,7 @@ program
   .option("-d, --data-dir <path>", DATA_DIR_OPTION_HELP)
   .option("--dir <path>", "Backup output directory (overrides config)")
   .option("--retention-days <days>", "Retention window used for pruning", (value) => Number(value))
-  .option("--filename-prefix <prefix>", "Backup filename prefix", "ciutatis")
+  .option("--filename-prefix <prefix>", "Backup filename prefix", "paperclip")
   .option("--json", "Print backup metadata as JSON")
   .action(async (opts) => {
     await dbBackupCommand(opts);
@@ -193,10 +205,11 @@ program
 
 const run = program
   .command("run")
-  .description("Bootstrap local setup (onboard + doctor) and run Ciutatis")
+  .description("Bootstrap local setup (onboard + doctor) and run Paperclip")
   .option("-c, --config <path>", "Path to config file")
   .option("-d, --data-dir <path>", DATA_DIR_OPTION_HELP)
   .option("-i, --instance <id>", "Local instance id (default: default)")
+  .option("--bind <mode>", "On first run, use onboarding reachability preset (loopback, lan, tailnet)")
   .option("--repair", "Attempt automatic repairs during doctor", true)
   .option("--no-repair", "Disable automatic repairs during doctor")
   .option("--force", "Run even when the same instance is active under the service manager")
@@ -215,7 +228,7 @@ heartbeat
   .option("-d, --data-dir <path>", DATA_DIR_OPTION_HELP)
   .option("--context <path>", "Path to CLI context file")
   .option("--profile <name>", "CLI context profile name")
-  .option("--api-base <url>", "Base URL for the Ciutatis server API")
+  .option("--api-base <url>", "Base URL for the Paperclip server API")
   .option("--api-key <token>", "Bearer token for agent-authenticated calls")
   .option(
     "--source <source>",
@@ -242,20 +255,23 @@ registerPromptCommands(program);
 registerApprovalCommands(program);
 registerActivityCommands(program);
 registerDashboardCommands(program);
-registerPipelineCommands(program);
 registerCostCommands(program);
 registerWorkspaceCommands(program);
 registerAccessCommands(program);
+registerRoutineApiCommands(program);
 registerAdapterCommands(program);
 registerManagedAgentCommands(program);
 registerAssetCommands(program);
 registerSkillCommands(program);
+registerRoutineCommands(program);
+registerFeedbackCommands(program);
 registerSecretCommands(program);
 registerSkillsCommands(program);
 registerTeamCommands(program);
 registerWorktreeCommands(program);
 registerEnvLabCommands(program);
 registerPluginCommands(program);
+registerBoardCommands(program);
 
 const auth = program.command("auth").description("Authentication and bootstrap utilities");
 
@@ -269,6 +285,7 @@ auth
   .option("--base-url <url>", "Public base URL used to print invite link")
   .action(bootstrapCeoInvite);
 
+registerClientAuthCommands(auth);
 registerMcpCommands(program);
 
 async function main(): Promise<void> {
@@ -280,6 +297,8 @@ async function main(): Promise<void> {
   } catch (err) {
     failed = true;
     console.error(err instanceof Error ? err.message : String(err));
+  } finally {
+    await flushTelemetry();
   }
 
   if (failed) {

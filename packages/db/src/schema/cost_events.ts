@@ -6,7 +6,6 @@ import { issues } from "./issues.js";
 import { projects } from "./projects.js";
 import { goals } from "./goals.js";
 import { heartbeatRuns } from "./heartbeat_runs.js";
-import { governments } from "./governments.js";
 import { aiSubscriptions } from "./ai_subscriptions.js";
 
 export const costEvents = pgTable(
@@ -14,7 +13,6 @@ export const costEvents = pgTable(
   {
     id: uuid("id").primaryKey().defaultRandom(),
     companyId: uuid("company_id").notNull().references(() => companies.id),
-    governmentId: uuid("government_id").notNull().references(() => governments.id),
     agentId: uuid("agent_id").references(() => agents.id),
     usageKind: text("usage_kind").notNull().default("agent"),
     responsibleUserId: text("responsible_user_id"),
@@ -52,7 +50,6 @@ export const costEvents = pgTable(
     dataQualityIdx: index("cost_events_data_quality_idx").on(table.companyId, table.occurredAt.desc(), table.id)
       .where(sql`${table.billingType} = 'unknown' or (${table.costStatus} = 'unpriced' and ${table.billingType} <> 'subscription_included')`),
     companyOccurredIdx: index("cost_events_company_occurred_idx").on(table.companyId, table.occurredAt),
-    governmentOccurredIdx: index("cost_events_government_occurred_idx").on(table.governmentId, table.occurredAt),
     companySubscriptionOccurredIdx: index("cost_events_company_subscription_occurred_idx").on(table.companyId, table.subscriptionId, table.occurredAt),
     companyAgentOccurredIdx: index("cost_events_company_agent_occurred_idx").on(
       table.companyId,

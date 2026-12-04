@@ -1,75 +1,3 @@
-// Ciutatis civic type exports (fork branding + public portal / tenants)
-export type { Institution } from "./institution.js";
-export type { TenantInstance, TenantProvisioningJobSummary } from "./tenant-instance.js";
-export type { TenantProvisioningJob } from "./tenant-provisioning-job.js";
-export type { Objective } from "./objective.js";
-export type { PublicContactSubmission, PublicContactLocale } from "./public-contact.js";
-export type {
-  PublicInstitutionSummary,
-  PublicPlaceSummary,
-  PublicGeoEntity,
-  PublicGeoEntityDetail,
-  PublicGeoChildrenPage,
-  PublicSearchResult,
-  PublicRequestSummary,
-  PublicRequestUpdate,
-  PublicRequestDetail,
-  PublicRequestCreateInput,
-  PublicRequestCreateResult,
-  PublicRequestCommentInput,
-} from "./public-portal.js";
-export type {
-  Request,
-  RequestAncestorProject,
-  RequestAncestorObjective,
-  RequestAncestor,
-  RequestLabel,
-  RequestAssigneeAdapterOverrides,
-  RequestDocumentSummary,
-  RequestDocument,
-  RequestComment,
-  RequestAttachment,
-} from "./request.js";
-export type {
-  RequestWorkProduct,
-  RequestWorkProductType,
-  RequestWorkProductProvider,
-  RequestWorkProductStatus,
-  RequestWorkProductReviewState,
-} from "./work-product.js";
-export type { InstitutionMembership } from "./access.js";
-export type { InstitutionSecret } from "./secrets.js";
-export type {
-  CloudflareProvisioningSettings,
-  CloudflareProvisioningValidationResult,
-  InstanceAdminOverview,
-  TenantProvisioningSettings,
-} from "./instance.js";
-export type {
-  PluginApiRouteMethod,
-  PluginApiRouteAuthMode,
-  PluginApiRouteCheckoutPolicy,
-} from "../constants.js";
-export type { PaperclipPluginManifestV1 as CiutatisPluginManifestV1 } from "./plugin.js";
-export type {
-  InstitutionPortabilityInclude,
-  InstitutionPortabilitySecretRequirement,
-  InstitutionPortabilityInstitutionManifestEntry,
-  InstitutionPortabilityAgentManifestEntry,
-  InstitutionPortabilityManifest,
-  InstitutionPortabilityExportResult,
-  InstitutionPortabilitySource,
-  InstitutionPortabilityImportTarget,
-  InstitutionPortabilityAgentSelection,
-  InstitutionPortabilityCollisionStrategy,
-  InstitutionPortabilityPreviewRequest,
-  InstitutionPortabilityPreviewAgentPlan,
-  InstitutionPortabilityPreviewResult,
-  InstitutionPortabilityImportRequest,
-  InstitutionPortabilityImportResult,
-  InstitutionPortabilityExportRequest,
-} from "./institution-portability.js";
-
 export { decisionEffectTargetIssueIds } from "./decision.js";
 export { WORKSPACE_SOURCE_VERIFICATION_REASONS, type WorkspaceSourceVerificationFailure,
   type WorkspaceSourceInspection } from "./workspace-source-verification.js";
@@ -1110,6 +1038,7 @@ export type {
   HeartbeatRun,
   HeartbeatRunEvent,
   HeartbeatRunStatusPhase,
+  HeartbeatRunStartupStageEvent,
   ProviderTraceDebugRequest,
   ProviderTraceDirection,
   ProviderTraceDisposition,
@@ -1199,7 +1128,6 @@ export type {
 } from "./access.js";
 export type { QuotaWindow, ProviderQuotaResult } from "./quota.js";
 export type {
-  CompanyPortabilitySecretRequirement,
   CompanyPortabilityInclude,
   CompanyPortabilityEnvInput,
   CompanyPortabilityFileEntry,

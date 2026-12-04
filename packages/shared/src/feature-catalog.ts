@@ -104,13 +104,6 @@ export const INSTANCE_FEATURE_CATALOG: Record<InstanceFeatureKey, FeatureCatalog
     cloudDefault: true,
     selfHostedDefault: true,
   },
-  enablePipelines: {
-    title: "Pipelines",
-    description: "Show pipeline setup and let tasks hand work between pipeline stages.",
-    tier: "managed",
-    cloudDefault: false,
-    selfHostedDefault: false,
-  },
   enableStreamlinedUi: {
     title: "Streamlined UI",
     description:
@@ -454,20 +447,6 @@ export const INSTANCE_FEATURE_CATALOG: Record<InstanceFeatureKey, FeatureCatalog
     description:
       "When the user's first request is a single task, the chief of staff writes a short plan document and a checkbox card instead of a one-card confirmation. Applies to organizations created after the toggle is flipped.",
     tier: "preference",
-    cloudDefault: false,
-    selfHostedDefault: false,
-  },
-  enableIssueGraphLivenessAutoRecovery: {
-    title: "Issue graph liveness recovery",
-    description: "Automatically recover stalled issue-graph work inside the configured lookback window.",
-    tier: "managed",
-    cloudDefault: false,
-    selfHostedDefault: false,
-  },
-  enableCloudSync: {
-    title: "Cloud sync",
-    description: "Allow this instance to sync company state with Paperclip Cloud.",
-    tier: "managed",
     cloudDefault: false,
     selfHostedDefault: false,
   },

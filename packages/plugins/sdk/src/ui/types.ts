@@ -1,5 +1,5 @@
 /**
- * Ciutatis plugin UI SDK — types for plugin frontend components.
+ * Paperclip plugin UI SDK — types for plugin frontend components.
  *
  * Plugin UI bundles import from `@paperclipai/plugin-sdk/ui`.  This subpath
  * provides the bridge hooks, component prop interfaces, and error types that

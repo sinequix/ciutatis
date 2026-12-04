@@ -1,5 +1,5 @@
 /**
- * `@paperclipai/plugin-sdk/ui` — Ciutatis plugin UI SDK.
+ * `@paperclipai/plugin-sdk/ui` — Paperclip plugin UI SDK.
  *
  * Import this subpath from plugin UI bundles (React components that run in
  * the host frontend).  Do **not** import this from plugin worker code.
@@ -74,9 +74,9 @@ export {
   ErrorBoundary,
   FileTree,
   IssuesList,
-  ManagedRoutinesList,
   AssigneePicker,
   ProjectPicker,
+  ManagedRoutinesList,
 } from "./components.js";
 
 export type {
@@ -109,11 +109,14 @@ export type {
   FileTreeProps,
   IssuesListFilters,
   IssuesListProps,
-  ManagedRoutinesListItem,
-  ManagedRoutinesListProps,
   AssigneePickerSelection,
   AssigneePickerProps,
   ProjectPickerProps,
+  ManagedRoutineMissingRef,
+  ManagedRoutinesListAgent,
+  ManagedRoutinesListItem,
+  ManagedRoutinesListProject,
+  ManagedRoutinesListProps,
 } from "./components.js";
 
 // Bridge error and host context types

@@ -1,4 +1,3 @@
-import { eq, isNotNull } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -8,7 +7,6 @@ import {
   companies,
   companyMemberships,
   createDb,
-  governments,
   instanceUserRoles,
   issueAccessGrants,
   issueComments,
@@ -36,33 +34,14 @@ const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
 const describeEmbeddedPostgres = embeddedPostgresSupport.supported ? describe : describe.skip;
 
 async function createCompany(db: ReturnType<typeof createDb>, label: string) {
-  const issuePrefix = `AZ${randomUUID().slice(0, 6).toUpperCase()}`;
-  const [government] = await db
-    .insert(governments)
-    .values({
-      name: `Government ${label}`,
-      countryCode: "XX",
-      jurisdictionType: "self_host",
-      status: "active",
-      enrollmentStatus: "active",
-    })
-    .returning();
-  const company = await db
+  return db
     .insert(companies)
     .values({
       name: `Authorization ${label} ${randomUUID()}`,
-      issuePrefix,
-      slug: issuePrefix.toLowerCase(),
-      governmentId: government.id,
-      kind: "institution",
+      issuePrefix: `AZ${randomUUID().slice(0, 6).toUpperCase()}`,
     })
     .returning()
     .then((rows) => rows[0]!);
-  await db
-    .update(governments)
-    .set({ primaryInstitutionId: company.id })
-    .where(eq(governments.id, government.id));
-  return company;
 }
 
 async function createAgent(
@@ -245,9 +224,7 @@ describeEmbeddedPostgres("authorization service", () => {
     await db.delete(issues);
     await db.delete(agents);
     await db.delete(projects);
-    await db.update(governments).set({ primaryInstitutionId: null }).where(isNotNull(governments.primaryInstitutionId));
     await db.delete(companies);
-    await db.delete(governments);
     await db.delete(authUsers);
   });
 
@@ -2133,27 +2110,6 @@ describeEmbeddedPostgres("authorization service", () => {
       allowed: false,
       reason: "deny_company_boundary",
     });
-  });
-
-  it("denies agents:create to a viewer membership", async () => {
-    const company = await createCompany(db, "ViewerHire");
-    const userId = await createUser(db);
-    await db.insert(companyMemberships).values({
-      companyId: company.id,
-      principalType: "user",
-      principalId: userId,
-      status: "active",
-      membershipRole: "viewer",
-    });
-
-    const decision = await authorizationService(db).decide({
-      actor: { type: "board", userId, companyIds: [company.id], source: "session" },
-      action: "agents:create",
-      resource: { type: "company", companyId: company.id },
-    });
-
-    expect(decision.allowed).toBe(false);
-    expect(decision.reason).toBe("deny_missing_grant");
   });
 
   it("preserves legacy CEO agent creator authority", async () => {

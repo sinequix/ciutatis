@@ -42,7 +42,6 @@ export default defineConfig({
     // while genuinely hung tests still fail well inside the 20 minute job limit.
     testTimeout: 30000,
     isolate: true,
-    testTimeout: 30_000,
     maxConcurrency: 1,
     maxWorkers: 1,
     pool: "forks",

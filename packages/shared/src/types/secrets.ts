@@ -351,8 +351,6 @@ export interface RemoteSecretImportResult {
   results: RemoteSecretImportRowResult[];
 }
 
-/** Ciutatis civic alias */
-export type InstitutionSecret = CompanySecret;
 /* -------------------------------------------------------------------------- */
 /* Proposed secrets & bindings (PAP-14731)                                    */
 /* -------------------------------------------------------------------------- */

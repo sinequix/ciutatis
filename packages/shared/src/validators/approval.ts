@@ -1,13 +1,6 @@
 import { z } from "zod";
 import { APPROVAL_TYPES } from "../constants.js";
-
-/**
- * Normalizes escaped line breaks (\n, \r\n) to actual line breaks
- */
-function normalizeLineBreaks(value: string | null | undefined): string | null | undefined {
-  if (typeof value !== "string") return value;
-  return value.replace(/\\r\\n/g, "\n").replace(/\\n/g, "\n");
-}
+import { multilineTextSchema } from "./text.js";
 
 export const createApprovalSchema = z.object({
   type: z.enum(APPROVAL_TYPES),
@@ -19,21 +12,13 @@ export const createApprovalSchema = z.object({
 export type CreateApproval = z.infer<typeof createApprovalSchema>;
 
 export const resolveApprovalSchema = z.object({
-  decisionNote: z.string()
-    .optional()
-    .nullable()
-    .transform(normalizeLineBreaks),
-  decidedByUserId: z.string().optional().default("board"),
+  decisionNote: multilineTextSchema.optional().nullable(),
 });
 
 export type ResolveApproval = z.infer<typeof resolveApprovalSchema>;
 
 export const requestApprovalRevisionSchema = z.object({
-  decisionNote: z.string()
-    .optional()
-    .nullable()
-    .transform(normalizeLineBreaks),
-  decidedByUserId: z.string().optional().default("board"),
+  decisionNote: multilineTextSchema.optional().nullable(),
 });
 
 export type RequestApprovalRevision = z.infer<typeof requestApprovalRevisionSchema>;
@@ -52,9 +37,7 @@ export const resubmitApprovalSchema = z.object({
 export type ResubmitApproval = z.infer<typeof resubmitApprovalSchema>;
 
 export const addApprovalCommentSchema = z.object({
-  body: z.string()
-    .min(1)
-    .transform(normalizeLineBreaks),
+  body: multilineTextSchema.pipe(z.string().min(1)),
 });
 
 export type AddApprovalComment = z.infer<typeof addApprovalCommentSchema>;

@@ -118,19 +118,14 @@ export async function prepareOpenCodeRuntimeConfig(input: {
 
   await fs.mkdir(runtimeConfigDir, { recursive: true });
   try {
-    const sourceStats = await fs.stat(sourceConfigDir);
-    if (!sourceStats.isDirectory()) {
-      throw Object.assign(new Error("OpenCode config path is not a directory."), { code: "ENOTDIR" });
-    }
     await fs.cp(sourceConfigDir, runtimeConfigDir, {
       recursive: true,
       force: true,
       errorOnExist: false,
-      dereference: true,
+      dereference: false,
     });
   } catch (err) {
-    const code = (err as NodeJS.ErrnoException | null)?.code;
-    if (code !== "ENOENT" && code !== "ENOTDIR") {
+    if ((err as NodeJS.ErrnoException | null)?.code !== "ENOENT") {
       throw err;
     }
   }

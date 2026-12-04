@@ -1,6 +1,6 @@
 import { and, desc, eq, getTableColumns, gte, lte, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
-import { agents, companies, costEvents, financeEvents, goals, heartbeatRuns, issues, projects } from "@paperclipai/db";
+import { agents, costEvents, financeEvents, goals, heartbeatRuns, issues, projects } from "@paperclipai/db";
 import { notFound, unprocessable, conflict } from "../errors.js";
 
 import { resolveCostDateRange, type CostDateRange as FinanceDateRange } from "./cost-date-range.js";
@@ -60,14 +60,10 @@ export async function createFinanceEventInTransaction(tx: Db, publications: Acti
       if (data.heartbeatRunId) await assertBelongsToCompany(db, heartbeatRuns, data.heartbeatRunId, companyId, "Heartbeat run");
       if (data.costEventId) await assertBelongsToCompany(db, costEvents, data.costEventId, companyId, "Cost event");
 
-      // Ciutatis: finance events are government-scoped; finance_events.government_id
-      // is NOT NULL in this fork's schema, so resolve it from the company at insert.
-      const [companyRow] = await db.select({ governmentId: companies.governmentId }).from(companies).where(eq(companies.id, companyId));
-      if (!companyRow?.governmentId) throw unprocessable("Company has no government");
       const event = await db
         .insert(financeEvents)
         .values({
-          ...values, amountCents: sql`${values.amountCents}::numeric`, companyId, governmentId: companyRow.governmentId, receiptHash, id: data.id,
+          ...values, amountCents: sql`${values.amountCents}::numeric`, companyId, receiptHash, id: data.id,
         })
         .returning()
         .then((rows) => rows[0]);

@@ -10,13 +10,6 @@ export const ISSUE_CHAT_BOOTSTRAP_MAX_IDS = 10;
 export const ISSUE_DOCUMENT_BATCH_MAX_IDS = 200;
 export type CompanyStatus = (typeof COMPANY_STATUSES)[number];
 
-/** Ciutatis civic aliases — institutions are companies in upstream Paperclip. */
-export const INSTITUTION_STATUSES = COMPANY_STATUSES;
-export type InstitutionStatus = CompanyStatus;
-
-export const DEFAULT_COMPANY_ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024;
-export const MAX_COMPANY_ATTACHMENT_MAX_BYTES = 1024 * 1024 * 1024;
-
 export const DEPLOYMENT_MODES = ["local_trusted", "authenticated"] as const;
 export type DeploymentMode = (typeof DEPLOYMENT_MODES)[number];
 
@@ -235,6 +228,8 @@ export const ISSUE_REVIEW_POLICIES = ["anyone", "not_creator", "human_only"] as 
 export type IssueReviewPolicy = (typeof ISSUE_REVIEW_POLICIES)[number];
 export const ISSUE_WORK_MODES = ["standard", "ask", "planning", "skill_test"] as const;
 export type IssueWorkMode = (typeof ISSUE_WORK_MODES)[number];
+export const ISSUE_SCOPES = ["board", "channel", "agent", "chat"] as const;
+export type IssueScope = (typeof ISSUE_SCOPES)[number];
 export const ISSUE_HARNESS_KINDS = ["skill_test"] as const;
 export type IssueHarnessKind = (typeof ISSUE_HARNESS_KINDS)[number];
 export const MAX_ISSUE_REQUEST_DEPTH = 1024;
@@ -427,6 +422,7 @@ export const RESPONSIBILITY_STATUS_UPDATE_ORIGIN_KIND = "responsibility_status_u
  */
 export const RESPONSIBILITY_DASHBOARD_ORIGIN_KIND = "responsibility_dashboard";
 export const ONBOARDING_CHAT_ORIGIN_KIND = "onboarding_chat";
+export const ONBOARDING_WELCOME_CHOICE_KEY_PREFIX = "onboarding-welcome-choice:";
 
 export const ISSUE_ORIGIN_KINDS = [
   "manual",
@@ -1124,10 +1120,27 @@ export const RUN_LIVENESS_STATES = [
 ] as const;
 export type RunLivenessState = (typeof RUN_LIVENESS_STATES)[number];
 
+/**
+ * Startup steps of a run between its claim and its first agent turn, in the
+ * order they happen on every execution environment. A run moves only forward
+ * through this list within one execution attempt. The board shows the current
+ * step instead of a generic "Thinking" until the agent's turn starts.
+ */
+export const RUN_STARTUP_STAGES = [
+  "getting_ready",
+  "starting_environment",
+  "preparing_workspace",
+  "restoring_session",
+  "connecting_tools",
+  "starting_agent",
+] as const;
+export type RunStartupStage = (typeof RUN_STARTUP_STAGES)[number];
+
 export const LIVE_EVENT_TYPES = [
   "heartbeat.run.queued",
   "heartbeat.run.status",
   "heartbeat.run.progress",
+  "heartbeat.run.startup_stage",
   "heartbeat.run.event",
   "heartbeat.run.log",
   "heartbeat.run.activity",
@@ -1165,7 +1178,6 @@ export const HUMAN_COMPANY_MEMBERSHIP_ROLES = [
   "admin",
   "operator",
   "viewer",
-  "auditor",
 ] as const;
 export type HumanCompanyMembershipRole = (typeof HUMAN_COMPANY_MEMBERSHIP_ROLES)[number];
 
@@ -1174,16 +1186,9 @@ export const HUMAN_COMPANY_MEMBERSHIP_ROLE_LABELS: Record<HumanCompanyMembership
   admin: "Admin",
   operator: "Operator",
   viewer: "Viewer",
-  auditor: "Auditor",
 };
 
-export const INSTANCE_USER_ROLES = [
-  "instance_admin",
-  "platform_owner",
-  "platform_operator",
-  "platform_support",
-  "platform_auditor",
-] as const;
+export const INSTANCE_USER_ROLES = ["instance_admin"] as const;
 export type InstanceUserRole = (typeof INSTANCE_USER_ROLES)[number];
 
 export const INVITE_TYPES = ["company_join", "bootstrap_ceo"] as const;
@@ -1203,11 +1208,6 @@ export const PERMISSION_KEYS = [
   "agents:read",
   "agents:configure",
   "agents:suggest-changes",
-  "agents:update",
-  "agents:pause",
-  "agents:terminate",
-  "agents:invoke",
-  "agents:keys.manage",
   "skills:create",
   "skills:suggest-changes",
   "environments:manage",
@@ -1225,61 +1225,8 @@ export const PERMISSION_KEYS = [
   "tasks:assign",
   "tasks:assign_scope",
   "tasks:manage_active_checkouts",
-  "tasks:create",
-  "tasks:update",
-  "tasks:comment",
-  "tasks:checkout",
-  "pipelines:write",
   "tasks:retry",
   "joins:approve",
-  "institutions:read",
-  "institutions:update",
-  "institutions:branding",
-  "approvals:decide",
-  "projects:manage",
-  "goals:manage",
-  "budgets:read",
-  "budgets:manage",
-  "costs:write",
-  "secrets:read",
-  "secrets:manage",
-  "plugins:enable",
-  "plugins:configure",
-  "portal:publish",
-  "portal:moderate",
-  "data:publish",
-  "activity:read",
-  "assets:manage",
-  "workspaces:manage",
-  "org:manage",
-  "government:read",
-  "government:update",
-  "government:pause",
-  "government:members.invite",
-  "government:members.manage",
-  "government:institutions.create",
-  "government:institutions.archive",
-  "government:entitlements.read",
-  "government:usage.read",
-  "government:routing.manage",
-  "government:audit.read",
-  "platform:tenants.read",
-  "platform:tenants.create",
-  "platform:tenants.update",
-  "platform:tenants.provision",
-  "platform:tenants.pause",
-  "platform:tenants.suspend",
-  "platform:tenants.archive",
-  "platform:entitlements.read",
-  "platform:entitlements.manage",
-  "platform:users.manage",
-  "platform:adapters.install",
-  "platform:plugins.install",
-  "platform:settings.manage",
-  "platform:cloudflare.manage",
-  "platform:backups.manage",
-  "platform:audit.read",
-  "platform:impersonate",
 ] as const;
 export type PermissionKey = (typeof PERMISSION_KEYS)[number];
 
@@ -2000,54 +1947,3 @@ export const PLUGIN_BRIDGE_ERROR_CODES = [
   "UNKNOWN",
 ] as const;
 export type PluginBridgeErrorCode = (typeof PLUGIN_BRIDGE_ERROR_CODES)[number];
-
-// ---------------------------------------------------------------------------
-// Ciutatis civic aliases (fork branding over upstream Paperclip names)
-// ---------------------------------------------------------------------------
-
-export const REQUEST_STATUSES = ISSUE_STATUSES;
-export type RequestStatus = IssueStatus;
-export const REQUEST_PRIORITIES = ISSUE_PRIORITIES;
-export type RequestPriority = IssuePriority;
-
-export const OBJECTIVE_LEVELS = GOAL_LEVELS;
-export type ObjectiveLevel = GoalLevel;
-export const OBJECTIVE_STATUSES = GOAL_STATUSES;
-export type ObjectiveStatus = GoalStatus;
-
-export const TENANT_ROUTING_MODES = ["path", "subdomain", "custom_domain"] as const;
-export type TenantRoutingMode = (typeof TENANT_ROUTING_MODES)[number];
-
-export const TENANT_INSTANCE_STATUSES = ["draft", "provisioning", "active", "paused", "error", "archived"] as const;
-export type TenantInstanceStatus = (typeof TENANT_INSTANCE_STATUSES)[number];
-
-export const TENANT_BOOTSTRAP_STATUSES = ["pending", "ready", "unknown"] as const;
-export type TenantBootstrapStatus = (typeof TENANT_BOOTSTRAP_STATUSES)[number];
-
-export const TENANT_PROVISIONING_JOB_KINDS = ["initial_provision", "redeploy", "archive"] as const;
-export type TenantProvisioningJobKind = (typeof TENANT_PROVISIONING_JOB_KINDS)[number];
-
-export const TENANT_PROVISIONING_JOB_STATUSES = ["queued", "running", "succeeded", "failed", "cancelled"] as const;
-export type TenantProvisioningJobStatus = (typeof TENANT_PROVISIONING_JOB_STATUSES)[number];
-
-export const TENANT_PROVISIONING_JOB_TRIGGERS = [
-  "tenant_created",
-  "manual_redeploy",
-  "manual_archive",
-  "system_retry",
-] as const;
-export type TenantProvisioningJobTrigger = (typeof TENANT_PROVISIONING_JOB_TRIGGERS)[number];
-
-export const TENANT_PROVISIONING_STEPS = [
-  "queued",
-  "validate_config",
-  "reserve_names",
-  "provision_d1",
-  "provision_r2",
-  "provision_kv",
-  "deploy_worker",
-  "refresh_routing_cache",
-  "finalize",
-  "archive_soft_delete",
-] as const;
-export type TenantProvisioningStep = (typeof TENANT_PROVISIONING_STEPS)[number];
