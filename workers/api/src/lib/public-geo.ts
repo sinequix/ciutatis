@@ -1,7 +1,7 @@
 import { and, asc, eq, inArray, like, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { geoEntities } from "@ciutatis/db-cloudflare";
-import type { PublicGeoChildrenPage, PublicGeoEntity, PublicGeoEntityDetail } from "@paperclipai/shared";
+import type { PublicGeoChildrenPage, PublicGeoEntity, PublicGeoEntityDetail } from "@ciutatis/civic-shared";
 import { searchNominatim, type NominatimResult } from "./public-portal.js";
 
 // Level weight for ranking: broader entities first on ties.

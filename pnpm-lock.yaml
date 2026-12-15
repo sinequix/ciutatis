@@ -89,6 +89,9 @@ importers:
       '@ciutatis/adapter-cloudflare-workers-ai':
         specifier: workspace:*
         version: link:../../packages/adapters/cloudflare-workers-ai
+      '@ciutatis/civic-shared':
+        specifier: workspace:*
+        version: link:../../packages/civic-shared
       '@codemirror/lang-yaml':
         specifier: ^6.1.3
         version: 6.1.3
@@ -597,6 +600,22 @@ importers:
         specifier: ^7.0.2
         version: 7.0.2
 
+  packages/civic-shared:
+    dependencies:
+      '@paperclipai/shared':
+        specifier: workspace:*
+        version: link:../shared
+      zod:
+        specifier: ^4.6.6
+        version: 4.6.7
+    devDependencies:
+      '@types/node':
+        specifier: ^24.0.0
+        version: 24.13.3
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+
   packages/db:
     dependencies:
       '@paperclipai/shared':
@@ -630,6 +649,9 @@ importers:
 
   packages/db-cloudflare:
     dependencies:
+      '@ciutatis/civic-shared':
+        specifier: workspace:*
+        version: link:../civic-shared
       '@paperclipai/shared':
         specifier: workspace:*
         version: link:../shared
@@ -1657,6 +1679,9 @@ importers:
       '@ciutatis/adapter-cloudflare-workers-ai':
         specifier: workspace:*
         version: link:../../packages/adapters/cloudflare-workers-ai
+      '@ciutatis/civic-shared':
+        specifier: workspace:*
+        version: link:../../packages/civic-shared
       '@ciutatis/db-cloudflare':
         specifier: workspace:*
         version: link:../../packages/db-cloudflare
@@ -1694,6 +1719,9 @@ importers:
 
   workers/dispatcher:
     dependencies:
+      '@ciutatis/civic-shared':
+        specifier: workspace:*
+        version: link:../../packages/civic-shared
       '@paperclipai/shared':
         specifier: workspace:*
         version: link:../../packages/shared

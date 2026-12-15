@@ -1,14 +1,17 @@
-"use client";
+// The admin panel (src/admin) is a copy of Paperclip's Vite UI and does not
+// build under Next's webpack yet (Vite-only imports such as ?raw and
+// import.meta.glob). It is paused until it is ported; the public site and the
+// API keep working. Restore the previous version of this file to mount it again.
+export const metadata = { title: "Panel en pausa", robots: { index: false, follow: false } };
 
-import dynamic from "next/dynamic";
-
-// Mount the react-router admin SPA client-side under /admin. ssr:false because
-// the SPA's BrowserRouter and providers read `window` at render. Every path
-// under /admin is handled by the SPA's own router (basename "/admin").
-const AdminApp = dynamic(() => import("@/AdminApp").then((m) => m.AdminApp), {
-  ssr: false,
-});
-
-export default function AdminCatchAll() {
-  return <AdminApp />;
+export default function AdminPaused() {
+  return (
+    <main style={{ maxWidth: 560, margin: "15vh auto", padding: "0 24px", fontFamily: "system-ui, sans-serif", lineHeight: 1.5 }}>
+      <h1 style={{ fontSize: 28, marginBottom: 12 }}>Panel en pausa</h1>
+      <p>El panel de administración de Ciutatis está en pausa mientras lo actualizamos.</p>
+      <p>
+        El sitio público sigue funcionando en <a href="https://ciutatis.com">ciutatis.com</a>.
+      </p>
+    </main>
+  );
 }

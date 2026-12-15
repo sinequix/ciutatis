@@ -13,7 +13,7 @@ import type {
   PublicRequestCommentInput,
   PublicRequestCreateInput,
   PublicSearchResult,
-} from "@paperclipai/shared";
+} from "@ciutatis/civic-shared";
 import {
   buildInstitutionPortalSlug,
   buildPublicSummary,
@@ -23,7 +23,7 @@ import {
   deriveTenantRoute,
   getTenantRoutingCountryConfig,
   redactPublicText,
-} from "@paperclipai/shared";
+} from "@ciutatis/civic-shared";
 import { conflict, forbidden, notFound } from "./errors.js";
 import { hashToken } from "./crypto.js";
 

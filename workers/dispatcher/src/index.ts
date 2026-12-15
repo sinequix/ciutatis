@@ -1,4 +1,4 @@
-import { parseTenantRoutePathname } from "@paperclipai/shared";
+import { parseTenantRoutePathname } from "@ciutatis/civic-shared";
 
 type TenantRoute = NonNullable<ReturnType<typeof parseTenantRoutePathname>>;
 type CivicScopeKey = "country" | "province" | "partido" | "municipio";

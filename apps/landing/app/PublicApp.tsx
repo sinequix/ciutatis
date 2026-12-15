@@ -881,7 +881,7 @@ function NavDropdown({
   route: PublicRoute;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  labels: (typeof copy)["en"]["nav"];
+  labels: (typeof copy)[keyof typeof copy]["nav"];
 }) {
   const active = isNavGroupActive(route, group);
   const panelId = `nav-${group.id}`;

@@ -1,0 +1,25 @@
+{
+  "name": "@ciutatis/civic-shared",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "description": "Ciutatis civic types, validators and helpers layered on @paperclipai/shared.",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@paperclipai/shared": "workspace:*",
+    "zod": "^4.6.6"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^7.0.2"
+  }
+}

@@ -38,6 +38,7 @@
     "i18next": "^26.4.2",
     "motion": "^13.1.1",
     "@paperclipai/adapter-utils": "workspace:*",
+    "@ciutatis/civic-shared": "workspace:*",
     "@paperclipai/shared": "workspace:*",
     "@radix-ui/react-slot": "^1.2.4",
     "@sentry/browser": "^10.65.0",

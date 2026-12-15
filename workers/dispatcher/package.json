@@ -11,6 +11,7 @@
     "tail": "wrangler tail"
   },
   "dependencies": {
+    "@ciutatis/civic-shared": "workspace:*",
     "@paperclipai/shared": "workspace:*"
   },
   "devDependencies": {

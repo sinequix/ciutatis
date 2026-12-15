@@ -1,5 +1,5 @@
 import { index, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
-import type { TenantBootstrapStatus, TenantInstanceStatus, TenantRoutingMode } from "@paperclipai/shared";
+import type { TenantBootstrapStatus, TenantInstanceStatus, TenantRoutingMode } from "@ciutatis/civic-shared";
 
 export const tenantInstances = sqliteTable(
   "tenant_instances",

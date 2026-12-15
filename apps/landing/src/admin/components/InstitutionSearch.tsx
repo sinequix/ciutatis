@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, Building2, Loader2, Search } from "lucide-react";
-import type { PublicInstitutionSummary } from "@paperclipai/shared";
+import type { PublicInstitutionSummary } from "@ciutatis/civic-shared";
 import { Link } from "@/lib/router";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";

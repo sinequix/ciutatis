@@ -3,7 +3,7 @@ import {
   PUBLIC_REQUEST_STATUSES,
   type PublicRequestCategory,
   type PublicRequestStatus,
-} from "@paperclipai/shared";
+} from "@ciutatis/civic-shared";
 
 export type PortalLocale = "en" | "es";
 

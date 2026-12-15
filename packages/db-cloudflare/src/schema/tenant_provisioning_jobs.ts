@@ -4,7 +4,7 @@ import type {
   TenantProvisioningJobStatus,
   TenantProvisioningJobTrigger,
   TenantProvisioningStep,
-} from "@paperclipai/shared";
+} from "@ciutatis/civic-shared";
 import { tenantInstances } from "./tenant_instances.js";
 
 export const tenantProvisioningJobs = sqliteTable(

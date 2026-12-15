@@ -13,6 +13,7 @@
   "dependencies": {
     "@ciutatis/adapter-cloudflare-workers-ai": "workspace:*",
     "@ciutatis/db-cloudflare": "workspace:*",
+    "@ciutatis/civic-shared": "workspace:*",
     "@paperclipai/shared": "workspace:*",
     "@hono/zod-validator": "^0.4.3",
     "better-auth": "^1.0.0",

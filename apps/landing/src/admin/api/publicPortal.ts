@@ -5,7 +5,7 @@ import type {
   PublicRequestCreateResult,
   PublicRequestDetail,
   PublicRequestSummary,
-} from "@paperclipai/shared";
+} from "@ciutatis/civic-shared";
 import { api } from "./client";
 
 export const publicPortalApi = {
