@@ -1,6 +1,7 @@
 {
   "name": "@ciutatis/db-cloudflare",
   "version": "0.1.0",
+  "private": true,
   "license": "MIT",
   "homepage": "https://github.com/tebayoso/ciutatis",
   "bugs": {
@@ -43,6 +44,7 @@
     "seed:remote": "wrangler dev src/seed-runner.ts --remote --config wrangler.seed.toml"
   },
   "dependencies": {
+    "@ciutatis/civic-shared": "workspace:*",
     "@paperclipai/shared": "workspace:*",
     "drizzle-orm": "^0.38.4"
   },

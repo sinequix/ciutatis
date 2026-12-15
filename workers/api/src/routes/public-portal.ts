@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import {
   publicRequestCommentSchema,
   publicRequestCreateSchema,
-} from "@paperclipai/shared";
+} from "@ciutatis/civic-shared";
 import type { AppEnv } from "../lib/types.js";
 import { getActorInfo } from "../lib/authz.js";
 import { logActivity } from "../lib/activity.js";

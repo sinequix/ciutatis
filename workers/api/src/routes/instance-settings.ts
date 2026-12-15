@@ -2,6 +2,14 @@ import { Hono } from "hono";
 import { and, desc, eq } from "drizzle-orm";
 import { instanceSettings, tenantInstances, tenantProvisioningJobs } from "@ciutatis/db-cloudflare";
 import {
+  patchInstanceExperimentalSettingsSchema,
+} from "@paperclipai/shared";
+import {
+  type CreateTenantInstance,
+  type TenantProvisioner,
+  type UpdateTenantInstance,
+} from "@ciutatis/civic-shared";
+import {
   CloudflareTenantProvisioner,
   MockTenantProvisioner,
   cloudflareProvisioningSettingsSchema,
@@ -9,21 +17,17 @@ import {
   deriveTenantRoute,
   deriveTenantUrl,
   patchCloudflareProvisioningSettingsSchema,
-  patchInstanceExperimentalSettingsSchema,
   patchTenantProvisioningSettingsSchema,
   tenantProvisioningSettingsSchema,
   updateTenantInstanceSchema,
   type CloudflareProvisioningSettings,
   type CloudflareProvisioningValidationResult,
-  type CreateTenantInstance,
   type InstanceAdminOverview,
   type TenantInstance,
-  type TenantProvisioner,
   type TenantProvisioningJob,
   type TenantProvisioningJobKind,
   type TenantProvisioningJobTrigger,
-  type UpdateTenantInstance,
-} from "@paperclipai/shared";
+} from "@ciutatis/civic-shared";
 import type { AppEnv } from "../lib/types.js";
 import { assertBoard } from "../lib/authz.js";
 

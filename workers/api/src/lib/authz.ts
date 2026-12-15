@@ -1,7 +1,8 @@
 import type { AppContext, Actor } from "./types.js";
 import { and, eq } from "drizzle-orm";
 import { companyMemberships, principalPermissionGrants } from "@ciutatis/db-cloudflare";
-import { grantsForHumanRole, parseHumanRole, type PermissionKey } from "@paperclipai/shared";
+// Civic permission keys extend upstream PermissionKey (e.g. "agents:pause", "tasks:checkout").
+import { grantsForHumanRole, parseHumanRole, type CivicPermissionKey } from "@ciutatis/civic-shared";
 import { forbidden, unauthorized } from "./errors.js";
 
 /**
@@ -40,7 +41,7 @@ export function assertCompanyAccess(c: AppContext, companyId: string): void {
 export async function assertCompanyPermission(
   c: AppContext,
   companyId: string,
-  permissionKey: PermissionKey,
+  permissionKey: CivicPermissionKey,
 ): Promise<void> {
   assertCompanyAccess(c, companyId);
   const actor = c.get("actor");

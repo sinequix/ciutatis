@@ -1,15 +1,17 @@
 import type {
+  CreateTenantInstance,
+  UpdateTenantInstance,
+} from "@ciutatis/civic-shared";
+import type {
   CloudflareProvisioningSettings,
   CloudflareProvisioningValidationResult,
-  CreateTenantInstance,
   InstanceAdminOverview,
   PatchCloudflareProvisioningSettings,
   PatchTenantProvisioningSettings,
   TenantInstance,
   TenantProvisioningJob,
   TenantProvisioningSettings,
-  UpdateTenantInstance,
-} from "@paperclipai/shared";
+} from "@ciutatis/civic-shared";
 import { api } from "./client";
 
 export const tenantInstancesApi = {

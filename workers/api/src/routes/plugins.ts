@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
-import { RUNTIME_AVAILABILITY } from "@paperclipai/shared";
+import { RUNTIME_AVAILABILITY } from "@ciutatis/civic-shared";
 import type { AppEnv } from "../lib/types.js";
 
 const SELFHOST_ONLY = {

@@ -1,6 +1,7 @@
 {
   "name": "@ciutatis/adapter-cloudflare-workers-ai",
   "version": "0.3.1",
+  "private": true,
   "license": "MIT",
   "homepage": "https://github.com/tebayoso/ciutatis",
   "bugs": {
