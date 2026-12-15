@@ -1,0 +1,681 @@
+{
+  "schema": "ciutatis.municipio-finance-index/1",
+  "retrievedAt": "2026-12-15",
+  "municipios": [
+    {
+      "geoId": "ar:060007",
+      "name": "Adolfo Alsina",
+      "partidoCode": "06007"
+    },
+    {
+      "geoId": "ar:060014",
+      "name": "Adolfo Gonzales Chaves",
+      "partidoCode": "06014"
+    },
+    {
+      "geoId": "ar:060021",
+      "name": "Alberti",
+      "partidoCode": "06021"
+    },
+    {
+      "geoId": "ar:060028",
+      "name": "Almirante Brown",
+      "partidoCode": "06028"
+    },
+    {
+      "geoId": "ar:060035",
+      "name": "Avellaneda",
+      "partidoCode": "06035"
+    },
+    {
+      "geoId": "ar:060042",
+      "name": "Ayacucho",
+      "partidoCode": "06042"
+    },
+    {
+      "geoId": "ar:060049",
+      "name": "Azul",
+      "partidoCode": "06049"
+    },
+    {
+      "geoId": "ar:060056",
+      "name": "Bahía Blanca",
+      "partidoCode": "06056"
+    },
+    {
+      "geoId": "ar:060063",
+      "name": "Balcarce",
+      "partidoCode": "06063"
+    },
+    {
+      "geoId": "ar:060070",
+      "name": "Baradero",
+      "partidoCode": "06070"
+    },
+    {
+      "geoId": "ar:060077",
+      "name": "Arrecifes",
+      "partidoCode": "06077"
+    },
+    {
+      "geoId": "ar:060084",
+      "name": "Benito Juárez",
+      "partidoCode": "06084"
+    },
+    {
+      "geoId": "ar:060091",
+      "name": "Berazategui",
+      "partidoCode": "06091"
+    },
+    {
+      "geoId": "ar:060098",
+      "name": "Berisso",
+      "partidoCode": "06098"
+    },
+    {
+      "geoId": "ar:060105",
+      "name": "Bolívar",
+      "partidoCode": "06105"
+    },
+    {
+      "geoId": "ar:060112",
+      "name": "Bragado",
+      "partidoCode": "06112"
+    },
+    {
+      "geoId": "ar:060119",
+      "name": "Brandsen",
+      "partidoCode": "06119"
+    },
+    {
+      "geoId": "ar:060126",
+      "name": "Campana",
+      "partidoCode": "06126"
+    },
+    {
+      "geoId": "ar:060134",
+      "name": "Cañuelas",
+      "partidoCode": "06134"
+    },
+    {
+      "geoId": "ar:060140",
+      "name": "Capitán Sarmiento",
+      "partidoCode": "06140"
+    },
+    {
+      "geoId": "ar:060147",
+      "name": "Carlos Casares",
+      "partidoCode": "06147"
+    },
+    {
+      "geoId": "ar:060154",
+      "name": "Carlos Tejedor",
+      "partidoCode": "06154"
+    },
+    {
+      "geoId": "ar:060161",
+      "name": "Carmen de Areco",
+      "partidoCode": "06161"
+    },
+    {
+      "geoId": "ar:060168",
+      "name": "Castelli",
+      "partidoCode": "06168"
+    },
+    {
+      "geoId": "ar:060175",
+      "name": "Colón",
+      "partidoCode": "06175"
+    },
+    {
+      "geoId": "ar:060182",
+      "name": "Coronel de Marina Leonardo Rosales",
+      "partidoCode": "06182"
+    },
+    {
+      "geoId": "ar:060189",
+      "name": "Coronel Dorrego",
+      "partidoCode": "06189"
+    },
+    {
+      "geoId": "ar:060196",
+      "name": "Coronel Pringles",
+      "partidoCode": "06196"
+    },
+    {
+      "geoId": "ar:060203",
+      "name": "Coronel Suárez",
+      "partidoCode": "06203"
+    },
+    {
+      "geoId": "ar:060210",
+      "name": "Chacabuco",
+      "partidoCode": "06210"
+    },
+    {
+      "geoId": "ar:060218",
+      "name": "Chascomús",
+      "partidoCode": "06218"
+    },
+    {
+      "geoId": "ar:060224",
+      "name": "Chivilcoy",
+      "partidoCode": "06224"
+    },
+    {
+      "geoId": "ar:060231",
+      "name": "Daireaux",
+      "partidoCode": "06231"
+    },
+    {
+      "geoId": "ar:060238",
+      "name": "Dolores",
+      "partidoCode": "06238"
+    },
+    {
+      "geoId": "ar:060245",
+      "name": "Ensenada",
+      "partidoCode": "06245"
+    },
+    {
+      "geoId": "ar:060252",
+      "name": "Escobar",
+      "partidoCode": "06252"
+    },
+    {
+      "geoId": "ar:060260",
+      "name": "Esteban Echeverría",
+      "partidoCode": "06260"
+    },
+    {
+      "geoId": "ar:060266",
+      "name": "Exaltación de la Cruz",
+      "partidoCode": "06266"
+    },
+    {
+      "geoId": "ar:060270",
+      "name": "Ezeiza",
+      "partidoCode": "06270"
+    },
+    {
+      "geoId": "ar:060274",
+      "name": "Florencio Varela",
+      "partidoCode": "06274"
+    },
+    {
+      "geoId": "ar:060277",
+      "name": "Florentino Ameghino",
+      "partidoCode": "06277"
+    },
+    {
+      "geoId": "ar:060280",
+      "name": "General Alvarado",
+      "partidoCode": "06280"
+    },
+    {
+      "geoId": "ar:060287",
+      "name": "General Alvear",
+      "partidoCode": "06287"
+    },
+    {
+      "geoId": "ar:060294",
+      "name": "General Arenales",
+      "partidoCode": "06294"
+    },
+    {
+      "geoId": "ar:060301",
+      "name": "General Belgrano",
+      "partidoCode": "06301"
+    },
+    {
+      "geoId": "ar:060308",
+      "name": "General Guido",
+      "partidoCode": "06308"
+    },
+    {
+      "geoId": "ar:060315",
+      "name": "General Juan Madariaga",
+      "partidoCode": "06315"
+    },
+    {
+      "geoId": "ar:060322",
+      "name": "General La Madrid",
+      "partidoCode": "06322"
+    },
+    {
+      "geoId": "ar:060329",
+      "name": "General Las Heras",
+      "partidoCode": "06329"
+    },
+    {
+      "geoId": "ar:060336",
+      "name": "General Lavalle",
+      "partidoCode": "06336"
+    },
+    {
+      "geoId": "ar:060343",
+      "name": "General Paz",
+      "partidoCode": "06343"
+    },
+    {
+      "geoId": "ar:060351",
+      "name": "General Pinto",
+      "partidoCode": "06351"
+    },
+    {
+      "geoId": "ar:060357",
+      "name": "General Pueyrredón",
+      "partidoCode": "06357"
+    },
+    {
+      "geoId": "ar:060364",
+      "name": "General Rodríguez",
+      "partidoCode": "06364"
+    },
+    {
+      "geoId": "ar:060371",
+      "name": "General San Martín",
+      "partidoCode": "06371"
+    },
+    {
+      "geoId": "ar:060385",
+      "name": "General Viamonte",
+      "partidoCode": "06385"
+    },
+    {
+      "geoId": "ar:060392",
+      "name": "General Villegas",
+      "partidoCode": "06392"
+    },
+    {
+      "geoId": "ar:060399",
+      "name": "Guaminí",
+      "partidoCode": "06399"
+    },
+    {
+      "geoId": "ar:060406",
+      "name": "Hipólito Yrigoyen",
+      "partidoCode": "06406"
+    },
+    {
+      "geoId": "ar:060408",
+      "name": "Hurlingham",
+      "partidoCode": "06408"
+    },
+    {
+      "geoId": "ar:060410",
+      "name": "Ituzaingó",
+      "partidoCode": "06410"
+    },
+    {
+      "geoId": "ar:060412",
+      "name": "José C. Paz",
+      "partidoCode": "06412"
+    },
+    {
+      "geoId": "ar:060413",
+      "name": "Junín",
+      "partidoCode": "06413"
+    },
+    {
+      "geoId": "ar:060420",
+      "name": "La Costa",
+      "partidoCode": "06420"
+    },
+    {
+      "geoId": "ar:060427",
+      "name": "La Matanza",
+      "partidoCode": "06427"
+    },
+    {
+      "geoId": "ar:060434",
+      "name": "Lanús",
+      "partidoCode": "06434"
+    },
+    {
+      "geoId": "ar:060441",
+      "name": "La Plata",
+      "partidoCode": "06441"
+    },
+    {
+      "geoId": "ar:060448",
+      "name": "Laprida",
+      "partidoCode": "06448"
+    },
+    {
+      "geoId": "ar:060455",
+      "name": "Las Flores",
+      "partidoCode": "06455"
+    },
+    {
+      "geoId": "ar:060462",
+      "name": "Leandro N. Alem",
+      "partidoCode": "06462"
+    },
+    {
+      "geoId": "ar:060466",
+      "name": "Lezama",
+      "partidoCode": "06466"
+    },
+    {
+      "geoId": "ar:060469",
+      "name": "Lincoln",
+      "partidoCode": "06469"
+    },
+    {
+      "geoId": "ar:060476",
+      "name": "Lobería",
+      "partidoCode": "06476"
+    },
+    {
+      "geoId": "ar:060483",
+      "name": "Lobos",
+      "partidoCode": "06483"
+    },
+    {
+      "geoId": "ar:060490",
+      "name": "Lomas de Zamora",
+      "partidoCode": "06490"
+    },
+    {
+      "geoId": "ar:060497",
+      "name": "Luján",
+      "partidoCode": "06497"
+    },
+    {
+      "geoId": "ar:060505",
+      "name": "Magdalena",
+      "partidoCode": "06505"
+    },
+    {
+      "geoId": "ar:060511",
+      "name": "Maipú",
+      "partidoCode": "06511"
+    },
+    {
+      "geoId": "ar:060515",
+      "name": "Malvinas Argentinas",
+      "partidoCode": "06515"
+    },
+    {
+      "geoId": "ar:060518",
+      "name": "Mar Chiquita",
+      "partidoCode": "06518"
+    },
+    {
+      "geoId": "ar:060525",
+      "name": "Marcos Paz",
+      "partidoCode": "06525"
+    },
+    {
+      "geoId": "ar:060532",
+      "name": "Mercedes",
+      "partidoCode": "06532"
+    },
+    {
+      "geoId": "ar:060539",
+      "name": "Merlo",
+      "partidoCode": "06539"
+    },
+    {
+      "geoId": "ar:060547",
+      "name": "Monte",
+      "partidoCode": "06547"
+    },
+    {
+      "geoId": "ar:060553",
+      "name": "Monte Hermoso",
+      "partidoCode": "06553"
+    },
+    {
+      "geoId": "ar:060560",
+      "name": "Moreno",
+      "partidoCode": "06560"
+    },
+    {
+      "geoId": "ar:060568",
+      "name": "Morón",
+      "partidoCode": "06568"
+    },
+    {
+      "geoId": "ar:060574",
+      "name": "Navarro",
+      "partidoCode": "06574"
+    },
+    {
+      "geoId": "ar:060581",
+      "name": "Necochea",
+      "partidoCode": "06581"
+    },
+    {
+      "geoId": "ar:060588",
+      "name": "9 de Julio",
+      "partidoCode": "06588"
+    },
+    {
+      "geoId": "ar:060595",
+      "name": "Olavarría",
+      "partidoCode": "06595"
+    },
+    {
+      "geoId": "ar:060602",
+      "name": "Patagones",
+      "partidoCode": "06602"
+    },
+    {
+      "geoId": "ar:060609",
+      "name": "Pehuajó",
+      "partidoCode": "06609"
+    },
+    {
+      "geoId": "ar:060616",
+      "name": "Pellegrini",
+      "partidoCode": "06616"
+    },
+    {
+      "geoId": "ar:060623",
+      "name": "Pergamino",
+      "partidoCode": "06623"
+    },
+    {
+      "geoId": "ar:060630",
+      "name": "Pila",
+      "partidoCode": "06630"
+    },
+    {
+      "geoId": "ar:060638",
+      "name": "Pilar",
+      "partidoCode": "06638"
+    },
+    {
+      "geoId": "ar:060644",
+      "name": "Pinamar",
+      "partidoCode": "06644"
+    },
+    {
+      "geoId": "ar:060648",
+      "name": "Presidente Perón",
+      "partidoCode": "06648"
+    },
+    {
+      "geoId": "ar:060651",
+      "name": "Puán",
+      "partidoCode": "06651"
+    },
+    {
+      "geoId": "ar:060655",
+      "name": "Punta Indio",
+      "partidoCode": "06655"
+    },
+    {
+      "geoId": "ar:060658",
+      "name": "Quilmes",
+      "partidoCode": "06658"
+    },
+    {
+      "geoId": "ar:060665",
+      "name": "Ramallo",
+      "partidoCode": "06665"
+    },
+    {
+      "geoId": "ar:060672",
+      "name": "Rauch",
+      "partidoCode": "06672"
+    },
+    {
+      "geoId": "ar:060679",
+      "name": "Rivadavia",
+      "partidoCode": "06679"
+    },
+    {
+      "geoId": "ar:060686",
+      "name": "Rojas",
+      "partidoCode": "06686"
+    },
+    {
+      "geoId": "ar:060693",
+      "name": "Roque Pérez",
+      "partidoCode": "06693"
+    },
+    {
+      "geoId": "ar:060700",
+      "name": "Saavedra",
+      "partidoCode": "06700"
+    },
+    {
+      "geoId": "ar:060707",
+      "name": "Saladillo",
+      "partidoCode": "06707"
+    },
+    {
+      "geoId": "ar:060714",
+      "name": "Salto",
+      "partidoCode": "06714"
+    },
+    {
+      "geoId": "ar:060721",
+      "name": "Salliqueló",
+      "partidoCode": "06721"
+    },
+    {
+      "geoId": "ar:060728",
+      "name": "San Andrés de Giles",
+      "partidoCode": "06728"
+    },
+    {
+      "geoId": "ar:060735",
+      "name": "San Antonio de Areco",
+      "partidoCode": "06735"
+    },
+    {
+      "geoId": "ar:060742",
+      "name": "San Cayetano",
+      "partidoCode": "06742"
+    },
+    {
+      "geoId": "ar:060749",
+      "name": "San Fernando",
+      "partidoCode": "06749"
+    },
+    {
+      "geoId": "ar:060756",
+      "name": "San Isidro",
+      "partidoCode": "06756"
+    },
+    {
+      "geoId": "ar:060760",
+      "name": "San Miguel",
+      "partidoCode": "06760"
+    },
+    {
+      "geoId": "ar:060763",
+      "name": "San Nicolás",
+      "partidoCode": "06763"
+    },
+    {
+      "geoId": "ar:060770",
+      "name": "San Pedro",
+      "partidoCode": "06770"
+    },
+    {
+      "geoId": "ar:060778",
+      "name": "San Vicente",
+      "partidoCode": "06778"
+    },
+    {
+      "geoId": "ar:060784",
+      "name": "Suipacha",
+      "partidoCode": "06784"
+    },
+    {
+      "geoId": "ar:060791",
+      "name": "Tandil",
+      "partidoCode": "06791"
+    },
+    {
+      "geoId": "ar:060798",
+      "name": "Tapalqué",
+      "partidoCode": "06798"
+    },
+    {
+      "geoId": "ar:060805",
+      "name": "Tigre",
+      "partidoCode": "06805"
+    },
+    {
+      "geoId": "ar:060812",
+      "name": "Tordillo",
+      "partidoCode": "06812"
+    },
+    {
+      "geoId": "ar:060819",
+      "name": "Tornquist",
+      "partidoCode": "06819"
+    },
+    {
+      "geoId": "ar:060826",
+      "name": "Trenque Lauquen",
+      "partidoCode": "06826"
+    },
+    {
+      "geoId": "ar:060833",
+      "name": "Tres Arroyos",
+      "partidoCode": "06833"
+    },
+    {
+      "geoId": "ar:060840",
+      "name": "Tres de Febrero",
+      "partidoCode": "06840"
+    },
+    {
+      "geoId": "ar:060847",
+      "name": "Tres Lomas",
+      "partidoCode": "06847"
+    },
+    {
+      "geoId": "ar:060854",
+      "name": "25 de Mayo",
+      "partidoCode": "06854"
+    },
+    {
+      "geoId": "ar:060861",
+      "name": "Vicente López",
+      "partidoCode": "06861"
+    },
+    {
+      "geoId": "ar:060868",
+      "name": "Villa Gesell",
+      "partidoCode": "06868"
+    },
+    {
+      "geoId": "ar:060875",
+      "name": "Villarino",
+      "partidoCode": "06875"
+    },
+    {
+      "geoId": "ar:060882",
+      "name": "Zárate",
+      "partidoCode": "06882"
+    }
+  ]
+}
