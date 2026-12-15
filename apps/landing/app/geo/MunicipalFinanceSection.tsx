@@ -303,24 +303,26 @@ function SeriesBlock({ locale, label, series }: { locale: Locale; label: string;
       </dl>
 
       <div className="mt-6 grid gap-8 lg:grid-cols-[1.3fr_1fr]">
-        <div>
-          <h5 className="text-sm font-semibold text-[var(--muted-strong)]">{t.breakdown(last.year)}</h5>
-          <ul className="mt-3 space-y-2">
-            {concepts.map(([concept, amount]) => (
-              <li key={concept}>
-                <div className="flex justify-between gap-4 text-sm">
-                  <span className="text-[var(--ink)]">{concept}</span>
-                  <span className="shrink-0 tabular-nums text-[var(--muted-strong)]">
-                    {money.format(amount)} · {share(amount)}
-                  </span>
-                </div>
-                <div className="mt-1 h-1.5 rounded-full bg-[var(--border)]" aria-hidden="true">
-                  <div className="h-1.5 rounded-full bg-[var(--accent)]" style={{ width: barWidth(amount) }} />
-                </div>
-              </li>
-            ))}
-          </ul>
-        </div>
+        {concepts.length > 0 ? (
+          <div>
+            <h5 className="text-sm font-semibold text-[var(--muted-strong)]">{t.breakdown(last.year)}</h5>
+            <ul className="mt-3 space-y-2">
+              {concepts.map(([concept, amount]) => (
+                <li key={concept}>
+                  <div className="flex justify-between gap-4 text-sm">
+                    <span className="text-[var(--ink)]">{concept}</span>
+                    <span className="shrink-0 tabular-nums text-[var(--muted-strong)]">
+                      {money.format(amount)} · {share(amount)}
+                    </span>
+                  </div>
+                  <div className="mt-1 h-1.5 rounded-full bg-[var(--border)]" aria-hidden="true">
+                    <div className="h-1.5 rounded-full bg-[var(--accent)]" style={{ width: barWidth(amount) }} />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
 
         <div>
           <h5 className="text-sm font-semibold text-[var(--muted-strong)]">{t.recent}</h5>

@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
-import { aggregateSeries, buildMunicipioFiles, geoIdForPartido, parseCsv, parsePopulation, pickResourceUrl, writeIfChanged } from "./pba-municipios.mjs";
+import { aggregateSeries, buildMunicipioFiles, DEFAULT_MIN_MUNICIPIOS, geoIdForPartido, minMunicipios, parseCsv, parsePopulation, pickResourceUrl, writeIfChanged } from "./pba-municipios.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // The fixtures hold a handful of municipios, not the province's 135.
@@ -114,6 +114,16 @@ test("the command line stops when a series covers too few municipios", async (t)
     ], { env: { ...process.env, CIVIC_DATA_MIN_MUNICIPIOS: "100" } }),
     /only 2 municipios \(expected at least 100\)/,
   );
+});
+
+test("the municipio minimum falls back to the default and rejects bad values", () => {
+  assert.equal(minMunicipios(undefined), DEFAULT_MIN_MUNICIPIOS);
+  assert.equal(minMunicipios(""), DEFAULT_MIN_MUNICIPIOS);
+  assert.equal(minMunicipios("  "), DEFAULT_MIN_MUNICIPIOS);
+  assert.equal(minMunicipios("120"), 120);
+  for (const bad of ["0", "-5", "abc", "12.5"]) {
+    assert.throws(() => minMunicipios(bad), /whole number above zero/);
+  }
 });
 
 test("the command line stops when a series parses to nothing", async (t) => {
