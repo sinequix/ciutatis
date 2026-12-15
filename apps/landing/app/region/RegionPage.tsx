@@ -34,6 +34,7 @@ import {
 import { lookupOsmBoundary, markerFromNominatim, markerFromPlace } from "../../lib/geo";
 import CivicMap from "../components/CivicMap";
 import GeoChildrenSection from "../geo/GeoChildrenSection";
+import MunicipalFinanceSection from "../geo/MunicipalFinanceSection";
 
 const copy = {
   en: {
@@ -311,6 +312,9 @@ export default function RegionPage({
           <HierarchySteps place={place} nominatim={nominatimData} locale={locale} />
         </section>
       )}
+
+      {/* Open-data public finances (municipios with a published data file). */}
+      {geoDetail ? <MunicipalFinanceSection locale={locale} geoId={geoDetail.id} /> : null}
 
       {/* Territories inside this entity (localidades of a claimed municipio). */}
       {geoDetail ? <GeoChildrenSection locale={locale} geoId={geoDetail.id} childCount={geoDetail.childCount} /> : null}

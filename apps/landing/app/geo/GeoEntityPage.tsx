@@ -14,6 +14,7 @@ import { fetchGeoByPath, type GeoEntityDetail } from "../../lib/public-search";
 import { lookupOsmBoundary } from "../../lib/geo";
 import CivicMap from "../components/CivicMap";
 import GeoChildrenSection from "./GeoChildrenSection";
+import MunicipalFinanceSection from "./MunicipalFinanceSection";
 import RegionPage from "../region/RegionPage";
 
 const copy = {
@@ -225,6 +226,8 @@ function GeoEntityPage({ locale, detail }: { locale: Locale; detail: GeoEntityDe
 
         <CivicMap className="h-[400px]" center={center} zoom={detail.level === "pais" ? 4 : detail.level === "provincia" ? 6 : 10} markers={markers} boundary={boundary} />
       </section>
+
+      {detail.level === "municipio" ? <MunicipalFinanceSection locale={locale} geoId={detail.id} /> : null}
 
       <GeoChildrenSection locale={locale} geoId={detail.id} childCount={detail.childCount} />
     </div>
