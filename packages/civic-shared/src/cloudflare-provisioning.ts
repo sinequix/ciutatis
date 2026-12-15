@@ -39,7 +39,7 @@ function buildTenantRuntimeScript(args: {
 }) {
   const title = escapeHtml(args.tenantName);
   const prefix = escapeHtml(args.pathPrefix);
-  const adminUrl = `https://${args.adminHostname}`;
+  const adminUrl = escapeHtml(`https://${args.adminHostname}`);
   return `
 const placeholderHtml = ${JSON.stringify(`<!doctype html>
 <html lang="en">
@@ -524,7 +524,7 @@ export class CloudflareTenantProvisioner implements TenantProvisioner {
       updatedAt: new Date().toISOString(),
     });
 
-    await fetch(
+    const response = await fetch(
       `${this.apiBaseUrl}/accounts/${settings.accountId}/storage/kv/namespaces/${settings.routingKvNamespaceId}/values/${encodeURIComponent(input.pathPrefix)}`,
       {
         method: "PUT",
@@ -535,5 +535,11 @@ export class CloudflareTenantProvisioner implements TenantProvisioner {
         body,
       },
     );
+    // A failed write would leave the dispatcher routing to stale data while
+    // the tenant is marked active, so fail the provisioning step instead.
+    if (!response.ok) {
+      const detail = await response.text().catch(() => "");
+      throw new Error(`Failed to refresh the routing cache (${response.status})${detail ? `: ${detail.slice(0, 200)}` : ""}`);
+    }
   }
 }

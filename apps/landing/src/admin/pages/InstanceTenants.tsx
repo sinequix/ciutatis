@@ -1,13 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  type CreateTenantInstance,
-  type UpdateTenantInstance,
-} from "@ciutatis/civic-shared";
-import {
   ARGENTINA_TENANT_ROUTING_CONFIG,
   deriveTenantRoute,
+  type CreateTenantInstance,
   type TenantInstance,
+  type UpdateTenantInstance,
 } from "@ciutatis/civic-shared";
 import { Archive, Building2, ExternalLink, MapPinned, PauseCircle, PlayCircle, RefreshCcw, Router, Save } from "lucide-react";
 import { useBreadcrumbs } from "@/context/BreadcrumbContext";
