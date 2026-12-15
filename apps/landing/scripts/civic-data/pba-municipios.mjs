@@ -1,0 +1,338 @@
+#!/usr/bin/env node
+// Builds the public data files (population and finances) for the 135 municipios of Buenos Aires
+// province from the province's open-data catalog (Ministerio de Economía,
+// CC BY 4.0). One JSON per municipio goes to public/data/municipios/, named
+// after the Ciutatis geo entity id (ar:060791 -> ar-060791.json), plus an
+// index.json. Amounts are nominal pesos, exactly as published.
+//
+// Usage:
+//   node scripts/civic-data/pba-municipios.mjs [--out <dir>]
+//     [--transferencias <csv>] [--tributos <csv>] [--poblacion <csv>]
+//   Each source is a path or a URL. Without one, the script asks the catalog
+//   API for the current file of that series.
+
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const DATASET_URL = "https://catalogo.datos.gba.gob.ar/dataset/transferencias-municipios";
+const RESOURCE_BASE =
+  "https://catalogo.datos.gba.gob.ar/dataset/96ee21b4-b116-4b83-9228-ba664af1b480/resource";
+
+export const SOURCES = {
+  transferencias: {
+    id: "pba-transferencias",
+    title: "Transferencias de la Provincia a los municipios",
+    publisher: "Ministerio de Economía de la Provincia de Buenos Aires",
+    license: "CC BY 4.0",
+    datasetUrl: DATASET_URL,
+    url: `${RESOURCE_BASE}/d13acdb6-bd59-4c09-b954-8f3258a65e8a/download/transferencias-municipios-012010_072026.csv`,
+  },
+  poblacion: {
+    id: "pba-poblacion",
+    title: "Población: censos 2010 y 2022 y proyecciones",
+    publisher: "Dirección Provincial de Estadística de la Provincia de Buenos Aires",
+    license: "CC BY 4.0",
+    datasetUrl: "https://catalogo.datos.gba.gob.ar/dataset/poblacion",
+    url: "https://catalogo.datos.gba.gob.ar/dataset/cc6d2010-6f67-4c98-8d89-af39703f46fb/resource/09d57241-8437-454a-b4ff-88330d65d60e/download/proyecciones-poblacion-2010_2025.csv",
+  },
+  tributos: {
+    id: "pba-tributos-descentralizados",
+    title: "Tributos provinciales descentralizados a los municipios",
+    publisher: "Ministerio de Economía de la Provincia de Buenos Aires",
+    license: "CC BY 4.0",
+    datasetUrl: DATASET_URL,
+    url: `${RESOURCE_BASE}/362194db-8eaf-456e-8ff1-7d8b9cfc89c7/download/tributos-descentralizados-012010_082026.csv`,
+  },
+};
+
+const CATALOG_API = "https://catalogo.datos.gba.gob.ar/api/3/action/package_show?id=";
+// Catalog package and resource name of each series.
+const RESOURCES = {
+  transferencias: { packageId: "transferencias-municipios", name: "Serie mensual de transferencias a municipios" },
+  tributos: { packageId: "transferencias-municipios", name: "Serie mensual de tributos descentralizados" },
+  poblacion: { packageId: "poblacion", name: "Población Censos (2010 y 2022) y proyecciones" },
+};
+const CENSUS_YEARS = [2010, 2022];
+
+const RECENT_MONTHS = 13;
+
+// INDEC partido code (06791) -> Ciutatis geo municipio id (ar:060791).
+export function geoIdForPartido(code) {
+  const clean = String(code).trim().padStart(5, "0");
+  if (!/^06\d{3}$/.test(clean)) return null;
+  return `ar:060${clean.slice(2)}`;
+}
+
+export function parseCsv(text) {
+  const lines = text.replace(/^﻿/, "").split(/\r?\n/).filter((line) => line.trim() !== "");
+  if (lines.length === 0) return [];
+  const header = splitCsvLine(lines[0]).map((h) => h.trim());
+  return lines.slice(1).map((line) => {
+    const cells = splitCsvLine(line);
+    const row = {};
+    header.forEach((key, i) => {
+      row[key] = (cells[i] ?? "").trim();
+    });
+    return row;
+  });
+}
+
+function splitCsvLine(line) {
+  const out = [];
+  let cur = "";
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (quoted) {
+      if (ch === '"' && line[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else if (ch === '"') {
+        quoted = false;
+      } else {
+        cur += ch;
+      }
+    } else if (ch === '"') {
+      quoted = true;
+    } else if (ch === ",") {
+      out.push(cur);
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  out.push(cur);
+  return out;
+}
+
+// Number("") is 0, so empty cells must be rejected before converting.
+function toNumber(value) {
+  const text = String(value ?? "").trim();
+  return text === "" ? Number.NaN : Number(text);
+}
+
+const round2 = (n) => Math.round(n * 100) / 100;
+const monthKey = (year, month) => `${year}-${String(month).padStart(2, "0")}`;
+
+// Folds the monthly rows of one series into per-municipio yearly totals by
+// concept and the last RECENT_MONTHS monthly totals.
+export function aggregateSeries(rows) {
+  const byMunicipio = new Map();
+  let latest = null;
+  let earliest = null;
+
+  for (const row of rows) {
+    const year = toNumber(row.anio);
+    const month = toNumber(row.mes);
+    const amount = toNumber(row.monto);
+    const geoId = geoIdForPartido(row.municipio_id);
+    if (!geoId || !Number.isInteger(year) || year < 1900 || !Number.isInteger(month) || month < 1 || month > 12) continue;
+    if (!Number.isFinite(amount)) continue;
+    const key = monthKey(year, month);
+    if (!latest || key > latest) latest = key;
+    if (!earliest || key < earliest) earliest = key;
+
+    let entry = byMunicipio.get(geoId);
+    if (!entry) {
+      entry = { geoId, partidoCode: row.municipio_id.padStart(5, "0"), name: row.municipio_nombre, years: new Map(), months: new Map() };
+      byMunicipio.set(geoId, entry);
+    }
+    let y = entry.years.get(year);
+    if (!y) {
+      y = { year, total: 0, months: new Set(), byConcept: {} };
+      entry.years.set(year, y);
+    }
+    const concept = row.concepto || "Sin concepto";
+    y.total += amount;
+    y.months.add(month);
+    y.byConcept[concept] = (y.byConcept[concept] ?? 0) + amount;
+    entry.months.set(key, (entry.months.get(key) ?? 0) + amount);
+  }
+
+  const result = new Map();
+  for (const [geoId, entry] of byMunicipio) {
+    const years = [...entry.years.values()]
+      .sort((a, b) => a.year - b.year)
+      .map((y) => ({
+        year: y.year,
+        monthsReported: y.months.size,
+        total: round2(y.total),
+        byConcept: Object.fromEntries(
+          Object.entries(y.byConcept)
+            .sort((a, b) => b[1] - a[1])
+            .map(([k, v]) => [k, round2(v)]),
+        ),
+      }));
+    const recentMonths = [...entry.months.entries()]
+      .sort((a, b) => (a[0] < b[0] ? -1 : 1))
+      .slice(-RECENT_MONTHS)
+      .map(([month, total]) => ({ month, total: round2(total) }));
+    result.set(geoId, { geoId, partidoCode: entry.partidoCode, name: entry.name, years, recentMonths });
+  }
+  return { byMunicipio: result, coverage: earliest ? { from: earliest, to: latest } : null };
+}
+
+// The province renames the files when it adds months, so ask the catalog for
+// the current CSV of each series. Falls back to the last known URLs.
+export function pickResourceUrl(packagePayload, name) {
+  const resources = packagePayload?.result?.resources ?? [];
+  const match = resources.find(
+    (r) => String(r.name ?? "").trim() === name && String(r.format ?? "").toUpperCase() === "CSV" && /^https:\/\//.test(r.url ?? ""),
+  );
+  return match?.url ?? null;
+}
+
+async function resolveSourceUrls() {
+  const payloads = new Map();
+  const urls = {};
+  for (const [key, { packageId, name }] of Object.entries(RESOURCES)) {
+    try {
+      if (!payloads.has(packageId)) {
+        const response = await fetch(`${CATALOG_API}${packageId}`, { headers: { "User-Agent": "ciutatis-civic-data" } });
+        if (!response.ok) throw new Error(`catalog API answered ${response.status}`);
+        payloads.set(packageId, await response.json());
+      }
+      urls[key] = pickResourceUrl(payloads.get(packageId), name);
+      if (!urls[key]) console.warn(`Catalog has no CSV named "${name}"; using the last known URL.`);
+    } catch (error) {
+      console.warn(`Could not read the catalog for ${packageId} (${error.message}); using the last known URL.`);
+    }
+    urls[key] ??= SOURCES[key].url;
+  }
+  return urls;
+}
+
+// Wide table: municipio_id, municipio_nombre, then one column per year.
+// The census years are counts; every other year is a projection.
+export function parsePopulation(rows) {
+  const byMunicipio = new Map();
+  for (const row of rows) {
+    const geoId = geoIdForPartido(row.municipio_id);
+    if (!geoId) continue;
+    const years = Object.keys(row)
+      .filter((k) => /^\d{4}$/.test(k))
+      .map((k) => ({ year: Number(k), value: toNumber(row[k]) }))
+      .filter((y) => Number.isFinite(y.value) && y.value > 0)
+      .map((y) => ({ year: y.year, value: Math.round(y.value) }))
+      .sort((a, b) => a.year - b.year);
+    if (years.length === 0) continue;
+    const census = years.filter((y) => CENSUS_YEARS.includes(y.year));
+    const projections = years.filter((y) => !CENSUS_YEARS.includes(y.year));
+    byMunicipio.set(geoId, {
+      partidoCode: row.municipio_id.padStart(5, "0"),
+      name: row.municipio_nombre,
+      census,
+      latestProjection: projections.at(-1) ?? null,
+    });
+  }
+  return byMunicipio;
+}
+
+async function loadText(source) {
+  if (/^https?:\/\//.test(source)) {
+    const response = await fetch(source, { headers: { "User-Agent": "ciutatis-civic-data" } });
+    if (!response.ok) throw new Error(`Download failed (${response.status}) for ${source}`);
+    return response.text();
+  }
+  return readFile(source, "utf8");
+}
+
+function emptyFile(geoId, partidoCode, name) {
+  return {
+    schema: "ciutatis.municipio-finance/1",
+    geoId,
+    partidoCode,
+    name,
+    province: "Buenos Aires",
+    currency: "ARS",
+    amounts: "nominal",
+    series: {},
+  };
+}
+
+export function buildMunicipioFiles({ transferencias, tributos, poblacion = null, retrievedAt, urls = {} }) {
+  const series = { transferencias, tributos };
+  const files = new Map();
+  for (const [key, aggregated] of Object.entries(series)) {
+    if (!aggregated) continue;
+    const meta = { ...SOURCES[key], url: urls[key] ?? SOURCES[key].url, retrievedAt, coverage: aggregated.coverage };
+    for (const [geoId, data] of aggregated.byMunicipio) {
+      let file = files.get(geoId);
+      if (!file) {
+        file = emptyFile(geoId, data.partidoCode, data.name);
+        files.set(geoId, file);
+      }
+      file.series[key] = { source: meta, years: data.years, recentMonths: data.recentMonths };
+    }
+  }
+  if (poblacion) {
+    const source = { ...SOURCES.poblacion, url: urls.poblacion ?? SOURCES.poblacion.url, retrievedAt };
+    for (const [geoId, data] of poblacion) {
+      let file = files.get(geoId);
+      if (!file) {
+        file = emptyFile(geoId, data.partidoCode, data.name);
+        files.set(geoId, file);
+      }
+      file.population = { source, census: data.census, latestProjection: data.latestProjection };
+    }
+  }
+  return files;
+}
+
+const withoutDates = (value) =>
+  JSON.stringify(value, (key, v) => (key === "retrievedAt" ? undefined : v));
+
+// Writes the file unless only retrievedAt would change, so a refresh with the
+// same published numbers leaves the repository untouched.
+export async function writeIfChanged(filePath, value, format = (v) => JSON.stringify(v)) {
+  try {
+    const existing = JSON.parse(await readFile(filePath, "utf8"));
+    if (withoutDates(existing) === withoutDates(value)) return false;
+  } catch {
+    // Missing or unreadable file: write it.
+  }
+  await writeFile(filePath, `${format(value)}\n`);
+  return true;
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  const opt = (name, fallback) => {
+    const i = args.indexOf(name);
+    return i >= 0 ? args[i + 1] : fallback;
+  };
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const outDir = path.resolve(opt("--out", path.join(here, "..", "..", "public", "data", "municipios")));
+  const retrievedAt = new Date().toISOString().slice(0, 10);
+
+  const given = { transferencias: opt("--transferencias"), tributos: opt("--tributos"), poblacion: opt("--poblacion") };
+  const urls = Object.values(given).every(Boolean) ? {} : await resolveSourceUrls();
+  const sourceOf = (key) => given[key] ?? urls[key];
+  const transferencias = aggregateSeries(parseCsv(await loadText(sourceOf("transferencias"))));
+  const tributos = aggregateSeries(parseCsv(await loadText(sourceOf("tributos"))));
+  const poblacion = parsePopulation(parseCsv(await loadText(sourceOf("poblacion"))));
+  const files = buildMunicipioFiles({ transferencias, tributos, poblacion, retrievedAt, urls });
+  if (files.size === 0) throw new Error("No municipio rows parsed; refusing to write empty data");
+
+  await mkdir(outDir, { recursive: true });
+  const index = [];
+  let changed = 0;
+  for (const [geoId, file] of [...files.entries()].sort()) {
+    if (await writeIfChanged(path.join(outDir, `${geoId.replace(":", "-")}.json`), file)) changed++;
+    index.push({ geoId, name: file.name, partidoCode: file.partidoCode });
+  }
+  await writeIfChanged(
+    path.join(outDir, "index.json"),
+    { schema: "ciutatis.municipio-finance-index/1", retrievedAt, municipios: index },
+    (v) => JSON.stringify(v, null, 2),
+  );
+  console.log(`${files.size} municipios, ${changed} files changed in ${outDir}`);
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((error) => {
+    console.error(error);
+    process.exit(1);
+  });
+}

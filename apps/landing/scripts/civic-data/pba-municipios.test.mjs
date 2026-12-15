@@ -1,0 +1,137 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, writeFile, readdir, rm } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+
+import { aggregateSeries, buildMunicipioFiles, geoIdForPartido, parseCsv, parsePopulation, pickResourceUrl, writeIfChanged } from "./pba-municipios.mjs";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+
+// Rows in the published format (BOM, unquoted text, dot decimals).
+const TRANSFERS = `﻿anio,mes,municipio_id,municipio_nombre,concepto,monto
+2010,1,06791,Tandil,Coparticipación Bruta,4816445.00
+2010,1,06791,Tandil,Fondo Solidario Provincial,176246.70
+2010,2,06791,Tandil,Coparticipación Bruta,5000000.10
+2010,1,06007,Adolfo Alsina,Coparticipación Bruta,1968850.70
+2011,1,06791,Tandil,Coparticipación Bruta,6000000.00
+`;
+
+test("maps INDEC partido codes to Ciutatis municipio ids", () => {
+  assert.equal(geoIdForPartido("06791"), "ar:060791");
+  assert.equal(geoIdForPartido("6007"), "ar:060007");
+  assert.equal(geoIdForPartido("02007"), null);
+});
+
+test("parses quoted cells and strips the byte order mark", () => {
+  const rows = parseCsv('﻿a,b\n"x, y",2\n');
+  assert.deepEqual(rows, [{ a: "x, y", b: "2" }]);
+});
+
+test("aggregates yearly totals by concept and recent months", () => {
+  const { byMunicipio, coverage } = aggregateSeries(parseCsv(TRANSFERS));
+  assert.deepEqual(coverage, { from: "2010-01", to: "2011-01" });
+  const tandil = byMunicipio.get("ar:060791");
+  assert.equal(tandil.name, "Tandil");
+  assert.equal(tandil.years.length, 2);
+  assert.deepEqual(tandil.years[0], {
+    year: 2010,
+    monthsReported: 2,
+    total: 9992691.8,
+    byConcept: { "Coparticipación Bruta": 9816445.1, "Fondo Solidario Provincial": 176246.7 },
+  });
+  assert.deepEqual(tandil.recentMonths.map((m) => m.month), ["2010-01", "2010-02", "2011-01"]);
+});
+
+test("builds one file per municipio carrying source, license and date", () => {
+  const files = buildMunicipioFiles({
+    transferencias: aggregateSeries(parseCsv(TRANSFERS)),
+    tributos: null,
+    retrievedAt: "2026-12-15",
+  });
+  const tandil = files.get("ar:060791");
+  assert.equal(tandil.series.transferencias.source.license, "CC BY 4.0");
+  assert.equal(tandil.series.transferencias.source.retrievedAt, "2026-12-15");
+  assert.equal(files.size, 2);
+});
+
+test("the command line writes the files and the index", async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "civic-data-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const csv = path.join(dir, "t.csv");
+  await writeFile(csv, TRANSFERS);
+  const pop = path.join(dir, "p.csv");
+  await writeFile(pop, POPULATION);
+  const out = path.join(dir, "out");
+  await promisify(execFile)(process.execPath, [
+    path.join(here, "pba-municipios.mjs"),
+    "--out", out, "--transferencias", csv, "--tributos", csv, "--poblacion", pop,
+  ]);
+  assert.deepEqual((await readdir(out)).sort(), ["ar-060007.json", "ar-060466.json", "ar-060791.json", "index.json"]);
+  const index = JSON.parse(await readFile(path.join(out, "index.json"), "utf8"));
+  assert.equal(index.municipios.length, 3);
+  const tandil = JSON.parse(await readFile(path.join(out, "ar-060791.json"), "utf8"));
+  assert.equal(tandil.population.census.at(-1).value, 145575);
+});
+
+test("skips rows with empty or impossible cells", () => {
+  const rows = parseCsv(`anio,mes,municipio_id,municipio_nombre,concepto,monto
+,1,06791,Tandil,X,10
+2010,13,06791,Tandil,X,10
+2010,1,06791,Tandil,X,
+2010,1,06791,Tandil,X,5
+`);
+  const tandil = aggregateSeries(rows).byMunicipio.get("ar:060791");
+  assert.deepEqual(tandil.years.map((y) => [y.year, y.total]), [[2010, 5]]);
+});
+
+test("picks the current CSV of a series from the catalog", () => {
+  const payload = {
+    result: {
+      resources: [
+        { name: "Serie mensual de transferencias a municipios", format: "XLS", url: "https://x/t.xlsx" },
+        { name: "Serie mensual de transferencias a municipios", format: "CSV", url: "https://x/t-2026.csv" },
+        { name: "Serie anual de tributos descentralizados", format: "CSV", url: "https://x/anual.csv" },
+      ],
+    },
+  };
+  assert.equal(pickResourceUrl(payload, "Serie mensual de transferencias a municipios"), "https://x/t-2026.csv");
+  assert.equal(pickResourceUrl(payload, "Serie mensual de tributos descentralizados"), null);
+});
+
+// Wide format as published: one column per year, "-" for missing values.
+const POPULATION = `municipio_id,municipio_nombre,2010,2021,2022,2023,2025,
+06,Total,15625084,17709598,17523996,18039509,18359753,0
+06791,Tandil,123871,140657,145575,143314,145893,
+06466,Lezama,-,4400.5,4705,4750,4800,
+`;
+
+test("keeps census counts apart from projections", () => {
+  const byMunicipio = parsePopulation(parseCsv(POPULATION));
+  assert.equal(byMunicipio.has("ar:060000"), false);
+  assert.deepEqual(byMunicipio.get("ar:060791"), {
+    partidoCode: "06791",
+    name: "Tandil",
+    census: [
+      { year: 2010, value: 123871 },
+      { year: 2022, value: 145575 },
+    ],
+    latestProjection: { year: 2025, value: 145893 },
+  });
+  assert.deepEqual(byMunicipio.get("ar:060466").census, [{ year: 2022, value: 4705 }]);
+});
+
+test("leaves a file untouched when only the retrieval date changed", async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "civic-data-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "a.json");
+  const value = { series: { t: { source: { retrievedAt: "2026-12-01" } }, n: 1 } };
+  assert.equal(await writeIfChanged(file, value), true);
+  const sameNumbers = { series: { t: { source: { retrievedAt: "2026-12-15" } }, n: 1 } };
+  assert.equal(await writeIfChanged(file, sameNumbers), false);
+  assert.match(await readFile(file, "utf8"), /2026-12-01/);
+  assert.equal(await writeIfChanged(file, { ...sameNumbers, series: { ...sameNumbers.series, n: 2 } }), true);
+});
