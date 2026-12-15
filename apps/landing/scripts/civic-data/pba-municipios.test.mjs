@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, writeFile, readdir } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile, readdir, rm } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import os from "node:os";
@@ -58,8 +58,9 @@ test("builds one file per municipio carrying source, license and date", () => {
   assert.equal(files.size, 2);
 });
 
-test("the command line writes the files and the index", async () => {
+test("the command line writes the files and the index", async (t) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "civic-data-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
   const csv = path.join(dir, "t.csv");
   await writeFile(csv, TRANSFERS);
   const pop = path.join(dir, "p.csv");
@@ -123,8 +124,9 @@ test("keeps census counts apart from projections", () => {
   assert.deepEqual(byMunicipio.get("ar:060466").census, [{ year: 2022, value: 4705 }]);
 });
 
-test("leaves a file untouched when only the retrieval date changed", async () => {
+test("leaves a file untouched when only the retrieval date changed", async (t) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "civic-data-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
   const file = path.join(dir, "a.json");
   const value = { series: { t: { source: { retrievedAt: "2026-12-01" } }, n: 1 } };
   assert.equal(await writeIfChanged(file, value), true);
