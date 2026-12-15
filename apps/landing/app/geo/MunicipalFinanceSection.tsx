@@ -271,7 +271,8 @@ function SeriesBlock({ locale, label, series }: { locale: Locale; label: string;
   const current = series.years.at(-1)!;
   const partial = current.monthsReported < 12 && current.year > last.year ? current : null;
   const change = before && before.total > 0 ? (last.total / before.total - 1) * 100 : null;
-  const concepts = Object.entries(last.byConcept);
+  // The province lists some concepts with a zero amount; they add nothing to the breakdown.
+  const concepts = Object.entries(last.byConcept).filter(([, value]) => value !== 0);
   const conceptMax = Math.max(...concepts.map(([, v]) => v), 1);
   const barWidth = (amount: number) => `${Math.min(100, Math.max(0, (amount / conceptMax) * 100))}%`;
   const share = (amount: number) => (last.total > 0 ? `${((amount / last.total) * 100).toFixed(1)}%` : "—");

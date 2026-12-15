@@ -10,6 +10,8 @@ import test from "node:test";
 import { aggregateSeries, buildMunicipioFiles, geoIdForPartido, parseCsv, parsePopulation, pickResourceUrl, writeIfChanged } from "./pba-municipios.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+// The fixtures hold a handful of municipios, not the province's 135.
+const SMALL_FIXTURE = { env: { ...process.env, CIVIC_DATA_MIN_MUNICIPIOS: "1" } };
 
 // Rows in the published format (BOM, unquoted text, dot decimals).
 const TRANSFERS = `﻿anio,mes,municipio_id,municipio_nombre,concepto,monto
@@ -86,7 +88,7 @@ test("the command line writes the files and the index", async (t) => {
   await promisify(execFile)(process.execPath, [
     path.join(here, "pba-municipios.mjs"),
     "--out", out, "--transferencias", csv, "--tributos", taxes, "--poblacion", pop,
-  ]);
+  ], SMALL_FIXTURE);
   assert.deepEqual((await readdir(out)).sort(), ["ar-060007.json", "ar-060466.json", "ar-060791.json", "index.json"]);
   const index = JSON.parse(await readFile(path.join(out, "index.json"), "utf8"));
   assert.equal(index.municipios.length, 3);
@@ -94,6 +96,24 @@ test("the command line writes the files and the index", async (t) => {
   assert.equal(tandil.population.census.at(-1).value, 145575);
   assert.equal(tandil.series.tributos.years[0].year, 2016);
   assert.equal(tandil.series.transferencias.years[0].year, 2010);
+});
+
+test("the command line stops when a series covers too few municipios", async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "civic-data-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const csv = path.join(dir, "t.csv");
+  await writeFile(csv, TRANSFERS);
+  const taxes = path.join(dir, "r.csv");
+  await writeFile(taxes, TAXES);
+  const pop = path.join(dir, "p.csv");
+  await writeFile(pop, POPULATION);
+  await assert.rejects(
+    promisify(execFile)(process.execPath, [
+      path.join(here, "pba-municipios.mjs"),
+      "--out", path.join(dir, "out"), "--transferencias", csv, "--tributos", taxes, "--poblacion", pop,
+    ], { env: { ...process.env, CIVIC_DATA_MIN_MUNICIPIOS: "100" } }),
+    /only 2 municipios \(expected at least 100\)/,
+  );
 });
 
 test("the command line stops when a series parses to nothing", async (t) => {
@@ -110,7 +130,7 @@ test("the command line stops when a series parses to nothing", async (t) => {
     promisify(execFile)(process.execPath, [
       path.join(here, "pba-municipios.mjs"),
       "--out", out, "--transferencias", csv, "--tributos", bad, "--poblacion", pop,
-    ]),
+    ], SMALL_FIXTURE),
     /tributos series parsed no municipio rows/,
   );
 });
