@@ -25,6 +25,8 @@ coverage/
 .AppleDouble
 .LSOverride
 data/
+# Public open-data files served by the landing site are generated and committed.
+!apps/landing/public/data/
 .paperclip/
 .pnpm-store/
 tmp-*

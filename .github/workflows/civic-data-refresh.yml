@@ -38,6 +38,10 @@ jobs:
         run: |
           # The script leaves files untouched when only the retrieval date
           # would change, so any change here is a change in the numbers.
+          if git check-ignore -q apps/landing/public/data/municipios/index.json; then
+            echo "::error::git ignores apps/landing/public/data, so the new files can't be committed."
+            exit 1
+          fi
           if [ -z "$(git status --porcelain -- apps/landing/public/data)" ]; then
             echo "No data changes."
             exit 0
