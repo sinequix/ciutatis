@@ -34,25 +34,29 @@ jobs:
       - name: Open a pull request with the changes
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
-          # retrievedAt changes on every run, so compare without it.
-          if git diff --quiet -- apps/landing/public/data && [ -z "$(git ls-files --others --exclude-standard apps/landing/public/data)" ]; then
+          # The script leaves files untouched when only the retrieval date
+          # would change, so any change here is a change in the numbers.
+          if [ -z "$(git status --porcelain -- apps/landing/public/data)" ]; then
             echo "No data changes."
             exit 0
           fi
-          if [ -z "$(git diff -- apps/landing/public/data | grep '^[-+][^-+]' | grep -v retrievedAt)" ] && [ -z "$(git ls-files --others --exclude-standard apps/landing/public/data)" ]; then
-            echo "Only the retrieval date changed."
-            exit 0
-          fi
-          branch="civic-data/refresh-$(date -u +%Y%m%d)"
+          branch="civic-data/refresh"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -b "$branch"
+          git checkout -B "$branch"
           git add apps/landing/public/data
           git commit -m "Refresh municipio public finance data"
           git push --force origin "$branch"
-          gh api repos/${{ github.repository }}/pulls \
-            -f title="Refresh municipio public finance data ($(date -u +%Y-%m-%d))" \
+          open=$(gh api "repos/$REPO/pulls?state=open&head=${REPO%%/*}:$branch" --jq length)
+          if [ "$open" != "0" ]; then
+            echo "The open refresh pull request now has the new data."
+            exit 0
+          fi
+          # Fails the job when Actions may not open pull requests, so the
+          # refresh never ends green without a pull request.
+          gh api "repos/$REPO/pulls" \
+            -f title="Refresh municipio public finance data" \
             -f head="$branch" -f base=main \
-            -f body="Automatic refresh from the Buenos Aires province open-data catalog (CC BY 4.0). Review the numbers before merging." \
-            || echo "Could not open the pull request; the branch $branch has the changes."
+            -f body="Automatic refresh from the Buenos Aires province open-data catalog (CC BY 4.0). Review the numbers before merging. Pull requests opened by this workflow do not start CI."
