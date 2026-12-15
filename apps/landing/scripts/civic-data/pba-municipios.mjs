@@ -113,6 +113,10 @@ function toNumber(value) {
 }
 
 const round2 = (n) => Math.round(n * 100) / 100;
+// The province names the municipio columns differently from one series to
+// the next (municipio_id / id_municipio, municipio_nombre / nombre_municipio).
+const municipioCode = (row) => row.municipio_id ?? row.id_municipio ?? "";
+const municipioName = (row) => row.municipio_nombre ?? row.nombre_municipio ?? "";
 const monthKey = (year, month) => `${year}-${String(month).padStart(2, "0")}`;
 
 // Folds the monthly rows of one series into per-municipio yearly totals by
@@ -126,7 +130,8 @@ export function aggregateSeries(rows) {
     const year = toNumber(row.anio);
     const month = toNumber(row.mes);
     const amount = toNumber(row.monto);
-    const geoId = geoIdForPartido(row.municipio_id);
+    const code = municipioCode(row);
+    const geoId = geoIdForPartido(code);
     if (!geoId || !Number.isInteger(year) || year < 1900 || !Number.isInteger(month) || month < 1 || month > 12) continue;
     if (!Number.isFinite(amount)) continue;
     const key = monthKey(year, month);
@@ -135,7 +140,7 @@ export function aggregateSeries(rows) {
 
     let entry = byMunicipio.get(geoId);
     if (!entry) {
-      entry = { geoId, partidoCode: row.municipio_id.padStart(5, "0"), name: row.municipio_nombre, years: new Map(), months: new Map() };
+      entry = { geoId, partidoCode: code.padStart(5, "0"), name: municipioName(row), years: new Map(), months: new Map() };
       byMunicipio.set(geoId, entry);
     }
     let y = entry.years.get(year);
@@ -208,7 +213,8 @@ async function resolveSourceUrls() {
 export function parsePopulation(rows) {
   const byMunicipio = new Map();
   for (const row of rows) {
-    const geoId = geoIdForPartido(row.municipio_id);
+    const code = municipioCode(row);
+    const geoId = geoIdForPartido(code);
     if (!geoId) continue;
     const years = Object.keys(row)
       .filter((k) => /^\d{4}$/.test(k))
@@ -220,8 +226,8 @@ export function parsePopulation(rows) {
     const census = years.filter((y) => CENSUS_YEARS.includes(y.year));
     const projections = years.filter((y) => !CENSUS_YEARS.includes(y.year));
     byMunicipio.set(geoId, {
-      partidoCode: row.municipio_id.padStart(5, "0"),
-      name: row.municipio_nombre,
+      partidoCode: code.padStart(5, "0"),
+      name: municipioName(row),
       census,
       latestProjection: projections.at(-1) ?? null,
     });
@@ -312,6 +318,11 @@ async function main() {
   const transferencias = aggregateSeries(parseCsv(await loadText(sourceOf("transferencias"))));
   const tributos = aggregateSeries(parseCsv(await loadText(sourceOf("tributos"))));
   const poblacion = parsePopulation(parseCsv(await loadText(sourceOf("poblacion"))));
+  // A series that parses to nothing means its format changed: stop rather
+  // than publish pages with a section silently missing.
+  for (const [key, size] of [["transferencias", transferencias.byMunicipio.size], ["tributos", tributos.byMunicipio.size], ["poblacion", poblacion.size]]) {
+    if (size === 0) throw new Error(`The ${key} series parsed no municipio rows; check its columns`);
+  }
   const files = buildMunicipioFiles({ transferencias, tributos, poblacion, retrievedAt, urls });
   if (files.size === 0) throw new Error("No municipio rows parsed; refusing to write empty data");
 

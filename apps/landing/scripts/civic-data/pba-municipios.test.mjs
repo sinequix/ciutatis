@@ -20,6 +20,21 @@ const TRANSFERS = `﻿anio,mes,municipio_id,municipio_nombre,concepto,monto
 2011,1,06791,Tandil,Coparticipación Bruta,6000000.00
 `;
 
+// The decentralized-taxes series names its municipio columns the other way round.
+const TAXES = `﻿anio,mes,id_municipio,nombre_municipio,concepto,monto
+2016,1,06791,Tandil,Ingresos Brutos Pequeños Contribuyentes,481670.96
+2016,1,06791,Tandil,Inmobiliario Rural Fondo Compensador,266926.10
+2016,1,06007,Adolfo Alsina,Ingresos Brutos Pequeños Contribuyentes,48687.64
+`;
+
+test("reads the taxes series, whose municipio columns have other names", () => {
+  const { byMunicipio } = aggregateSeries(parseCsv(TAXES));
+  const tandil = byMunicipio.get("ar:060791");
+  assert.equal(tandil.name, "Tandil");
+  assert.equal(tandil.partidoCode, "06791");
+  assert.equal(tandil.years[0].total, 748597.06);
+});
+
 test("maps INDEC partido codes to Ciutatis municipio ids", () => {
   assert.equal(geoIdForPartido("06791"), "ar:060791");
   assert.equal(geoIdForPartido("6007"), "ar:060007");
@@ -63,18 +78,41 @@ test("the command line writes the files and the index", async (t) => {
   t.after(() => rm(dir, { recursive: true, force: true }));
   const csv = path.join(dir, "t.csv");
   await writeFile(csv, TRANSFERS);
+  const taxes = path.join(dir, "r.csv");
+  await writeFile(taxes, TAXES);
   const pop = path.join(dir, "p.csv");
   await writeFile(pop, POPULATION);
   const out = path.join(dir, "out");
   await promisify(execFile)(process.execPath, [
     path.join(here, "pba-municipios.mjs"),
-    "--out", out, "--transferencias", csv, "--tributos", csv, "--poblacion", pop,
+    "--out", out, "--transferencias", csv, "--tributos", taxes, "--poblacion", pop,
   ]);
   assert.deepEqual((await readdir(out)).sort(), ["ar-060007.json", "ar-060466.json", "ar-060791.json", "index.json"]);
   const index = JSON.parse(await readFile(path.join(out, "index.json"), "utf8"));
   assert.equal(index.municipios.length, 3);
   const tandil = JSON.parse(await readFile(path.join(out, "ar-060791.json"), "utf8"));
   assert.equal(tandil.population.census.at(-1).value, 145575);
+  assert.equal(tandil.series.tributos.years[0].year, 2016);
+  assert.equal(tandil.series.transferencias.years[0].year, 2010);
+});
+
+test("the command line stops when a series parses to nothing", async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "civic-data-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const csv = path.join(dir, "t.csv");
+  await writeFile(csv, TRANSFERS);
+  const bad = path.join(dir, "bad.csv");
+  await writeFile(bad, "anio,mes,partido,monto\n2016,1,06791,10\n");
+  const pop = path.join(dir, "p.csv");
+  await writeFile(pop, POPULATION);
+  const out = path.join(dir, "out");
+  await assert.rejects(
+    promisify(execFile)(process.execPath, [
+      path.join(here, "pba-municipios.mjs"),
+      "--out", out, "--transferencias", csv, "--tributos", bad, "--poblacion", pop,
+    ]),
+    /tributos series parsed no municipio rows/,
+  );
 });
 
 test("skips rows with empty or impossible cells", () => {
