@@ -10,6 +10,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Download, ExternalLink, Landmark, ScrollText, Users } from "lucide-react";
 
 import type { Locale } from "../../lib/routes";
+import MunicipioComparison from "./MunicipioComparison";
+import { annualCsv } from "./municipioCompare";
 
 type SeriesKey = "transferencias" | "tributos";
 
@@ -87,6 +89,7 @@ const copy = {
     coverage: "Data from",
     retrieved: "Retrieved",
     download: "Download data (JSON)",
+    downloadCsv: "Download yearly totals (CSV)",
     dataset: "Open the dataset",
     to: "to",
   },
@@ -118,6 +121,7 @@ const copy = {
     coverage: "Datos de",
     retrieved: "Consultado",
     download: "Descargar datos (JSON)",
+    downloadCsv: "Descargar totales anuales (CSV)",
     dataset: "Abrir el conjunto de datos",
     to: "a",
   },
@@ -178,6 +182,8 @@ export default function MunicipalFinanceSection({ locale, geoId }: { locale: Loc
         </div>
       ) : null}
 
+      <MunicipioComparison locale={locale} geoId={geoId} />
+
       {sibomId ? (
         <div className="mt-10 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
           <h3 className="flex items-center gap-2 text-lg font-semibold text-[var(--ink)]">
@@ -202,9 +208,27 @@ export default function MunicipalFinanceSection({ locale, geoId }: { locale: Loc
           <Download className="h-4 w-4" />
           {t.download}
         </a>
+        {keys.length > 0 ? (
+          <button type="button" className="ghost-button inline-flex" onClick={() => downloadCsv(data)}>
+            <Download className="h-4 w-4" />
+            {t.downloadCsv}
+          </button>
+        ) : null}
       </div>
     </section>
   );
+}
+
+function downloadCsv(data: MunicipioFinance) {
+  const blob = new Blob(["\ufeff", annualCsv(data.geoId, data.name, data.series)], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${data.geoId.replace(":", "-")}-anual.csv`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
 function PopulationBlock({ locale, population }: { locale: Locale; population: Population }) {

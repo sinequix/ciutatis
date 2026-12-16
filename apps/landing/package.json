@@ -11,7 +11,7 @@
     "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts",
     "typecheck": "tsc --noEmit",
     "data:pba": "node scripts/civic-data/pba-municipios.mjs",
-    "test:civic-data": "node --test scripts/civic-data/pba-municipios.test.mjs"
+    "test:civic-data": "node --test scripts/civic-data/pba-municipios.test.mjs scripts/civic-data/compare.test.mjs"
   },
   "dependencies": {
     "@ciutatis/adapter-cloudflare-workers-ai": "workspace:*",

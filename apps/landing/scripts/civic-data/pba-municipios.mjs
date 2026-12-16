@@ -300,6 +300,54 @@ export function buildMunicipioFiles({ transferencias, tributos, poblacion = null
   return files;
 }
 
+// The latest year that nearly every municipio reports in full (90% or more),
+// so a comparison never sets twelve months of one municipio against nine of
+// another, and one late municipio doesn't hold the whole Province back.
+export const COMPARISON_COVERAGE = 0.9;
+
+export function comparisonYear(files, key) {
+  const fullByYear = new Map();
+  let withSeries = 0;
+  for (const file of files.values()) {
+    const years = file.series[key]?.years;
+    if (!years) continue;
+    withSeries++;
+    for (const y of years) {
+      if (y.monthsReported === 12) fullByYear.set(y.year, (fullByYear.get(y.year) ?? 0) + 1);
+    }
+  }
+  if (withSeries === 0) return null;
+  const needed = Math.ceil(withSeries * COMPARISON_COVERAGE);
+  const eligible = [...fullByYear].filter(([, count]) => count >= needed).map(([year]) => year);
+  return eligible.length ? Math.max(...eligible) : null;
+}
+
+// One row per municipio for the comparison table: population and the totals
+// of the comparison year. Written without indentation, since every municipio
+// page loads it.
+export function buildIndex(files, retrievedAt) {
+  const years = {
+    transferencias: comparisonYear(files, "transferencias"),
+    tributos: comparisonYear(files, "tributos"),
+  };
+  const municipios = [];
+  for (const [geoId, file] of [...files.entries()].sort()) {
+    const entry = { geoId, name: file.name, partidoCode: file.partidoCode };
+    const pop = file.population;
+    const latestPop = pop?.latestProjection ?? pop?.census?.at(-1) ?? null;
+    if (latestPop) entry.population = { year: latestPop.year, value: latestPop.value, projected: Boolean(pop.latestProjection) };
+    const totals = {};
+    for (const [key, year] of Object.entries(years)) {
+      if (year == null) continue;
+      const row = file.series[key]?.years.find((y) => y.year === year && y.monthsReported === 12);
+      if (row) totals[key] = row.total;
+    }
+    if (Object.keys(totals).length) entry.totals = totals;
+    municipios.push(entry);
+  }
+  return { schema: "ciutatis.municipio-finance-index/2", retrievedAt, comparisonYears: years, municipios };
+}
+
 const withoutDates = (value) =>
   JSON.stringify(value, (key, v) => (key === "retrievedAt" ? undefined : v));
 
@@ -343,17 +391,11 @@ async function main() {
   if (files.size === 0) throw new Error("No municipio rows parsed; refusing to write empty data");
 
   await mkdir(outDir, { recursive: true });
-  const index = [];
   let changed = 0;
   for (const [geoId, file] of [...files.entries()].sort()) {
     if (await writeIfChanged(path.join(outDir, `${geoId.replace(":", "-")}.json`), file)) changed++;
-    index.push({ geoId, name: file.name, partidoCode: file.partidoCode });
   }
-  await writeIfChanged(
-    path.join(outDir, "index.json"),
-    { schema: "ciutatis.municipio-finance-index/1", retrievedAt, municipios: index },
-    (v) => JSON.stringify(v, null, 2),
-  );
+  await writeIfChanged(path.join(outDir, "index.json"), buildIndex(files, retrievedAt));
   console.log(`${files.size} municipios, ${changed} files changed in ${outDir}`);
 }
 

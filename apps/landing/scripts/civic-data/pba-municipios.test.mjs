@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
-import { aggregateSeries, buildMunicipioFiles, DEFAULT_MIN_MUNICIPIOS, geoIdForPartido, minMunicipios, parseCsv, parsePopulation, pickResourceUrl, writeIfChanged } from "./pba-municipios.mjs";
+import { aggregateSeries, buildIndex, buildMunicipioFiles, comparisonYear, DEFAULT_MIN_MUNICIPIOS, geoIdForPartido, minMunicipios, parseCsv, parsePopulation, pickResourceUrl, writeIfChanged } from "./pba-municipios.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // The fixtures hold a handful of municipios, not the province's 135.
@@ -73,6 +73,50 @@ test("builds one file per municipio carrying source, license and date", () => {
   assert.equal(tandil.series.transferencias.source.license, "CC BY 4.0");
   assert.equal(tandil.series.transferencias.source.retrievedAt, "2026-12-15");
   assert.equal(files.size, 2);
+});
+
+test("the index compares the latest year every municipio reports in full", () => {
+  const year = (y, months, total) => ({ year: y, monthsReported: months, total, byConcept: {} });
+  const files = new Map([
+    ["ar:060791", {
+      name: "Tandil", partidoCode: "06791",
+      series: { transferencias: { years: [year(2024, 12, 100), year(2025, 12, 200), year(2026, 7, 90)] } },
+      population: { census: [{ year: 2022, value: 145575 }], latestProjection: { year: 2025, value: 145893 } },
+    }],
+    ["ar:060007", {
+      name: "Adolfo Alsina", partidoCode: "06007",
+      series: { transferencias: { years: [year(2024, 12, 10), year(2025, 11, 20)] } },
+      population: { census: [{ year: 2022, value: 17000 }], latestProjection: null },
+    }],
+  ]);
+  // Two municipios: 2025 is full in only one of them, under the 90% needed.
+  assert.equal(comparisonYear(files, "transferencias"), 2024);
+  assert.equal(comparisonYear(files, "tributos"), null);
+  const index = buildIndex(files, "2026-12-15");
+  assert.deepEqual(index.comparisonYears, { transferencias: 2024, tributos: null });
+  assert.deepEqual(index.municipios.map((m) => m.geoId), ["ar:060007", "ar:060791"]);
+  const tandil = index.municipios[1];
+  assert.deepEqual(tandil.population, { year: 2025, value: 145893, projected: true });
+  assert.deepEqual(tandil.totals, { transferencias: 100 });
+  assert.deepEqual(index.municipios[0].population, { year: 2022, value: 17000, projected: false });
+});
+
+test("one late municipio doesn't hold back the comparison year", () => {
+  const year = (y, months) => ({ year: y, monthsReported: months, total: 1, byConcept: {} });
+  const files = new Map();
+  for (let i = 0; i < 20; i++) {
+    const years = i === 0 ? [year(2023, 12), year(2024, 7)] : [year(2024, 12), year(2025, 12)];
+    files.set(`ar:${i}`, { name: `M${i}`, partidoCode: String(i), series: { tributos: { years } } });
+  }
+  // 19 of 20 report 2025 in full (95%); the late one simply has no total for it.
+  assert.equal(comparisonYear(files, "tributos"), 2025);
+  const late = buildIndex(files, "2026-12-15").municipios.find((m) => m.geoId === "ar:0");
+  assert.equal(late.totals, undefined);
+});
+
+test("the index tolerates a population without census rows", () => {
+  const files = new Map([["ar:1", { name: "X", partidoCode: "1", series: {}, population: { latestProjection: null } }]]);
+  assert.equal(buildIndex(files, "2026-12-15").municipios[0].population, undefined);
 });
 
 test("the command line writes the files and the index", async (t) => {
