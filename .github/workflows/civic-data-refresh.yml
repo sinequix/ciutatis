@@ -28,7 +28,7 @@ jobs:
         with:
           node-version: 22
       - name: Test the data scripts
-        run: node --test apps/landing/scripts/civic-data/pba-municipios.test.mjs
+        run: node --test apps/landing/scripts/civic-data/pba-municipios.test.mjs apps/landing/scripts/civic-data/compare.test.mjs
       - name: Build the municipio files
         run: node apps/landing/scripts/civic-data/pba-municipios.mjs
       - name: Open a pull request with the changes

@@ -300,6 +300,46 @@ export function buildMunicipioFiles({ transferencias, tributos, poblacion = null
   return files;
 }
 
+// The latest year that every municipio in the series reports in full, so a
+// comparison never sets twelve months of one municipio against nine of another.
+export function comparisonYear(files, key) {
+  let common = null;
+  for (const file of files.values()) {
+    const years = file.series[key]?.years;
+    if (!years) continue;
+    const full = years.filter((y) => y.monthsReported === 12).map((y) => y.year);
+    const latest = full.length ? Math.max(...full) : null;
+    if (latest == null) return null;
+    common = common == null ? latest : Math.min(common, latest);
+  }
+  return common;
+}
+
+// One row per municipio for the comparison table: population and the totals
+// of the comparison year. Kept small so the site can load it on every page.
+export function buildIndex(files, retrievedAt) {
+  const years = {
+    transferencias: comparisonYear(files, "transferencias"),
+    tributos: comparisonYear(files, "tributos"),
+  };
+  const municipios = [];
+  for (const [geoId, file] of [...files.entries()].sort()) {
+    const entry = { geoId, name: file.name, partidoCode: file.partidoCode };
+    const pop = file.population;
+    const latestPop = pop?.latestProjection ?? pop?.census.at(-1) ?? null;
+    if (latestPop) entry.population = { year: latestPop.year, value: latestPop.value, projected: Boolean(pop.latestProjection) };
+    const totals = {};
+    for (const [key, year] of Object.entries(years)) {
+      if (year == null) continue;
+      const row = file.series[key]?.years.find((y) => y.year === year && y.monthsReported === 12);
+      if (row) totals[key] = row.total;
+    }
+    if (Object.keys(totals).length) entry.totals = totals;
+    municipios.push(entry);
+  }
+  return { schema: "ciutatis.municipio-finance-index/2", retrievedAt, comparisonYears: years, municipios };
+}
+
 const withoutDates = (value) =>
   JSON.stringify(value, (key, v) => (key === "retrievedAt" ? undefined : v));
 
@@ -343,17 +383,11 @@ async function main() {
   if (files.size === 0) throw new Error("No municipio rows parsed; refusing to write empty data");
 
   await mkdir(outDir, { recursive: true });
-  const index = [];
   let changed = 0;
   for (const [geoId, file] of [...files.entries()].sort()) {
     if (await writeIfChanged(path.join(outDir, `${geoId.replace(":", "-")}.json`), file)) changed++;
-    index.push({ geoId, name: file.name, partidoCode: file.partidoCode });
   }
-  await writeIfChanged(
-    path.join(outDir, "index.json"),
-    { schema: "ciutatis.municipio-finance-index/1", retrievedAt, municipios: index },
-    (v) => JSON.stringify(v, null, 2),
-  );
+  await writeIfChanged(path.join(outDir, "index.json"), buildIndex(files, retrievedAt), (v) => JSON.stringify(v, null, 2));
   console.log(`${files.size} municipios, ${changed} files changed in ${outDir}`);
 }
 

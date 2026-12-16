@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
-import { aggregateSeries, buildMunicipioFiles, DEFAULT_MIN_MUNICIPIOS, geoIdForPartido, minMunicipios, parseCsv, parsePopulation, pickResourceUrl, writeIfChanged } from "./pba-municipios.mjs";
+import { aggregateSeries, buildIndex, buildMunicipioFiles, comparisonYear, DEFAULT_MIN_MUNICIPIOS, geoIdForPartido, minMunicipios, parseCsv, parsePopulation, pickResourceUrl, writeIfChanged } from "./pba-municipios.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // The fixtures hold a handful of municipios, not the province's 135.
@@ -73,6 +73,31 @@ test("builds one file per municipio carrying source, license and date", () => {
   assert.equal(tandil.series.transferencias.source.license, "CC BY 4.0");
   assert.equal(tandil.series.transferencias.source.retrievedAt, "2026-12-15");
   assert.equal(files.size, 2);
+});
+
+test("the index compares the latest year every municipio reports in full", () => {
+  const year = (y, months, total) => ({ year: y, monthsReported: months, total, byConcept: {} });
+  const files = new Map([
+    ["ar:060791", {
+      name: "Tandil", partidoCode: "06791",
+      series: { transferencias: { years: [year(2024, 12, 100), year(2025, 12, 200), year(2026, 7, 90)] } },
+      population: { census: [{ year: 2022, value: 145575 }], latestProjection: { year: 2025, value: 145893 } },
+    }],
+    ["ar:060007", {
+      name: "Adolfo Alsina", partidoCode: "06007",
+      series: { transferencias: { years: [year(2024, 12, 10), year(2025, 11, 20)] } },
+      population: { census: [{ year: 2022, value: 17000 }], latestProjection: null },
+    }],
+  ]);
+  assert.equal(comparisonYear(files, "transferencias"), 2024);
+  assert.equal(comparisonYear(files, "tributos"), null);
+  const index = buildIndex(files, "2026-12-15");
+  assert.deepEqual(index.comparisonYears, { transferencias: 2024, tributos: null });
+  assert.deepEqual(index.municipios.map((m) => m.geoId), ["ar:060007", "ar:060791"]);
+  const tandil = index.municipios[1];
+  assert.deepEqual(tandil.population, { year: 2025, value: 145893, projected: true });
+  assert.deepEqual(tandil.totals, { transferencias: 100 });
+  assert.deepEqual(index.municipios[0].population, { year: 2022, value: 17000, projected: false });
 });
 
 test("the command line writes the files and the index", async (t) => {
