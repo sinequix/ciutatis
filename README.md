@@ -32,18 +32,20 @@ All source data is published under CC BY 4.0 and credited on each municipality p
 
 `apps/landing/scripts/civic-data/pba-municipios.mjs` downloads the official
 CSVs, checks them, and writes one JSON file per municipality plus an index to
-`apps/landing/public/data/municipios/`. A scheduled GitHub Action tests the
-script and runs the refresh every Monday.
+`apps/landing/public/data/municipios/`. Every Monday a GitHub Action tests the
+script, downloads the latest data and, when the numbers change, opens a pull
+request for review. Nothing reaches the site until that pull request is merged
+and the site is deployed.
 
 ```sh
+pnpm install                          # from the repository root
 cd apps/landing
-pnpm install
 pnpm run test:civic-data              # data script tests
 node scripts/civic-data/pba-municipios.mjs   # refresh the data
 pnpm dev                              # local site on http://localhost:3000
 ```
 
-Requires Node 22.18 or newer.
+The repository asks for Node 24.11 or newer. The data scripts alone also run on Node 22.18 or newer.
 
 ## Repository layout
 
@@ -51,7 +53,7 @@ Requires Node 22.18 or newer.
 | --- | --- |
 | `apps/landing` | The public site at ciutatis.com (Next.js on Cloudflare) |
 | `apps/landing/scripts/civic-data` | Data download and validation scripts |
-| `workers/` | API and edge workers |
+| `workers/` | Cloudflare Workers behind the site: API, dispatcher, status and tenant runtime |
 | `server/`, `ui/` | Internal operations panel, inherited from Paperclip |
 
 ## Roadmap
