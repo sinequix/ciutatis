@@ -56,6 +56,20 @@ const RESOURCES = {
 const CENSUS_YEARS = [2010, 2022];
 
 const RECENT_MONTHS = 13;
+// The province has 135 municipios. Fewer in a series means part of its rows
+// stopped parsing, and a partial dataset would look complete on the site.
+export const DEFAULT_MIN_MUNICIPIOS = 130;
+
+// An unset or empty variable means the default. Anything else must be a whole
+// number above zero, so a typo can't switch the guard off (0 or NaN would).
+export function minMunicipios(raw = process.env.CIVIC_DATA_MIN_MUNICIPIOS) {
+  if (raw == null || String(raw).trim() === "") return DEFAULT_MIN_MUNICIPIOS;
+  const value = Number(String(raw).trim());
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new Error(`CIVIC_DATA_MIN_MUNICIPIOS must be a whole number above zero, got "${raw}"`);
+  }
+  return value;
+}
 
 // INDEC partido code (06791) -> Ciutatis geo municipio id (ar:060791).
 export function geoIdForPartido(code) {
@@ -115,8 +129,8 @@ function toNumber(value) {
 const round2 = (n) => Math.round(n * 100) / 100;
 // The province names the municipio columns differently from one series to
 // the next (municipio_id / id_municipio, municipio_nombre / nombre_municipio).
-const municipioCode = (row) => row.municipio_id ?? row.id_municipio ?? "";
-const municipioName = (row) => row.municipio_nombre ?? row.nombre_municipio ?? "";
+const municipioCode = (row) => row.municipio_id || row.id_municipio || "";
+const municipioName = (row) => row.municipio_nombre || row.nombre_municipio || "";
 const monthKey = (year, month) => `${year}-${String(month).padStart(2, "0")}`;
 
 // Folds the monthly rows of one series into per-municipio yearly totals by
@@ -320,8 +334,10 @@ async function main() {
   const poblacion = parsePopulation(parseCsv(await loadText(sourceOf("poblacion"))));
   // A series that parses to nothing means its format changed: stop rather
   // than publish pages with a section silently missing.
+  const minimum = minMunicipios();
   for (const [key, size] of [["transferencias", transferencias.byMunicipio.size], ["tributos", tributos.byMunicipio.size], ["poblacion", poblacion.size]]) {
     if (size === 0) throw new Error(`The ${key} series parsed no municipio rows; check its columns`);
+    if (size < minimum) throw new Error(`The ${key} series has only ${size} municipios (expected at least ${minimum}); check its rows`);
   }
   const files = buildMunicipioFiles({ transferencias, tributos, poblacion, retrievedAt, urls });
   if (files.size === 0) throw new Error("No municipio rows parsed; refusing to write empty data");
