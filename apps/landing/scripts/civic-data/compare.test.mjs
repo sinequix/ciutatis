@@ -1,3 +1,5 @@
+// Imports the site's TypeScript helpers directly, which needs Node 22.18 or
+// newer (type stripping without a flag).
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -42,4 +44,11 @@ test("exports one CSV row per series, year and concept, quoting commas", () => {
       'ar:060791,Tandil,transferencias,2025,12,"Fondo, especial",1\n' +
       "ar:060791,Tandil,transferencias,2025,12,Coparticipación Bruta,2\n",
   );
+});
+
+test("CSV text that looks like a formula is kept as text", () => {
+  const csv = annualCsv("x", "=Evil", {
+    tributos: { years: [{ year: 2024, monthsReported: 12, total: -5, byConcept: { "+Concepto": -5 } }] },
+  });
+  assert.equal(csv.split("\n")[1], "x,'=Evil,tributos,2024,12,'+Concepto,-5");
 });

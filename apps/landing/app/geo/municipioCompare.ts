@@ -66,8 +66,11 @@ interface CsvYear {
   byConcept: Record<string, number>;
 }
 
+// Text that starts like a formula gets a leading apostrophe so spreadsheets
+// show it as text. Numbers are left alone (negative amounts are real data).
 const csvCell = (value: string | number) => {
-  const text = String(value);
+  let text = String(value);
+  if (typeof value === "string" && /^[=+\-@\t\r]/.test(text)) text = `'${text}`;
   return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 };
 

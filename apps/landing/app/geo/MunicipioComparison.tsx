@@ -22,8 +22,8 @@ const INDEX_PATH = "/data/municipios/index.json";
 const copy = {
   en: {
     title: "Compared with the rest of the Province",
-    intro: (count: number) =>
-      `How it compares with the other ${count - 1} municipios of Buenos Aires, per inhabitant. Each series uses the latest year every municipio reports in full.`,
+    intro:
+      "How it compares with the other municipios of Buenos Aires, per inhabitant. Each series uses the latest year that nearly every municipio reports in full.",
     perCapita: (label: string, year: number) => `${label} per inhabitant, ${year}`,
     rank: (rank: number, of: number) => `#${rank} of ${of}, from most to least`,
     median: (value: string) => `Provincial median: ${value}`,
@@ -33,13 +33,16 @@ const copy = {
     perHead: "per inhabitant",
     populationPlain: "Population",
     note: "Per-inhabitant figures divide by the latest population figure available. Amounts in current pesos.",
+    taxesNote:
+      "Decentralized provincial taxes vary widely between municipios, depending on which taxes each one collects; rural property tax, for example, weighs little where there is little farmland.",
+    pick: "Choose a municipio",
     transferencias: "Provincial transfers",
     tributos: "Provincial taxes",
   },
   es: {
     title: "Frente al resto de la Provincia",
-    intro: (count: number) =>
-      `Cómo se compara con los otros ${count - 1} municipios bonaerenses, por habitante. Cada serie usa el último año que todos los municipios informan completo.`,
+    intro:
+      "Cómo se compara con los demás municipios bonaerenses, por habitante. Cada serie usa el último año que casi todos los municipios informan completo.",
     perCapita: (label: string, year: number) => `${label} por habitante, ${year}`,
     rank: (rank: number, of: number) => `Puesto ${rank} de ${of}, de mayor a menor`,
     median: (value: string) => `Mediana provincial: ${value}`,
@@ -49,6 +52,9 @@ const copy = {
     perHead: "por habitante",
     populationPlain: "Población",
     note: "Los valores por habitante dividen por el último dato de población disponible. Montos en pesos corrientes.",
+    taxesNote:
+      "Los tributos provinciales descentralizados varían mucho de un municipio a otro según qué impuestos cobra cada uno; por ejemplo, el inmobiliario rural pesa poco donde hay poco campo.",
+    pick: "Elegí un municipio",
     transferencias: "Transferencias provinciales",
     tributos: "Tributos provinciales",
   },
@@ -116,7 +122,7 @@ export default function MunicipioComparison({ locale, geoId }: { locale: Locale;
         <Scale className="h-4 w-4 text-[var(--accent)]" />
         {t.title}
       </h3>
-      <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[var(--muted-strong)]">{t.intro(index.municipios.length)}</p>
+      <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[var(--muted-strong)]">{t.intro}</p>
 
       <dl className="mt-4 grid gap-4 sm:grid-cols-2">
         {keys.map((key) => {
@@ -139,6 +145,7 @@ export default function MunicipioComparison({ locale, geoId }: { locale: Locale;
           onChange={(event) => setOtherId(event.target.value || null)}
           className="rounded-lg border border-[var(--border)] bg-white px-3 py-1.5 text-[var(--ink)]"
         >
+          <option value="">{t.pick}</option>
           {options.map((m) => (
             <option key={m.geoId} value={m.geoId}>
               {m.name}
@@ -167,7 +174,10 @@ export default function MunicipioComparison({ locale, geoId }: { locale: Locale;
           </tbody>
         </table>
       </div>
-      <p className="mt-3 text-xs leading-relaxed text-[var(--muted)]">{t.note}</p>
+      <p className="mt-3 text-xs leading-relaxed text-[var(--muted)]">
+        {t.note}
+        {keys.includes("tributos") ? ` ${t.taxesNote}` : ""}
+      </p>
     </div>
   );
 }

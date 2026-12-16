@@ -300,23 +300,31 @@ export function buildMunicipioFiles({ transferencias, tributos, poblacion = null
   return files;
 }
 
-// The latest year that every municipio in the series reports in full, so a
-// comparison never sets twelve months of one municipio against nine of another.
+// The latest year that nearly every municipio reports in full (90% or more),
+// so a comparison never sets twelve months of one municipio against nine of
+// another, and one late municipio doesn't hold the whole Province back.
+export const COMPARISON_COVERAGE = 0.9;
+
 export function comparisonYear(files, key) {
-  let common = null;
+  const fullByYear = new Map();
+  let withSeries = 0;
   for (const file of files.values()) {
     const years = file.series[key]?.years;
     if (!years) continue;
-    const full = years.filter((y) => y.monthsReported === 12).map((y) => y.year);
-    const latest = full.length ? Math.max(...full) : null;
-    if (latest == null) return null;
-    common = common == null ? latest : Math.min(common, latest);
+    withSeries++;
+    for (const y of years) {
+      if (y.monthsReported === 12) fullByYear.set(y.year, (fullByYear.get(y.year) ?? 0) + 1);
+    }
   }
-  return common;
+  if (withSeries === 0) return null;
+  const needed = Math.ceil(withSeries * COMPARISON_COVERAGE);
+  const eligible = [...fullByYear].filter(([, count]) => count >= needed).map(([year]) => year);
+  return eligible.length ? Math.max(...eligible) : null;
 }
 
 // One row per municipio for the comparison table: population and the totals
-// of the comparison year. Kept small so the site can load it on every page.
+// of the comparison year. Written without indentation, since every municipio
+// page loads it.
 export function buildIndex(files, retrievedAt) {
   const years = {
     transferencias: comparisonYear(files, "transferencias"),
@@ -326,7 +334,7 @@ export function buildIndex(files, retrievedAt) {
   for (const [geoId, file] of [...files.entries()].sort()) {
     const entry = { geoId, name: file.name, partidoCode: file.partidoCode };
     const pop = file.population;
-    const latestPop = pop?.latestProjection ?? pop?.census.at(-1) ?? null;
+    const latestPop = pop?.latestProjection ?? pop?.census?.at(-1) ?? null;
     if (latestPop) entry.population = { year: latestPop.year, value: latestPop.value, projected: Boolean(pop.latestProjection) };
     const totals = {};
     for (const [key, year] of Object.entries(years)) {
@@ -387,7 +395,7 @@ async function main() {
   for (const [geoId, file] of [...files.entries()].sort()) {
     if (await writeIfChanged(path.join(outDir, `${geoId.replace(":", "-")}.json`), file)) changed++;
   }
-  await writeIfChanged(path.join(outDir, "index.json"), buildIndex(files, retrievedAt), (v) => JSON.stringify(v, null, 2));
+  await writeIfChanged(path.join(outDir, "index.json"), buildIndex(files, retrievedAt));
   console.log(`${files.size} municipios, ${changed} files changed in ${outDir}`);
 }
 
