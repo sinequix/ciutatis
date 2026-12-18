@@ -3,7 +3,7 @@ export { BRIDGE_ALTERNATE_IDS, BRIDGE_SUBTRACT_IDS, DEFINITIONS, DOCUMENTS, FLOW
 export { fxShockOnPesoStock, purchaseVersusStock, purchasesOff, rebaseRealExchangeRate, reservesBridge, retailWholesaleGap } from "./derive.js";
 export { DEFAULT_VIEW, allowRequest, guide, viewFromUnknown } from "./guide.js";
 export { parseBcraDetail, parseBcraFx, parseBondCsv, parseDatosGobAr, parseImfGrowth, parseWorldBankGrowth } from "./parse.js";
-export { MemoryStore, loadSnapshot } from "./store.js";
+export { MemoryStore, classifyObservation, loadSnapshot } from "./store.js";
 export type {
   BridgeStep,
   Citation,

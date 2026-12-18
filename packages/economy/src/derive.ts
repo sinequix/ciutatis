@@ -9,6 +9,9 @@ const PURCHASE_ID = "bcra.monetarias.78";
 
 async function points(store: EconomyStore, seriesIds: string[], from?: string, to?: string): Promise<Observation[]> {
   const page = await store.observations({ seriesIds, from, to, vintage: "latest", limit: 5000 });
+  if (page.truncated) {
+    throw new EconomyInputError("observation page truncated; refusing a partial result");
+  }
   return page.observations;
 }
 
@@ -34,7 +37,7 @@ export async function reservesBridge(store: EconomyStore, date: string): Promise
   for (const id of BRIDGE_SUBTRACT_IDS) {
     const row = at(rows, id, period);
     const value = row?.value ?? null;
-    const used = value != null && value !== 0;
+    const used = value != null && value > 0;
     if (used) subtracted += value;
     steps.push({
       id,
@@ -43,7 +46,7 @@ export async function reservesBridge(store: EconomyStore, date: string): Promise
       value,
       note: used
         ? "Subtracted in this waterfall because the BCRA publishes it as its own stock line. This is not an official net-reserves definition."
-        : "Not subtracted. The value is missing or zero on this date.",
+        : "Not subtracted. The value is missing, zero, or negative on this date.",
     });
   }
   steps.push({
@@ -76,9 +79,12 @@ export async function purchaseVersusStock(
 ): Promise<{ flows: Array<{ id: string; title: string; sum: number }>; stockChange: number | null; residual: number | null }> {
   const start = parseIsoDate(from, "from");
   const end = parseIsoDate(to, "to");
+  if (start > end) throw new EconomyInputError("from must be on or before to");
   const rows = await points(store, [GROSS_ID, ...FLOW_SERIES_IDS], start, end);
   const flows = FLOW_SERIES_IDS.map((id) => {
-    const sum = rows.filter((row) => row.seriesId === id).reduce((total, row) => total + row.value, 0);
+    const sum = rows
+      .filter((row) => row.seriesId === id && row.period > start)
+      .reduce((total, row) => total + row.value, 0);
     return { id, title: seriesById(id)?.title ?? id, sum };
   });
   const stock = rows.filter((row) => row.seriesId === GROSS_ID).sort((a, b) => a.period.localeCompare(b.period));

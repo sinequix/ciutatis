@@ -21,6 +21,12 @@ const GROUP_SERIES: Record<ViewState["group"], string[]> = {
   activity: ["sspm.143.3_NO_PR_2004_A_31", "imf.NGDP_RPCH.ARG", "wb.NY.GDP.MKTP.KD.ZG.ARG"],
 };
 
+const WORD_EDGE = String.raw`[\p{L}\p{N}_]`;
+
+function hasWord(text: string, pattern: string): boolean {
+  return new RegExp(`(?<!${WORD_EDGE})(?:${pattern})(?!${WORD_EDGE})`, "iu").test(text);
+}
+
 export function allowRequest(hits: number[], now: number, limit: number, windowMs: number): { ok: boolean; hits: number[] } {
   const fresh = hits.filter((stamp) => now - stamp < windowMs);
   if (fresh.length >= limit) return { ok: false, hits: fresh };
@@ -37,20 +43,20 @@ export async function guide(store: EconomyStore, message: string, view: ViewStat
   let simulation: SimulationResult | null = null;
   const lower = textIn.toLowerCase();
 
-  if (/reserva|bruta|neta/.test(lower)) {
+  if (hasWord(lower, "reservas?|brutas?|netas?")) {
     next.group = "reserves";
     next.seriesIds = GROUP_SERIES.reserves;
-  } else if (/tipo de cambio|dólar|dolar|tcr|mayorista|minorista/.test(lower)) {
+  } else if (hasWord(lower, "tipo de cambio|dólares?|dolares?|tcr|mayorista|minorista")) {
     next.group = "fx";
     next.seriesIds = GROUP_SERIES.fx;
-  } else if (/fiscal|primario|financiero|interes/.test(lower)) {
+  } else if (hasWord(lower, "fiscal|primario|financiero|intereses?")) {
     next.group = "fiscal";
     next.seriesIds = GROUP_SERIES.fiscal;
-  } else if (/deuda|yield|curva|bono/.test(lower)) {
+  } else if (hasWord(lower, "deuda|yield|curva|bonos?")) {
     next.group = "debt";
     const debt = await store.listSeries("debt");
     next.seriesIds = debt.filter((series) => series.id.endsWith(".yield")).slice(0, 8).map((series) => series.id);
-  } else if (/actividad|emae|pib|crecimiento/.test(lower)) {
+  } else if (hasWord(lower, "actividad|emae|pib|crecimiento")) {
     next.group = "activity";
     next.seriesIds = GROUP_SERIES.activity;
   }
@@ -63,7 +69,7 @@ export async function guide(store: EconomyStore, message: string, view: ViewStat
     simulation = await rebaseRealExchangeRate(store, next.baseYear);
   }
 
-  const purchases = /compra/.test(lower) && /cero|apag|sin /.test(lower);
+  const purchases = hasWord(lower, "compras?") && /cero|apag|sin /.test(lower);
   const purchaseDate = /(\d{4}-\d{2}-\d{2})/.exec(textIn);
   if (purchases && purchaseDate?.[1]) {
     next.group = "reserves";
@@ -76,7 +82,7 @@ export async function guide(store: EconomyStore, message: string, view: ViewStat
   if (shock) {
     const pct = /(-?\d+(?:[.,]\d+)?)\s*%/.exec(textIn);
     const stock = /(?:stock|pesos)\s+(\d+(?:\.\d+)?)/i.exec(textIn);
-    const fxMatch = /(?:a|en)\s+(\d+(?:\.\d+)?)/i.exec(textIn);
+    const fxMatch = /(?<![\p{L}\p{N}_])(?:a|en)(?![\p{L}\p{N}_])\s+(\d+(?:\.\d+)?)/iu.exec(textIn);
     if (pct && stock && fxMatch) {
       next.group = "fx";
       next.fxShockPct = Number(pct[1]?.replace(",", "."));
@@ -93,6 +99,9 @@ export async function guide(store: EconomyStore, message: string, view: ViewStat
 async function citationsFor(store: EconomyStore, seriesIds: string[]): Promise<Citation[]> {
   if (seriesIds.length === 0) return [];
   const page = await store.observations({ seriesIds, vintage: "latest", limit: 5000 });
+  if (page.truncated) {
+    throw new EconomyInputError("observation page truncated; refusing a partial result");
+  }
   const series = await store.listSeries();
   const byId = new Map(series.map((item) => [item.id, item]));
   const latest = new Map<string, (typeof page.observations)[number]>();

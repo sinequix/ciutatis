@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
 import { PUBLISHED_SERIES } from "./catalog.js";
-import { fxShockOnPesoStock, purchasesOff, rebaseRealExchangeRate, reservesBridge } from "./derive.js";
+import { fxShockOnPesoStock, purchaseVersusStock, purchasesOff, rebaseRealExchangeRate, reservesBridge } from "./derive.js";
 import { allowRequest, guide } from "./guide.js";
 import { parseBcraDetail, parseBcraFx, parseBondCsv, parseDatosGobAr, parseImfGrowth, parseWorldBankGrowth } from "./parse.js";
 import { MemoryStore } from "./store.js";
-import { EconomyInputError, parseSeriesIds, tokensMatch } from "./validate.js";
+import { EconomyInputError, isSeriesId, parseSeriesIds, tokensMatch } from "./validate.js";
 
 const VINTAGE = "2026-12-18";
 
@@ -105,6 +106,36 @@ describe("store", () => {
       vintage: "2026-12-01",
     });
     assert.equal(older.observations[0]?.value, 29000);
+    const repeatedVintage = await store.upsertObservations([
+      { seriesId: "bcra.monetarias.1", period: "2024-06-05", vintage: "2026-12-19", value: 30000 },
+    ]);
+    assert.equal(repeatedVintage.unchanged, 1);
+    assert.equal(repeatedVintage.inserted, 0);
+    const notStored = await store.observations({
+      seriesIds: ["bcra.monetarias.1"],
+      from: "2024-06-05",
+      to: "2024-06-05",
+      vintage: "2026-12-19",
+    });
+    assert.equal(notStored.observations.length, 0);
+  });
+
+  it("accepts every published id and every snapshot id", () => {
+    const snapshot = JSON.parse(
+      readFileSync(new URL("../snapshots/phase1.json", import.meta.url), "utf8"),
+    ) as { series: Array<{ id: string }>; observations: Array<{ seriesId: string }> };
+    const ids = new Set<string>([
+      ...PUBLISHED_SERIES.map((series) => series.id),
+      ...snapshot.series.map((series) => series.id),
+      ...snapshot.observations.map((row) => row.seriesId),
+    ]);
+    assert.ok(ids.has("bcra.cambiarias.USD"));
+    assert.ok(ids.has("imf.NGDP_RPCH.ARG"));
+    assert.ok(ids.has("wb.NY.GDP.MKTP.KD.ZG.ARG"));
+    for (const id of ids) {
+      assert.equal(isSeriesId(id), true, id);
+      assert.doesNotThrow(() => parseSeriesIds(id));
+    }
   });
 });
 
@@ -127,6 +158,28 @@ describe("definitions", () => {
     assert.equal(await store.countSeries(), before);
     const point = result.series[0]?.points.find((item) => item.period === "2024-06-05");
     assert.equal(point?.value, 90);
+  });
+
+  it("leaves the opening day's purchase inside the stock", async () => {
+    const result = await purchaseVersusStock(await seeded(), "2024-06-04", "2024-06-05");
+    const purchase = result.flows.find((flow) => flow.id === "bcra.monetarias.78");
+    assert.equal(purchase?.sum, 48);
+    assert.equal(result.stockChange, 29368 - 29289);
+    await assert.rejects(
+      async () => purchaseVersusStock(await seeded(), "2024-06-05", "2024-06-03"),
+      EconomyInputError,
+    );
+  });
+
+  it("refuses a truncated observation page", async () => {
+    const store = await seeded();
+    const original = store.observations.bind(store);
+    store.observations = async (query) => {
+      const page = await original(query);
+      return { ...page, truncated: true };
+    };
+    await assert.rejects(() => reservesBridge(store, "2024-06-05"), EconomyInputError);
+    await assert.rejects(() => guide(store, "por qué las reservas netas"), EconomyInputError);
   });
 
   it("turns purchases off only by the published purchase flow", async () => {
@@ -164,6 +217,14 @@ describe("guide", () => {
   it("simulates a shock only with a stock and a rate", async () => {
     const reply = await guide(await seeded(), "si el tipo de cambio sube 10% con stock pesos 1000000 a 1000");
     assert.equal(reply.simulation?.kind, "fx-shock-debt");
+  });
+
+  it("does not match reserve or rate words inside other words", async () => {
+    const store = await seeded();
+    const kept = await guide(store, "planeta interna", { group: "activity", seriesIds: ["imf.NGDP_RPCH.ARG"] });
+    assert.equal(kept.view.group, "activity");
+    const noRate = await guide(store, "si el tipo de cambio sube 10% con stock pesos 1000000 para 1000");
+    assert.equal(noRate.simulation, null);
   });
 });
 

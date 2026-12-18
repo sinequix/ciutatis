@@ -32,8 +32,10 @@ queue = "ciutatis-economy-ingest"
 queue = "ciutatis-economy-ingest"
 max_batch_size = 4
 
-[triggers]
-crons = ["0 11 * * *"]
+# No cron until ingest is approved. A schedule whose handler returns
+# immediately would still register a no-op trigger.
+# [triggers]
+# crons = ["0 11 * * *"]
 
 [[durable_objects.bindings]]
 name = "ECONOMY_GUIDE"

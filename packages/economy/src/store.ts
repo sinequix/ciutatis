@@ -1,32 +1,60 @@
 import { MAX_OBSERVATIONS, type EconomyStore, type Observation, type ObservationPage, type ObservationQuery, type SeriesMeta, type UpsertCounts } from "./types.js";
+import { EconomyInputError, isSeriesId } from "./validate.js";
 
 function keyOf(row: Pick<Observation, "seriesId" | "period" | "vintage">): string {
   return `${row.seriesId}|${row.period}|${row.vintage}`;
 }
 
+function periodKey(row: Pick<Observation, "seriesId" | "period">): string {
+  return `${row.seriesId}|${row.period}`;
+}
+
+/**
+ * A new vintage is stored only when its value differs from the latest vintage
+ * of that period. A daily run that repeats the same number does not write.
+ */
+export function classifyObservation(
+  latest: Observation | undefined,
+  incoming: Observation,
+): "insert" | "update" | "unchanged" {
+  if (!latest) return "insert";
+  if (latest.vintage === incoming.vintage) {
+    return latest.value === incoming.value ? "unchanged" : "update";
+  }
+  if (incoming.value === latest.value) return "unchanged";
+  return "insert";
+}
+
 export class MemoryStore implements EconomyStore {
   private readonly series = new Map<string, SeriesMeta>();
   private readonly rows = new Map<string, Observation>();
+  private readonly latestByPeriod = new Map<string, Observation>();
 
   async upsertSeries(series: SeriesMeta[]): Promise<void> {
-    for (const item of series) this.series.set(item.id, item);
+    for (const item of series) {
+      if (!isSeriesId(item.id)) throw new EconomyInputError(`invalid series id: ${item.id}`);
+      this.series.set(item.id, item);
+    }
   }
 
   async upsertObservations(rows: Observation[]): Promise<UpsertCounts> {
     const counts: UpsertCounts = { inserted: 0, updated: 0, unchanged: 0 };
     for (const row of rows) {
-      if (!Number.isFinite(row.value)) continue;
-      const key = keyOf(row);
-      const previous = this.rows.get(key);
-      if (!previous) {
-        this.rows.set(key, row);
-        counts.inserted += 1;
-      } else if (previous.value === row.value) {
+      if (!isSeriesId(row.seriesId)) throw new EconomyInputError(`invalid series id: ${row.seriesId}`);
+      if (!Number.isFinite(row.value)) throw new EconomyInputError("observation value must be finite");
+      const key = periodKey(row);
+      const latest = this.latestByPeriod.get(key);
+      const action = classifyObservation(latest, row);
+      if (action === "unchanged") {
         counts.unchanged += 1;
-      } else {
-        this.rows.set(key, row);
-        counts.updated += 1;
+        continue;
       }
+      this.rows.set(keyOf(row), row);
+      if (action === "update" || !latest || row.vintage >= latest.vintage) {
+        this.latestByPeriod.set(key, row);
+      }
+      if (action === "update") counts.updated += 1;
+      else counts.inserted += 1;
     }
     return counts;
   }
@@ -68,7 +96,7 @@ export class MemoryStore implements EconomyStore {
 export function latestVintage(rows: Observation[]): Observation[] {
   const best = new Map<string, Observation>();
   for (const row of rows) {
-    const key = `${row.seriesId}|${row.period}`;
+    const key = periodKey(row);
     const previous = best.get(key);
     if (!previous || row.vintage > previous.vintage) best.set(key, row);
   }

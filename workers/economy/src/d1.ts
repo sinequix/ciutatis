@@ -1,5 +1,6 @@
 import {
   EconomyInputError,
+  classifyObservation,
   isSeriesId,
   type EconomyStore,
   type Observation,
@@ -8,6 +9,8 @@ import {
   type SeriesMeta,
   type UpsertCounts,
 } from "@ciutatis/economy";
+
+const WRITE_CHUNK = 40;
 
 function requireIds(ids: string[]): void {
   if (ids.length === 0 || ids.length > 12) throw new EconomyInputError("at most 12 series ids");
@@ -41,7 +44,9 @@ export class D1EconomyStore implements EconomyStore {
   async upsertSeries(series: SeriesMeta[]): Promise<void> {
     for (const item of series) {
       if (!isSeriesId(item.id)) throw new EconomyInputError(`invalid series id: ${item.id}`);
-      await this.db
+    }
+    const statements = series.map((item) =>
+      this.db
         .prepare(
           `INSERT INTO economy_series (
              id, source_id, source_key, title, unit, frequency, formula, methodology,
@@ -77,38 +82,91 @@ export class D1EconomyStore implements EconomyStore {
           item.publisher,
           item.termsUrl,
           item.datasetUrl,
-        )
-        .run();
+        ),
+    );
+    for (let offset = 0; offset < statements.length; offset += WRITE_CHUNK) {
+      const chunk = statements.slice(offset, offset + WRITE_CHUNK);
+      if (chunk.length > 0) await this.db.batch(chunk);
     }
   }
 
   async upsertObservations(rows: Observation[]): Promise<UpsertCounts> {
     const counts: UpsertCounts = { inserted: 0, updated: 0, unchanged: 0 };
     for (const row of rows) {
-      if (!isSeriesId(row.seriesId) || !Number.isFinite(row.value)) continue;
-      const existing = await this.db
-        .prepare("SELECT value FROM economy_observations WHERE series_id = ?1 AND period = ?2 AND vintage = ?3")
-        .bind(row.seriesId, row.period, row.vintage)
-        .first<{ value: number }>();
-      if (!existing) {
-        await this.db
-          .prepare("INSERT INTO economy_observations (series_id, period, vintage, value) VALUES (?1, ?2, ?3, ?4)")
-          .bind(row.seriesId, row.period, row.vintage, row.value)
-          .run();
-        counts.inserted += 1;
-      } else if (existing.value === row.value) {
-        counts.unchanged += 1;
-      } else {
-        await this.db
-          .prepare(
-            "UPDATE economy_observations SET value = ?1 WHERE series_id = ?2 AND period = ?3 AND vintage = ?4",
-          )
-          .bind(row.value, row.seriesId, row.period, row.vintage)
-          .run();
-        counts.updated += 1;
+      if (!isSeriesId(row.seriesId)) throw new EconomyInputError(`invalid series id: ${row.seriesId}`);
+      if (!Number.isFinite(row.value)) throw new EconomyInputError("observation value must be finite");
+    }
+    for (let offset = 0; offset < rows.length; offset += WRITE_CHUNK) {
+      const chunk = rows.slice(offset, offset + WRITE_CHUNK);
+      const latest = await this.latestByPeriod(chunk);
+      const writes: D1PreparedStatement[] = [];
+      for (const row of chunk) {
+        const key = `${row.seriesId}|${row.period}`;
+        const current = latest.get(key);
+        const action = classifyObservation(current, row);
+        if (action === "unchanged") {
+          counts.unchanged += 1;
+          continue;
+        }
+        if (action === "update") {
+          writes.push(
+            this.db
+              .prepare(
+                "UPDATE economy_observations SET value = ?1 WHERE series_id = ?2 AND period = ?3 AND vintage = ?4",
+              )
+              .bind(row.value, row.seriesId, row.period, row.vintage),
+          );
+          latest.set(key, row);
+        } else {
+          writes.push(
+            this.db
+              .prepare("INSERT INTO economy_observations (series_id, period, vintage, value) VALUES (?1, ?2, ?3, ?4)")
+              .bind(row.seriesId, row.period, row.vintage, row.value),
+          );
+          if (!current || row.vintage > current.vintage) latest.set(key, row);
+        }
+        if (action === "update") counts.updated += 1;
+        else counts.inserted += 1;
       }
+      if (writes.length > 0) await this.db.batch(writes);
     }
     return counts;
+  }
+
+  private async latestByPeriod(rows: Observation[]): Promise<Map<string, Observation>> {
+    const pairs = new Map<string, Observation>();
+    for (const row of rows) pairs.set(`${row.seriesId}|${row.period}`, row);
+    const unique = [...pairs.values()];
+    const args: string[] = [];
+    const tuples = unique.map((row) => {
+      args.push(row.seriesId, row.period);
+      return `(?${args.length - 1}, ?${args.length})`;
+    });
+    const sql = `SELECT o.series_id AS series_id, o.period AS period, o.vintage AS vintage, o.value AS value
+      FROM economy_observations o
+      INNER JOIN (
+        SELECT series_id, period, MAX(vintage) AS vintage
+        FROM economy_observations
+        WHERE (series_id, period) IN (${tuples.join(", ")})
+        GROUP BY series_id, period
+      ) latest
+        ON o.series_id = latest.series_id
+       AND o.period = latest.period
+       AND o.vintage = latest.vintage`;
+    const result = await this.db
+      .prepare(sql)
+      .bind(...args)
+      .all<{ series_id: string; period: string; vintage: string; value: number }>();
+    const latest = new Map<string, Observation>();
+    for (const row of result.results ?? []) {
+      latest.set(`${row.series_id}|${row.period}`, {
+        seriesId: row.series_id,
+        period: row.period,
+        vintage: row.vintage,
+        value: row.value,
+      });
+    }
+    return latest;
   }
 
   async listSeries(group?: SeriesMeta["group"]): Promise<SeriesMeta[]> {

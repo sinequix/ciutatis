@@ -1,12 +1,10 @@
 import {
   DOCUMENTS,
   EconomyInputError,
-  MAX_GUIDE_CHARS,
   RATE_LIMIT,
   RATE_WINDOW_MS,
   allowRequest,
   definitionsFor,
-  guide,
   parseGroup,
   parseIsoDate,
   parseLimit,
@@ -15,13 +13,12 @@ import {
   purchaseVersusStock,
   reservesBridge,
   tokensMatch,
-  viewFromUnknown,
   type EconomyStore,
 } from "@ciutatis/economy";
-import { getAgentByName } from "agents";
 import { Hono } from "hono";
 
 import type { EconomyGuide } from "./agent.js";
+import { guideResponse } from "./guide-http.js";
 
 export interface EconomyEnv {
   DB: D1Database;
@@ -31,6 +28,24 @@ export interface EconomyEnv {
 }
 
 const hitsByKey = new Map<string, number[]>();
+const MAX_RATE_KEYS = 1024;
+
+function clientAddress(header: string | undefined): string {
+  const value = header?.trim() ?? "";
+  if (value.length === 0 || value.length > 64) return "missing-ip";
+  return value;
+}
+
+function rememberHits(key: string, hits: number[]): void {
+  hitsByKey.delete(key);
+  if (hits.length === 0) return;
+  hitsByKey.set(key, hits);
+  while (hitsByKey.size > MAX_RATE_KEYS) {
+    const oldest = hitsByKey.keys().next().value;
+    if (oldest === undefined) break;
+    hitsByKey.delete(oldest);
+  }
+}
 
 function jsonError(error: unknown): Response {
   if (error instanceof EconomyInputError) {
@@ -48,6 +63,7 @@ export function createEconomyApp(store: EconomyStore, env: EconomyEnv): Hono {
     c.header("x-content-type-options", "nosniff");
     c.header("referrer-policy", "no-referrer");
     c.header("x-frame-options", "DENY");
+    c.header("cross-origin-resource-policy", "same-origin");
   });
 
   app.get("/api/economy/health", (c) => c.json({ ok: true, ingest: env.ECONOMY_INGEST_ENABLED === "true" }));
@@ -72,10 +88,13 @@ export function createEconomyApp(store: EconomyStore, env: EconomyEnv): Hono {
 
   app.get("/api/economy/observations", async (c) => {
     try {
+      const from = parseOptionalDate(c.req.query("from"), "from");
+      const to = parseOptionalDate(c.req.query("to"), "to");
+      if (from && to && from > to) throw new EconomyInputError("from must be on or before to");
       const page = await store.observations({
         seriesIds: parseSeriesIds(c.req.query("ids")),
-        from: parseOptionalDate(c.req.query("from"), "from"),
-        to: parseOptionalDate(c.req.query("to"), "to"),
+        from,
+        to,
         vintage: c.req.query("vintage") || "latest",
         limit: parseLimit(c.req.query("limit")),
       });
@@ -106,28 +125,12 @@ export function createEconomyApp(store: EconomyStore, env: EconomyEnv): Hono {
 
   app.post("/api/economy/guide", async (c) => {
     try {
-      const key = c.req.header("cf-connecting-ip") ?? "local";
+      const key = clientAddress(c.req.header("cf-connecting-ip"));
       const decision = allowRequest(hitsByKey.get(key) ?? [], Date.now(), RATE_LIMIT, RATE_WINDOW_MS);
-      hitsByKey.set(key, decision.hits);
+      rememberHits(key, decision.hits);
       if (!decision.ok) return c.json({ error: "rate limit" }, 429);
-      const body = await c.req.json<{ message?: string; view?: unknown }>();
-      if (typeof body.message !== "string" || body.message.length > MAX_GUIDE_CHARS) {
-        throw new EconomyInputError("message is required");
-      }
-      const session = c.req.header("x-economy-session") ?? "";
-      if (env.ECONOMY_GUIDE && /^[a-zA-Z0-9_-]{8,64}$/.test(session)) {
-        const stub = await getAgentByName(env.ECONOMY_GUIDE, session);
-        const response = await stub.fetch(
-          new Request("https://economy.internal/guide", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ message: body.message, view: body.view }),
-          }),
-        );
-        return response;
-      }
-      const reply = await guide(store, body.message, viewFromUnknown(body.view));
-      return c.json(reply);
+      // The client session header is ignored. guide() runs in this isolate.
+      return await guideResponse(store, c.req.raw);
     } catch (error) {
       return jsonError(error);
     }

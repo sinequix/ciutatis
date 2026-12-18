@@ -1,6 +1,6 @@
 import { MAX_OBSERVATIONS, MAX_SERIES_IDS, type DefinitionGroup } from "./types.js";
 
-const SERIES_ID = /^[a-z0-9._-]{1,80}$/;
+const SERIES_ID = /^[A-Za-z0-9._-]{1,80}$/;
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const GROUPS = new Set<DefinitionGroup>(["reserves", "fx", "fiscal", "debt", "activity"]);
 

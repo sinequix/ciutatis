@@ -1,7 +1,8 @@
-import { guide, viewFromUnknown, type ViewState } from "@ciutatis/economy";
+import { type ViewState } from "@ciutatis/economy";
 import { Agent } from "agents";
 
 import type { EconomyEnv } from "./app.js";
+import { guideResponse } from "./guide-http.js";
 import { storeFor } from "./store-for.js";
 
 interface GuideState {
@@ -21,13 +22,12 @@ export class EconomyGuide extends Agent<EconomyEnv, GuideState> {
 
   async onRequest(request: Request): Promise<Response> {
     if (request.method !== "POST") return Response.json({ error: "not found" }, { status: 404 });
-    const body = (await request.json()) as { message?: string; view?: unknown };
-    if (typeof body.message !== "string") {
-      return Response.json({ error: "message is required" }, { status: 400 });
-    }
     const store = await storeFor(this.env);
-    const reply = await guide(store, body.message, viewFromUnknown(body.view ?? this.state.view));
-    this.setState({ ...this.state, view: reply.view });
-    return Response.json(reply);
+    const response = await guideResponse(store, request);
+    if (response.status === 200) {
+      const reply = (await response.clone().json()) as { view?: ViewState };
+      if (reply.view) this.setState({ ...this.state, view: reply.view });
+    }
+    return response;
   }
 }
