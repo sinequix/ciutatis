@@ -99,7 +99,10 @@ export async function backfill(store: EconomyStore, options: BackfillOptions): P
   const datosRun = await runOne("datosgobar-series", async () => {
     const rows: Observation[] = [];
     for (const item of datos) {
-      const url = `https://apis.datos.gob.ar/series/api/series/?ids=${encodeURIComponent(item.sourceKey)}&start_date=${options.from}&limit=5000`;
+      // The real exchange rate needs its base years in the snapshot, so the
+      // panel can rebase. The other SSPM series stay inside the phase window.
+      const start = item.id === "sspm.116.4_TCRZE_2015_D_36_4" ? "2015-01-01" : options.from;
+      const url = `https://apis.datos.gob.ar/series/api/series/?ids=${encodeURIComponent(item.sourceKey)}&start_date=${start}&limit=5000`;
       const body = (await getJson(url, fetchImpl)) as Parameters<typeof parseDatosGobAr>[1];
       rows.push(...parseDatosGobAr(item.id, body, vintage));
     }
