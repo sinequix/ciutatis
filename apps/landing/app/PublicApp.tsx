@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import {
   AlertCircle,
   ArrowRight,
@@ -51,6 +52,8 @@ import {
 import { lookupOsmBoundary, markersFromRegionResults, regionResultMarkerId } from "../lib/geo";
 import CivicMap from "./components/CivicMap";
 
+const EconomyDashboard = dynamic(() => import("./economy/EconomyDashboard"));
+
 const adminShellUrl = process.env.NEXT_PUBLIC_ADMIN_SHELL_URL ?? "https://admin.ciutatis.com";
 
 const copy = {
@@ -62,6 +65,7 @@ const copy = {
       scrutiny: "Scrutiny",
       explore: "Explore",
       argentina: "Argentina",
+      economy: "Economy",
       portal: "Portal",
       collaborate: "Collaborate",
       features: "Features",
@@ -390,6 +394,7 @@ const copy = {
       scrutiny: "Escrutinio",
       explore: "Explorá",
       argentina: "Argentina",
+      economy: "Economía",
       portal: "Portal",
       collaborate: "Colaborá",
       features: "Funcionalidades",
@@ -746,6 +751,7 @@ export default function PublicApp({ initialRouteState }: { initialRouteState: Ro
         {route === "account" ? <AccountPage locale={locale} /> : null}
         {route === "region" && regionPath ? <GeoRegionRouter locale={locale} pathPrefix={regionPath} /> : null}
         {route === "argentina" ? <GeoRegionRouter locale={locale} pathPrefix="/ar" /> : null}
+        {route === "economy" ? <EconomyDashboard locale={locale} /> : null}
       </main>
       <SiteFooter locale={locale} />
     </div>
@@ -943,6 +949,7 @@ function SiteFooter({ locale }: { locale: Locale }) {
     "portal",
     "collaborate",
     "argentina",
+    "economy",
   ];
   return (
     <footer className="w-full border-t border-[var(--border)]">
