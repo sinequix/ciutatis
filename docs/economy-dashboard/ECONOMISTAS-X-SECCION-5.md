@@ -1,0 +1,17 @@
+# Sección 5 de la investigación de economistas en X
+
+Fuente: nota de investigación del 17/12/2026 sobre debates de economistas argentinos en X entre el 01/09/2026 y el 17/12/2026. Este archivo guarda solo la sección de implicancias para el panel, para que el diseño no apunte a un documento que no está en el repositorio. Las cifras que los autores publicaron en X no fueron contrastadas con las fuentes oficiales en esa nota.
+
+## 5) Implicancias para el diseño del panel
+
+1. **Reservas con definiciones explícitas y lado a lado.** Mostrar reservas brutas, una reconstrucción de reservas netas con cada componente descontado visible (encajes, swap con China, pases con bancos, depósitos del Tesoro, organismos, BOPREAL), la definición del FMI y, si es reproducible, variantes como las "súper netas". Cada serie debe llevar su fórmula, fuente y fecha. Un gráfico de composición histórica (oro, divisas, swaps, encajes) responde directamente al caso de uso de Jorge.
+2. **Puente brutas → netas.** Un gráfico de cascada por fecha que explique por qué dos personas llegan a cifras distintas, con enlace al balance o planilla del BCRA.
+3. **Compras vs. stock.** Mostrar compras acumuladas del BCRA junto con la variación del stock de reservas, pagos de deuda en dólares y valuación del oro, porque en X se discute que el BCRA compró mucho y las reservas igual bajaron.
+4. **Tipo de cambio a varios niveles.** Oficial mayorista y minorista, MEP, CCL, blue, futuros, brechas, y TCR multilateral y bilateral con Brasil, con selector de año base y comparación regional. Superponer TCR y riesgo país permite ver el desacople que señalan Telechea y Llach.
+5. **Fiscal con variantes.** Resultado primario y financiero, intereses pagados y capitalizados por separado, con y sin ingresos por privatizaciones, base caja, y la variación del stock de deuda como contraste. Nota metodológica sobre el tratamiento bajo la línea.
+6. **Deuda.** Stock bruto, neto de intrasector público y consolidado Tesoro + BCRA; en pesos y en dólares; mercado vs. organismos; perfil de vencimientos en pesos y dólares; intereses devengados; resultados de licitaciones y rollover con la definición usada (con o sin pagos de bonos en la fecha). Curva de rendimientos por vencimiento para mostrar la inversión de la curva.
+7. **Inflación y poder adquisitivo.** IPC general, núcleo, estacionales y regulados; IPIM; relevamientos privados cuando sean públicos; salarios reales deflactados con IPC oficial y con canasta ENGHo 2017/18; CBA y CBT.
+8. **Pobreza y actividad.** Pobreza INDEC junto con estimaciones alternativas identificadas por fuente y metodología; PIB desestacionalizado e interanual, EMAE, indicadores sectoriales.
+9. **Resoluciones y normas.** Vincular cada comunicación o resolución del BCRA con las series afectadas (encajes, bandas, futuros, dólar linked), para responder el caso de uso de Jorge sobre resoluciones.
+10. **Trazabilidad y neutralidad.** Cada dato con fuente, fecha de publicación, revisión posterior y nota metodológica. El panel no debe elegir una definición como "la correcta", sino mostrar las alternativas y sus diferencias.
+11. **Agente sobre la interfaz.** El agente debería poder responder "¿por qué las reservas netas dan distinto según quién las calcule?" mostrando las definiciones, y simular escenarios (por ejemplo, variación del tipo de cambio y su efecto sobre la deuda en pesos medida en dólares).
