@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import {
   AlertCircle,
   ArrowRight,
@@ -50,7 +51,8 @@ import {
 } from "../lib/public-search";
 import { lookupOsmBoundary, markersFromRegionResults, regionResultMarkerId } from "../lib/geo";
 import CivicMap from "./components/CivicMap";
-import EconomyDashboard from "./economy/EconomyDashboard";
+
+const EconomyDashboard = dynamic(() => import("./economy/EconomyDashboard"));
 
 const adminShellUrl = process.env.NEXT_PUBLIC_ADMIN_SHELL_URL ?? "https://admin.ciutatis.com";
 

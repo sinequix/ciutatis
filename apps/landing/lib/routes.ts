@@ -36,7 +36,7 @@ const ROUTES: Record<Exclude<PublicRoute, "region">, RouteDef> = {
   collaborate: { en: "/collaborate", es: "/es/colaborar", indexable: true },
   // Country hub for the Argentine geo index; one canonical URL for both locales.
   argentina: { en: "/ar", es: "/ar", indexable: true },
-  economy: { en: "/economia", es: "/es/economia", indexable: true },
+  economy: { en: "/economy", es: "/es/economia", indexable: true },
   account: { en: "/account", es: "/es/cuenta", indexable: false },
 };
 
@@ -153,6 +153,10 @@ export const LEGACY_REDIRECTS: Array<{
   {
     sources: ["/es/para-ciudadanos"],
     destination: "/es",
+  },
+  {
+    sources: ["/economia", "/en/economia"],
+    destination: "/economy",
   },
 ];
 

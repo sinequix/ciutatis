@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   Select,
   SelectContent,
@@ -10,7 +10,6 @@ import {
 } from "@ui-sdk/react/select";
 import { Slider, SliderControl, SliderIndicator, SliderThumb, SliderTrack, SliderValue } from "@ui-sdk/react/slider";
 import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
-import snapshotJson from "@ciutatis/economy/snapshot.json";
 import {
   DEFINITIONS,
   DEFAULT_VIEW,
@@ -32,19 +31,14 @@ import {
   type SeriesMeta,
   type SimulationResult,
   type SnapshotFile,
+  type SourceRun,
   type ViewState,
 } from "@ciutatis/economy";
 import type { Locale } from "../../lib/routes";
 
 const GROUPS: DefinitionGroup[] = ["reserves", "fx", "fiscal", "debt", "activity"];
 
-const RANGE: Record<DefinitionGroup, { from: string; to: string }> = {
-  reserves: { from: "2025-01-01", to: "2026-12-18" },
-  fx: { from: "2025-01-01", to: "2026-12-18" },
-  fiscal: { from: "2025-01-01", to: "2026-12-18" },
-  debt: { from: "2019-07-01", to: "2020-08-31" },
-  activity: { from: "2025-01-01", to: "2026-12-18" },
-};
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 const GROUP_SERIES: Record<DefinitionGroup, string[]> = {
   reserves: ["bcra.monetarias.1", "bcra.monetarias.76", "bcra.monetarias.83", "bcra.monetarias.158", "bcra.monetarias.78"],
@@ -89,6 +83,10 @@ const copy = {
     truncated: "The query stopped at 5,000 rows.",
     unavailable: "No published series",
     loading: "Loading the snapshot…",
+    loadFailed: "The snapshot did not load.",
+    observationsFailed: "The series did not load.",
+    bridgeFailed: "The reserves bridge did not load.",
+    invertedDates: "The start date is after the end date.",
     groups: {
       reserves: "Reserves",
       fx: "Exchange rate",
@@ -125,6 +123,10 @@ const copy = {
     truncated: "La consulta se detuvo en 5.000 filas.",
     unavailable: "Sin serie publicada",
     loading: "Cargando la foto…",
+    loadFailed: "No se pudo cargar la foto.",
+    observationsFailed: "No se pudieron cargar las series.",
+    bridgeFailed: "No se pudo armar el puente de reservas.",
+    invertedDates: "La fecha inicial es posterior a la final.",
     groups: {
       reserves: "Reservas",
       fx: "Tipo de cambio",
@@ -142,82 +144,177 @@ function formatNumber(value: number, locale: Locale): string {
 }
 
 function csvEscape(value: string): string {
-  return `"${value.replaceAll("\"", "\"\"")}"`;
+  const neutralized = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  return `"${neutralized.replaceAll("\"", "\"\"")}"`;
+}
+
+function snapshotFile(mod: { default?: SnapshotFile } | SnapshotFile): SnapshotFile {
+  if ("series" in mod && Array.isArray(mod.series)) return mod;
+  if ("default" in mod && mod.default && Array.isArray(mod.default.series)) return mod.default;
+  throw new Error("snapshot");
+}
+
+function periodBounds(file: SnapshotFile): Map<string, { from: string; to: string }> {
+  const bounds = new Map<string, { from: string; to: string }>();
+  for (const row of file.observations) {
+    const current = bounds.get(row.seriesId);
+    if (!current) {
+      bounds.set(row.seriesId, { from: row.period, to: row.period });
+      continue;
+    }
+    if (row.period < current.from) current.from = row.period;
+    if (row.period > current.to) current.to = row.period;
+  }
+  return bounds;
+}
+
+function rangeFor(bounds: Map<string, { from: string; to: string }>, ids: string[]): { from?: string; to?: string } {
+  let from = "";
+  let to = "";
+  for (const id of ids) {
+    const item = bounds.get(id);
+    if (!item) continue;
+    if (!from || item.from < from) from = item.from;
+    if (!to || item.to > to) to = item.to;
+  }
+  if (!from || !to) return {};
+  const start = Date.parse(`${from}T00:00:00Z`);
+  const end = Date.parse(`${to}T00:00:00Z`);
+  const days = (end - start) / 86_400_000;
+  if (!Number.isFinite(days) || days <= 500) return { from, to };
+  const windowStart = new Date(end - 400 * 86_400_000).toISOString().slice(0, 10);
+  return { from: windowStart > from ? windowStart : from, to };
 }
 
 export default function EconomyDashboard({ locale }: { locale: Locale }) {
   const t = copy[locale];
+  const simToken = useRef(0);
   const [store, setStore] = useState<EconomyStore | null>(null);
   const [catalog, setCatalog] = useState<SeriesMeta[]>([]);
-  const [view, setView] = useState<ViewState>({ ...DEFAULT_VIEW, from: RANGE.reserves.from, to: RANGE.reserves.to });
+  const [bounds, setBounds] = useState<Map<string, { from: string; to: string }>>(new Map());
+  const [runs, setRuns] = useState<SourceRun[]>([]);
+  const [view, setView] = useState<ViewState>({ ...DEFAULT_VIEW });
   const [points, setPoints] = useState<Array<{ seriesId: string; period: string; vintage: string; value: number }>>([]);
   const [truncated, setTruncated] = useState(false);
   const [bridge, setBridge] = useState<BridgeStep[]>([]);
-  const [bridgeDate, setBridgeDate] = useState("2026-12-15");
+  const [bridgeDate, setBridgeDate] = useState("");
   const [flows, setFlows] = useState<{ flows: Array<{ id: string; title: string; sum: number }>; stockChange: number | null; residual: number | null } | null>(null);
   const [simulation, setSimulation] = useState<SimulationResult | null>(null);
   const [baseYear, setBaseYear] = useState(2015);
   const [shockPct, setShockPct] = useState(10);
   const [pesoStock, setPesoStock] = useState(1_000_000_000_000);
   const [fxLevel, setFxLevel] = useState(1000);
-  const [purchaseDate, setPurchaseDate] = useState("2025-06-01");
+  const [purchaseDate, setPurchaseDate] = useState("");
   const [message, setMessage] = useState("");
   const [answer, setAnswer] = useState("");
   const [citations, setCitations] = useState<Citation[]>([]);
   const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState("");
 
   useEffect(() => {
     let cancelled = false;
-    void loadSnapshot(snapshotJson as SnapshotFile).then(async (loaded) => {
-      const series = await loaded.listSeries();
-      if (cancelled) return;
-      setStore(loaded);
-      setCatalog(series);
-    });
+    void import("@ciutatis/economy/snapshot.json")
+      .then((mod) => snapshotFile(mod as { default?: SnapshotFile } | SnapshotFile))
+      .then(async (file) => {
+        const loaded = await loadSnapshot(file);
+        const series = await loaded.listSeries();
+        if (cancelled) return;
+        const nextBounds = periodBounds(file);
+        const reserves = rangeFor(nextBounds, GROUP_SERIES.reserves);
+        setBounds(nextBounds);
+        setRuns(file.runs);
+        setStore(loaded);
+        setCatalog(series);
+        setView({ ...DEFAULT_VIEW, from: reserves.from, to: reserves.to });
+        setBridgeDate(nextBounds.get("bcra.monetarias.1")?.to ?? reserves.to ?? "");
+        setPurchaseDate(reserves.from ?? "");
+        setLoadError("");
+      })
+      .catch(() => {
+        if (!cancelled) setLoadError(copy[locale].loadFailed);
+      });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [locale]);
 
   useEffect(() => {
     if (!store || view.seriesIds.length === 0) {
       setPoints([]);
+      setTruncated(false);
+      return;
+    }
+    const from = view.from && ISO_DATE.test(view.from) ? view.from : undefined;
+    const to = view.to && ISO_DATE.test(view.to) ? view.to : undefined;
+    if (from && to && from > to) {
+      setPoints([]);
+      setError(copy[locale].invertedDates);
       return;
     }
     let cancelled = false;
+    setError("");
     void store
-      .observations({ seriesIds: view.seriesIds, from: view.from, to: view.to, vintage: "latest", limit: 5000 })
+      .observations({
+        seriesIds: view.seriesIds,
+        ...(from ? { from } : {}),
+        ...(to ? { to } : {}),
+        vintage: "latest",
+        limit: 5000,
+      })
       .then((page) => {
         if (cancelled) return;
         setPoints(page.observations);
         setTruncated(page.truncated);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setPoints([]);
+        setTruncated(false);
+        setError(copy[locale].observationsFailed);
       });
     return () => {
       cancelled = true;
     };
-  }, [store, view]);
+  }, [store, view, locale]);
 
   useEffect(() => {
     if (!store || view.group !== "reserves") return;
+    if (!ISO_DATE.test(bridgeDate)) {
+      setBridge([]);
+      return;
+    }
+    const from = view.from && ISO_DATE.test(view.from) ? view.from : undefined;
+    const to = view.to && ISO_DATE.test(view.to) ? view.to : undefined;
+    if (!from || !to || from > to) {
+      setFlows(null);
+      return;
+    }
     let cancelled = false;
+    setError("");
     void reservesBridge(store, bridgeDate)
       .then((steps) => {
         if (!cancelled) setBridge(steps);
       })
-      .catch((caught: unknown) => {
-        if (!cancelled) setError(caught instanceof Error ? caught.message : "bridge failed");
+      .catch(() => {
+        if (!cancelled) {
+          setBridge([]);
+          setError(copy[locale].bridgeFailed);
+        }
       });
-    void purchaseVersusStock(store, view.from ?? RANGE.reserves.from, view.to ?? RANGE.reserves.to)
+    void purchaseVersusStock(store, from, to)
       .then((result) => {
         if (!cancelled) setFlows(result);
       })
       .catch(() => {
-        if (!cancelled) setFlows(null);
+        if (!cancelled) {
+          setFlows(null);
+          setError(copy[locale].bridgeFailed);
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, [store, view.group, view.from, view.to, bridgeDate]);
+  }, [store, view.group, view.from, view.to, bridgeDate, locale]);
 
   const byId = useMemo(() => new Map(catalog.map((series) => [series.id, series])), [catalog]);
   const visibleSeries = catalog.filter((series) => series.group === view.group);
@@ -230,14 +327,18 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
 
   function selectGroup(group: DefinitionGroup): void {
     const debtYields = catalog.filter((series) => series.group === "debt" && series.id.endsWith(".yield")).slice(0, 4).map((series) => series.id);
-    setView({
-      group,
-      seriesIds: group === "debt" ? debtYields : GROUP_SERIES[group],
-      from: RANGE[group].from,
-      to: RANGE[group].to,
-    });
+    const seriesIds = group === "debt" ? debtYields : GROUP_SERIES[group];
+    const range = rangeFor(bounds, seriesIds);
+    simToken.current += 1;
+    setView({ group, seriesIds, from: range.from, to: range.to });
     setSimulation(null);
     setError("");
+  }
+
+  function setBound(field: "from" | "to", value: string): void {
+    if (value !== "" && !ISO_DATE.test(value)) return;
+    setError("");
+    setView((current) => ({ ...current, [field]: value === "" ? undefined : value }));
   }
 
   function toggleSeries(id: string): void {
@@ -250,55 +351,74 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
 
   async function runBaseYear(year: number): Promise<void> {
     if (!store) return;
+    const token = ++simToken.current;
     setBaseYear(year);
+    setError("");
     try {
       const result = await rebaseRealExchangeRate(store, year);
+      if (token !== simToken.current) return;
       setSimulation(result);
-      setError("");
     } catch (caught) {
-      setError(caught instanceof EconomyInputError ? caught.message : "rebase failed");
+      if (token !== simToken.current) return;
+      setSimulation(null);
+      setError(caught instanceof EconomyInputError ? caught.message : t.loadFailed);
     }
   }
 
   function runShock(nextPct: number, nextStock = pesoStock, nextFx = fxLevel): void {
+    const token = ++simToken.current;
     setShockPct(nextPct);
+    setError("");
     try {
       setSimulation(fxShockOnPesoStock(nextStock, nextFx, nextPct));
-      setError("");
     } catch (caught) {
-      setError(caught instanceof EconomyInputError ? caught.message : "shock failed");
+      if (token !== simToken.current) return;
+      setSimulation(null);
+      setError(caught instanceof EconomyInputError ? caught.message : t.loadFailed);
     }
   }
 
   async function runPurchasesOff(date: string): Promise<void> {
-    if (!store) return;
+    if (!store || !ISO_DATE.test(date)) return;
+    const token = ++simToken.current;
     setPurchaseDate(date);
+    setError("");
     try {
-      setSimulation(await purchasesOff(store, date));
-      setError("");
+      const result = await purchasesOff(store, date);
+      if (token !== simToken.current) return;
+      setSimulation(result);
     } catch (caught) {
-      setError(caught instanceof EconomyInputError ? caught.message : "simulation failed");
+      if (token !== simToken.current) return;
+      setSimulation(null);
+      setError(caught instanceof EconomyInputError ? caught.message : t.loadFailed);
     }
   }
 
   async function onAsk(event: FormEvent): Promise<void> {
     event.preventDefault();
     if (!store) return;
+    const token = ++simToken.current;
     const decision = allowRequest(guideHits, Date.now(), RATE_LIMIT, RATE_WINDOW_MS);
     guideHits.splice(0, guideHits.length, ...decision.hits);
     if (!decision.ok) {
-      setError(locale === "es" ? "Límite de la guía: 30 preguntas cada 10 minutos." : "Guide limit: 30 questions each 10 minutes.");
+      setError(
+        locale === "es"
+          ? "Límite de la guía: 30 preguntas cada 10 minutos en este navegador."
+          : "Guide limit: 30 questions each 10 minutes in this browser.",
+      );
       return;
     }
+    setError("");
     try {
       const reply = await guide(store, message, view);
+      if (token !== simToken.current) return;
       setView(reply.view);
       setSimulation(reply.simulation);
       setAnswer(reply.text);
       setCitations(reply.citations);
-      setError("");
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "guide failed");
+      if (token !== simToken.current) return;
+      setError(caught instanceof EconomyInputError ? caught.message : t.loadFailed);
     }
   }
 
@@ -330,11 +450,13 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
     URL.revokeObjectURL(url);
   }
 
+  if (loadError) {
+    return <p className="px-4 py-16 text-sm text-[var(--accent)]">{loadError}</p>;
+  }
+
   if (!store) {
     return <p className="px-4 py-16 text-sm text-[var(--muted-strong)]">{t.loading}</p>;
   }
-
-  const runs = (snapshotJson as SnapshotFile).runs;
 
   return (
     <div className="mx-auto w-full max-w-7xl space-y-10 px-4 py-10 sm:px-6 lg:px-12">
@@ -365,7 +487,7 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
             <input
               type="date"
               value={view.from ?? ""}
-              onChange={(event) => setView((current) => ({ ...current, from: event.target.value }))}
+              onChange={(event) => setBound("from", event.target.value)}
               className="mt-1 w-full rounded border border-[var(--border)] bg-transparent px-2 py-1.5 text-sm text-[var(--ink)]"
             />
           </label>
@@ -374,7 +496,7 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
             <input
               type="date"
               value={view.to ?? ""}
-              onChange={(event) => setView((current) => ({ ...current, to: event.target.value }))}
+              onChange={(event) => setBound("to", event.target.value)}
               className="mt-1 w-full rounded border border-[var(--border)] bg-transparent px-2 py-1.5 text-sm text-[var(--ink)]"
             />
           </label>
@@ -420,7 +542,12 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
                 <input
                   type="date"
                   value={bridgeDate}
-                  onChange={(event) => setBridgeDate(event.target.value)}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    if (value !== "" && !ISO_DATE.test(value)) return;
+                    setError("");
+                    setBridgeDate(value);
+                  }}
                   className="mt-1 rounded border border-[var(--border)] bg-transparent px-2 py-1.5 text-sm text-[var(--ink)]"
                 />
               </label>
@@ -446,7 +573,14 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
                 <input
                   type="date"
                   value={purchaseDate}
-                  onChange={(event) => void runPurchasesOff(event.target.value)}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    if (!ISO_DATE.test(value)) {
+                      setPurchaseDate(value === "" ? "" : purchaseDate);
+                      return;
+                    }
+                    void runPurchasesOff(value);
+                  }}
                   className="mt-1 rounded border border-[var(--border)] bg-transparent px-2 py-1.5 text-sm text-[var(--ink)]"
                 />
               </label>
@@ -589,6 +723,38 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
   );
 }
 
+function dayNumber(period: string): number {
+  return Date.parse(`${period}T00:00:00Z`) / 86_400_000;
+}
+
+function gapLimit(points: Array<{ period: string }>): number {
+  if (points.length < 2) return 5;
+  const deltas = points.slice(1).map((point, index) => dayNumber(point.period) - dayNumber(points[index]?.period ?? point.period));
+  deltas.sort((a, b) => a - b);
+  const median = deltas[Math.floor(deltas.length / 2)] ?? 1;
+  if (median > 300) return 400;
+  if (median > 20) return 40;
+  return Math.max(5, median * 3);
+}
+
+function timePath(points: Array<{ period: string; value: number }>, min: number, span: number, width: number, height: number): string {
+  const first = dayNumber(points[0]?.period ?? "");
+  const last = dayNumber(points[points.length - 1]?.period ?? "");
+  const spanDays = Math.max(last - first, 1);
+  const limit = gapLimit(points);
+  let path = "";
+  for (let index = 0; index < points.length; index += 1) {
+    const point = points[index];
+    if (!point || !Number.isFinite(dayNumber(point.period))) continue;
+    const previous = points[index - 1];
+    const x = ((dayNumber(point.period) - first) / spanDays) * width;
+    const y = height - ((point.value - min) / span) * height;
+    const gap = previous != null && dayNumber(point.period) - dayNumber(previous.period) > limit;
+    path += `${index === 0 || gap ? "M" : "L"}${x.toFixed(1)} ${y.toFixed(1)} `;
+  }
+  return path.trim();
+}
+
 function LineChart({
   title,
   unit,
@@ -602,23 +768,16 @@ function LineChart({
   stroke: string;
   locale: Locale;
 }) {
-  if (points.length === 0) return null;
-  const step = Math.max(1, Math.ceil(points.length / 600));
-  const sampled = points.filter((_, index) => index % step === 0 || index === points.length - 1);
-  const values = sampled.map((point) => point.value);
+  const ordered = points.filter((point) => ISO_DATE.test(point.period)).slice().sort((a, b) => a.period.localeCompare(b.period));
+  if (ordered.length === 0) return null;
+  const values = ordered.map((point) => point.value);
   const min = Math.min(...values);
   const max = Math.max(...values);
   const span = max - min || 1;
   const width = 640;
   const height = 180;
-  const path = sampled
-    .map((point, index) => {
-      const x = (index / Math.max(sampled.length - 1, 1)) * width;
-      const y = height - ((point.value - min) / span) * height;
-      return `${index === 0 ? "M" : "L"}${x.toFixed(1)} ${y.toFixed(1)}`;
-    })
-    .join(" ");
-  const last = sampled[sampled.length - 1];
+  const path = timePath(ordered, min, span, width, height);
+  const last = ordered[ordered.length - 1];
   return (
     <figure className="space-y-2">
       <figcaption className="flex items-baseline justify-between gap-4">
@@ -631,30 +790,50 @@ function LineChart({
         <path d={path} fill="none" stroke={stroke} strokeWidth="2" />
       </svg>
       <p className="text-xs text-[var(--muted)]">
-        {sampled[0]?.period} → {last?.period}
+        {ordered[0]?.period} → {last?.period}
       </p>
     </figure>
   );
 }
 
 function Waterfall({ steps, locale }: { steps: BridgeStep[]; locale: Locale }) {
-  const totals = steps.filter((step) => step.value != null).map((step) => Math.abs(step.value ?? 0));
-  const max = Math.max(...totals, 1);
+  let cursor = 0;
+  let peak = 1;
+  const bars = steps.map((step) => {
+    const value = step.value;
+    if (value == null) return { step, start: 0, width: 0, label: null as number | null };
+    if (step.operation === "total" || step.operation === "remainder") {
+      cursor = step.operation === "total" ? value : cursor;
+      peak = Math.max(peak, Math.abs(value));
+      return { step, start: Math.min(0, value), width: Math.abs(value), label: value };
+    }
+    if (step.operation === "subtract" && value > 0) {
+      const start = cursor;
+      cursor -= value;
+      peak = Math.max(peak, Math.abs(start), Math.abs(cursor));
+      return { step, start: Math.min(start, cursor), width: value, label: -value };
+    }
+    peak = Math.max(peak, Math.abs(value));
+    return { step, start: 0, width: Math.abs(value), label: value };
+  });
   return (
     <ol className="space-y-2">
-      {steps.map((step) => (
+      {bars.map(({ step, start, width, label }) => (
         <li key={`${step.operation}-${step.id}`} className="grid grid-cols-[10rem_1fr] items-center gap-3 text-sm">
           <span className="text-[var(--muted-strong)]">{step.title}</span>
           <span className="flex items-center gap-2">
-            <span
-              className="block h-2 rounded"
-              style={{
-                width: `${Math.max(4, ((Math.abs(step.value ?? 0) / max) * 100))}%`,
-                background: step.operation === "remainder" ? "var(--accent)" : "var(--ink)",
-                opacity: step.operation === "alternate" ? 0.35 : 1,
-              }}
-            />
-            <span className="shrink-0 text-xs text-[var(--muted)]">{step.value == null ? "—" : formatNumber(step.value, locale)}</span>
+            <span className="relative block h-2 flex-1">
+              <span
+                className="absolute top-0 h-2 rounded"
+                style={{
+                  left: `${(Math.max(start, 0) / peak) * 100}%`,
+                  width: `${Math.max((width / peak) * 100, label == null ? 0 : 1.5)}%`,
+                  background: step.operation === "remainder" ? "var(--accent)" : label != null && label < 0 ? "#7a2e2e" : "var(--ink)",
+                  opacity: step.operation === "alternate" ? 0.35 : 1,
+                }}
+              />
+            </span>
+            <span className="shrink-0 text-xs text-[var(--muted)]">{label == null ? "—" : formatNumber(label, locale)}</span>
           </span>
         </li>
       ))}
