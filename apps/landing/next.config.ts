@@ -9,6 +9,7 @@ const API_INTERNAL_BASE = (process.env.API_INTERNAL_BASE || "https://admin.ciuta
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  transpilePackages: ["@ciutatis/economy", "@ui-sdk/react", "@ui-sdk/core"],
   // The admin SPA (moved from the former Vite app) was bundled by Vite without
   // type-checking the files its tsconfig excluded, and without lint gating.
   // Preserve that behavior so `next build` bundles it; type/lint debt is tracked

@@ -93,6 +93,18 @@ export const ROUTE_META: Record<Exclude<PublicRoute, "region">, Record<Locale, M
         "Explorá la topografía administrativa completa de Argentina en Ciutatis: 24 provincias, 529 departamentos, 2.082 municipios y 4.037 localidades — buscables, mapeadas y listas para reclamar.",
     },
   },
+  economy: {
+    en: {
+      title: "Economy — published Argentine series, with the definition beside the number",
+      description:
+        "A public panel of BCRA, datos.gob.ar, IMF, World Bank, and SSPM series. Alternative definitions sit side by side. Missing series stay blank.",
+    },
+    es: {
+      title: "Economía — series argentinas publicadas, con la definición al lado del número",
+      description:
+        "Un panel público de series del BCRA, datos.gob.ar, el FMI, el Banco Mundial y la SSPM. Las definiciones alternativas quedan lado a lado. Lo que no está publicado queda en blanco.",
+    },
+  },
   account: {
     en: {
       title: "Your account",

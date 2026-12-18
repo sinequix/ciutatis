@@ -11,6 +11,7 @@ export type PublicRoute =
   | "portal"
   | "collaborate"
   | "argentina"
+  | "economy"
   | "account"
   | "region";
 
@@ -35,6 +36,7 @@ const ROUTES: Record<Exclude<PublicRoute, "region">, RouteDef> = {
   collaborate: { en: "/collaborate", es: "/es/colaborar", indexable: true },
   // Country hub for the Argentine geo index; one canonical URL for both locales.
   argentina: { en: "/ar", es: "/ar", indexable: true },
+  economy: { en: "/economia", es: "/es/economia", indexable: true },
   account: { en: "/account", es: "/es/cuenta", indexable: false },
 };
 
@@ -70,7 +72,8 @@ export type NavLabelKey =
   | "how-it-works"
   | "for-governments"
   | "for-citizens"
-  | "argentina";
+  | "argentina"
+  | "economy";
 
 export type NavItem =
   | { kind: "link"; route: Exclude<PublicRoute, "region" | "home" | "account">; labelKey: NavLabelKey }
@@ -102,6 +105,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { kind: "link", route: "explore", labelKey: "explore" },
       { kind: "link", route: "portal", labelKey: "portal" },
       { kind: "link", route: "collaborate", labelKey: "collaborate" },
+      { kind: "link", route: "economy", labelKey: "economy" },
       { kind: "section", section: { route: "home", hash: "for-citizens" }, labelKey: "for-citizens" },
     ],
   },
