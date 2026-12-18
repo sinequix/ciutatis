@@ -1,0 +1,352 @@
+# Panel de economía de Ciutatis
+
+Fecha del relevamiento de fuentes: 2026-12-18. Cada fila de la sección 2 sale de una llamada hecha ese día desde este entorno. Una fuente que no respondió no se conecta en la fase 1.
+
+El panel muestra definiciones alternativas una al lado de la otra. No elige una como correcta. Cada número lleva fórmula, fuente y fecha. El agente explica la diferencia y cambia la vista de quien lo usa. No escribe series, no toca código de producción y no llama a un modelo pago.
+
+## 1. Qué pide el panel
+
+Casos de uso de partida, más lo que la sección 5 de la investigación de economistas en X (1/9/2026 al 17/12/2026) agrega:
+
+1. Reservas brutas, composición publicada y evolución. Puente en cascada de brutas hacia cada definición de netas que se pueda armar con series publicadas.
+2. Compras del BCRA (flujo) al lado de la variación del stock.
+3. Dólar a los niveles que una fuente abierta publique, y tipo de cambio real con año base elegible, superpuesto con riesgo país cuando exista una serie abierta.
+4. Resultado fiscal primario y financiero, con intereses en la serie que el organismo publica, y el hueco explícito de los intereses capitalizados cuando esa serie no existe.
+5. Deuda: stock si hay serie abierta, perfil y rollover cuando haya flujo de licitaciones, curva de rendimientos con las cotizaciones de licencia abierta.
+6. Comunicaciones del BCRA ligadas a las series que afectan, cuando haya un índice machine-readable.
+7. Revisiones: la misma fecha puede tener más de un vintage.
+8. Un agente que diga por qué dos definiciones dan distinto y que simule un escenario contra la vista, sin alterar los datos.
+
+## 2. Inventario de fuentes
+
+Leyenda de la columna Estado: **responde** (se puede conectar), **parcial** (el sitio abre pero no hay API usable), **no** (falla o no es usable).
+
+| Fuente | URL probada | Formato | Licencia / términos | Frecuencia y cobertura vistas | Clave | Estado el 2026-12-18 |
+|---|---|---|---|---|---|---|
+| BCRA Estadísticas monetarias v4 | `https://api.bcra.gob.ar/estadisticas/v4.0/Monetarias` y `.../Monetarias/{id}?desde=&hasta=` | JSON | El JSON no trae un campo de licencia. El uso pide citar al BCRA. No hay un texto de términos machine-readable en la respuesta. Confirmar el texto legal en el sitio del BCRA antes de un deploy público masivo. | Catálogo: la primera página informa `count` 4037. Variables diarias desde 1996 (reservas, id 1, primer dato 1996-01-03, último 2026-12-15 en la ficha). | No | **Responde.** HTTP 200. Id 1, 2024-01-02 a 2024-01-08, devolvió 5 observaciones. |
+| BCRA Estadísticas v3 y v2 | `.../estadisticas/v3.0/Monetarias`, `.../v2.0/PrincipalesVariables`, `.../v2.0/datosvariable/1/...` | — | — | — | No | **No.** HTTP 410 Gone. No usar. |
+| BCRA Estadísticas cambiarias v1 | `https://api.bcra.gob.ar/estadisticascambiarias/v1.0/Maestros/Divisas` y `.../Cotizaciones/USD?fechaDesde=&fechaHasta=` | JSON | Igual que la API de estadísticas: citar al BCRA. | Divisas maestras y cotización diaria. USD 2024-01-02 a 2024-01-05 devolvió tipo de cotización (ejemplo 812,20 el 2024-01-05). | No | **Responde.** HTTP 200. |
+| BCRA planilla histórica | `https://www.bcra.gob.ar/archivos/Pdfs/PublicacionesEstadisticas/series.xlsm` | XLSM (ZIP) | Publicación del BCRA. | Archivo binario, HTTP 200. | No | **Parcial.** No se parsea en la fase 1. La API v4 cubre las mismas familias. |
+| BCRA comunicaciones | `https://www.bcra.gob.ar/SistemasFinancierosYdePagos/Buscador_de_comunicaciones.asp` | HTML | Publicación oficial. | El buscador abre (HTTP 200). No se encontró un índice JSON. | No | **Parcial.** Fase 1 guarda la ficha de la fuente y el enlace. No scrapea el HTML. |
+| BCRA Central de Deudores | `https://api.bcra.gob.ar/centraldeudores/v1.0/Deudas/{cuit}` | — | Datos de personas y empresas. | Una prueba con un CUIT de ejemplo dio HTTP 404. | No | **Fuera de alcance.** No se consulta deuda de contribuyentes. |
+| Series de tiempo de datos.gob.ar | `https://apis.datos.gob.ar/series/api/series/?ids=` y `.../search/` | JSON. Metadatos también en CSV: `.../dump/series-tiempo-metadatos.csv` | Por dataset. Las series usadas abajo declaran `Creative Commons Attribution 4.0`. Documentación de la API: `https://datosgobar.github.io/series-tiempo-ar-api/` (HTTP 200). | Ver tabla 2.1. | No | **Responde.** HTTP 200. |
+| CKAN datos.gob.ar | `https://datos.gob.ar/api/3/action/package_show?id=sspm-titulos-publicos-deuda` | JSON + CSV | CC BY 4.0 en el paquete. | CSV de títulos: HTTP 200, `content-length` 1.587.479, encabezado ancho (225 columnas). | No | **Responde.** |
+| INDEC (sitio) | `https://www.indec.gob.ar/` | HTML | Datos oficiales del INDEC. Muchas series se redistribuyen en el catálogo SSPM de datos.gob.ar. | El home responde HTTP 200. No hay una API JSON única de series. | No | **Parcial.** La fase 1 lee INDEC a través de las series SSPM que citan esa fuente (EMAE). El IPC nacional vigente no apareció con un id limpio en la búsqueda (ver 2.2). |
+| MECON / SSPM fiscal | Series IMIG en la API de series (dataset 452) | JSON | CC BY 4.0. Editor: Subsecretaría de Programación Macroeconómica (`datoseconomicos@mecon.gov.ar`). Landing del dataset: `https://www.economia.gob.ar/datos/` | Mensual, cobertura en 2.1. | No | **Responde**, vía datos.gob.ar. `https://www.argentina.gob.ar/economia/finanzas` es HTML 200, no una API. |
+| Deuda: títulos públicos | `https://infra.datos.gob.ar/catalog/sspm/dataset/179/distribution/179.1/download/titulos-publicos.csv` | CSV ancho: fecha, `{ticker}_cotizacion`, `{ticker}_yield`, `{ticker}_dur`, `{ticker}_ppv_en_anios` | CC BY 4.0 | Histórico de tickers viejos del MERVAL (aa19, aa26, …). No están AL30, GD30, AL29, GD35, TX26 ni AE38. | No | **Responde**, con ese universo de tickers. No es la curva soberana actual. |
+| Recaudación | Paquete CKAN `sspm-recursos-tributarios-totales-por-tributo` y `sspm-principales-subgrupos-recaudacion-tributaria` | CSV en `infra.datos.gob.ar` | CC BY 4.0 | Anual, trimestral y mensual. | No | **Responde** como archivo. La fase 1 no lo ingesta todavía: entra en la fase 2 junto con el resto del catálogo fiscal largo. |
+| Banco Nación | `https://www.bna.com.ar/Personas` y `https://www.bna.com.ar/Cotizador/MonedasHistorico` | HTML | Cotización del banco. No se encontró un contrato de API. | El cotizador histórico devolvió un fragmento HTML (HTTP 200) sin rutas `/Cotizador/` machine-readable. | No | **Parcial.** No se parsea HTML. El tipo de cambio oficial de la fase 1 sale del BCRA (variables 4 y 5, y cambiarias USD). |
+| CNV | `https://www.cnv.gov.ar/` falla DNS. `https://www.argentina.gob.ar/cnv` y `https://www.cnv.gov.ar/SitioWeb/Home` | HTML | — | HTTP 200 en el portal de argentina.gob.ar. Sin API JSON encontrada. | No | **Parcial.** No se conecta. |
+| BYMA / BYMA Data | `https://open.bymadata.com.ar/` | HTML de una SPA | Cotizaciones de mercado. No hay una licencia abierta verificada para redistribuirlas. | HTTP 200. No se llamó a un endpoint de cotizaciones. | Probable registro | **No se conecta.** Tomar precios de la SPA sin un contrato abierto no entra en este panel. |
+| ARCA y AFIP | `https://www.arca.gob.ar/`, `https://www.afip.gob.ar/` | HTML | Publicación oficial. | HTTP 200. La recaudación machine-readable está en los CSV de SSPM, no en un API de ARCA. | No | **Parcial.** |
+| FMI DataMapper | `https://www.imf.org/external/datamapper/api/v1/NGDP_RPCH/ARG` | JSON | Copyright del FMI. El DataMapper se usa con atribución. El path `/ARG` no filtra: la respuesta trae todos los países (se comprobó la clave `ARG`, 1980 = 0,7). | Anual, desde 1980 en el fragmento leído. | No | **Responde.** El conector filtra `ARG`. |
+| FMI SDMX | `https://dataservices.imf.org/REST/SDMX_JSON.svc/...` | — | — | — | No | **No.** El nombre no resuelve (DNS). `https://sdmx.imf.org/rest/dataflow` dio HTTP 404. |
+| Banco Mundial | `https://api.worldbank.org/v2/country/ARG/indicator/NY.GDP.MKTP.KD.ZG?format=json` | JSON | CC BY 4.0 (términos de datos abiertos del Banco Mundial). | La primera llamada, con `per_page=2`, agotó el tiempo. La segunda, con `ARG` y `per_page=1`, respondió HTTP 200. `lastupdated` 2026-12-16. | No | **Responde**, con reintento. |
+| dolarapi.com | `https://dolarapi.com/v1/dolares` | JSON | Sitio de terceros. No se verificó una licencia de datos abiertos. El 2026-12-18 el oficial figuraba compra 1595 / venta 1645, `fechaActualizacion` 2026-12-17. | Spot, no es un archivo histórico oficial. | No | **Responde y no se conecta.** No es fuente oficial. |
+| argentinadatos.com | `https://api.argentinadatos.com/` y `.../v1/finanzas/indices/riesgo-pais` | JSON | Sitio de terceros. Sin licencia abierta verificada. El índice arranca en 1999. | Diaria, reconstruida por el sitio. | No | **Responde y no se conecta.** El riesgo país (EMBI) es de J.P. Morgan. No hay serie oficial abierta en la búsqueda de datos.gob.ar. |
+
+### 2.1 Series que la fase 1 sabe leer
+
+Valores de metadatos tomados de `metadata=full` o de la ficha v4 el 2026-12-18.
+
+| Id interno | Id de origen | Título publicado | Unidad | Frecuencia | Cobertura publicada |
+|---|---|---|---|---|---|
+| `bcra.monetarias.1` | BCRA 1 | Reservas internacionales | millones de USD | Diaria | 1996-01-03 → 2026-12-15 |
+| `bcra.monetarias.4` | BCRA 4 | Tipo de cambio minorista (promedio vendedor) | ARS por USD | Diaria | 2010-06-01 → 2026-12-17 |
+| `bcra.monetarias.5` | BCRA 5 | Tipo de cambio mayorista de referencia | ARS por USD | Diaria | 2002-03-04 → 2026-12-17 |
+| `bcra.monetarias.15` | BCRA 15 | Base monetaria | millones de ARS | Diaria | 1996-01-02 → 2026-12-15 |
+| `bcra.monetarias.47` | BCRA 47 | Efecto monetario de las compras netas de divisas al sector privado y otros | millones de ARS | Diaria | ficha del catálogo |
+| `bcra.monetarias.74` | BCRA 74 | Reservas internacionales (excluidas asignaciones DEG 2009) | millones de USD | Diaria | El 2024-06-05 el valor coincidió con el id 1 (29368) |
+| `bcra.monetarias.75` | BCRA 75 | Oro, divisas, colocaciones a plazo y otros activos de reserva | millones de USD | Diaria | El 2024-06-05 también 29368 |
+| `bcra.monetarias.76` | BCRA 76 | Divisas, pase pasivo en dólares con el exterior | millones de USD | Diaria | El 2024-06-05 el valor fue 0 |
+| `bcra.monetarias.78` | BCRA 78 | Variación de reservas por compra de divisas | millones de USD | Diaria (flujo) | El 2024-06-05 el valor fue 48,1301 |
+| `bcra.monetarias.79` | BCRA 79 | Variación de reservas por operaciones con organismos | millones de USD | Diaria (flujo) | ficha del catálogo |
+| `bcra.monetarias.80` | BCRA 80 | Variación de reservas por otras operaciones del sector público | millones de USD | Diaria (flujo) | ficha del catálogo |
+| `bcra.monetarias.81` | BCRA 81 | Variación de reservas por efectivo mínimo | millones de USD | Diaria (flujo) | El 2024-06-05 el valor fue 16,7626 |
+| `bcra.monetarias.82` | BCRA 82 | Variación de reservas por otras operaciones | millones de USD | Diaria (flujo) | ficha del catálogo |
+| `bcra.monetarias.83` | BCRA 83 | Asignaciones de DEG de 2009 | millones de USD | Diaria | ficha del catálogo |
+| `bcra.monetarias.158` | BCRA 158 | LEBAC, LEDIV y BOPREAL | millones de USD | Diaria | ficha del catálogo |
+| `bcra.monetarias.1245` | BCRA 1245 | Oro, divisas, colocaciones a plazo y otros activos incluidos en las reservas | millones de USD | Diaria | ficha del catálogo |
+| `bcra.cambiarias.USD` | Cambiarias USD | Cotización de referencia USD | ARS por USD | Diaria | probada en enero 2024 |
+| `sspm.174.1_RRVAS_IDOS_0_0_36` | datos.gob.ar | Reservas internacionales BCRA, saldos | millones de USD | Mensual | 1940-01-01 en adelante (1036 puntos en el conteo de la serie) |
+| `sspm.452.3_RESULTADO_RIO_0_M_18_54` | IMIG | Resultado primario | millones de pesos | Mensual | 2016-01-01 → 2026-08-01 |
+| `sspm.452.3_RESULTADO_ERO_0_M_20_25` | IMIG | Resultado financiero | millones de pesos | Mensual | hasta 2026-08-01 |
+| `sspm.452.3_INTERESES_TOS_0_M_15_62` | IMIG | Intereses netos | millones de pesos | Mensual | hasta 2026-08-01 |
+| `sspm.116.4_TCRZE_2015_D_36_4` | SSPM | Índice de tipo de cambio real multilateral | índice 17-dic-2015 = 100 | Diaria | 1997-01-01 → 2026-01-28 |
+| `sspm.143.3_NO_PR_2004_A_31` | EMAE, vía SSPM | EMAE desestacionalizado, base 2004 | índice 2004 = 100 | Mensual | 2004-01-01 → 2026-07-01 |
+| `imf.NGDP_RPCH.ARG` | DataMapper | Crecimiento del PIB real | porcentaje | Anual | desde 1980, clave `ARG` |
+| `wb.NY.GDP.MKTP.KD.ZG.ARG` | Banco Mundial | GDP growth (annual %) | porcentaje | Anual | el API informa 66 observaciones |
+| `sspm.179.{ticker}.yield` | CSV 179 | Yield del ticker publicado | la unidad del CSV | la fecha del CSV | solo tickers presentes en el archivo |
+
+### 2.2 Lo que se pidió y no está como serie abierta
+
+El catálogo v4 se recorrió completo (páginas de 1000) buscando en la descripción: neta, swap, encaje, oro, deg, pase, tesoro, bopreal. No hay una variable llamada reservas netas, ni swap con China, ni encajes en USD, ni depósitos del Tesoro en el BCRA, como serie propia.
+
+Por eso estas definiciones se documentan y no se calculan con un número inventado:
+
+| Definición pedida | Por qué no hay número |
+|---|---|
+| Reservas netas "de mercado" (brutas menos encajes, swap China, pases, depósitos del Tesoro, BOPREAL) | Faltan las patas. BOPREAL sí está (id 158). El pase pasivo con el exterior está (id 76) y el día probado valía 0. El resto no está en el catálogo. |
+| Reservas netas definición FMI | Vive en el memorándum técnico de cada programa. No es una serie de la API v4. |
+| "Súper netas" | Es una cuenta de analistas. No hay fuente abierta reproducible. |
+| Dólar MEP, CCL, blue, futuros | No hay API oficial abierta. dolarapi responde y queda fuera. |
+| Riesgo país EMBI y "riesgo país 2027" | EMBI es de J.P. Morgan. La búsqueda `riesgo pais` en datos.gob.ar no devolvió el índice. |
+| Intereses capitalizados por separado del primario | IMIG publica "intereses netos". No publica en esa serie la apertura pagados vs capitalizados. La nota metodológica lo dice. La variación del stock de deuda como contraste queda para cuando haya stock abierto. |
+| Curva AL30 / GD30 / TX26 | Esos tickers no están en el CSV 179. BYMA no se scrapea. |
+| Pobreza INDEC vs ODSA-UCA | ODSA no es un API abierto verificado en este pase. La fase 1 no mete una encuesta privada. |
+| IPC nacional vigente (nivel general, núcleo, estacionales, regulados) | La búsqueda "nivel general del ipc" devolvió series viejas (IPC resto hasta 2013, o "nivel de precios" sin la apertura pedida). No se elige un id ambiguo. |
+| Rollover de licitaciones | No se encontró un CSV de licitaciones con adjudicado y vencimiento en este pase. |
+| Resoluciones del BCRA con mercado afectado | El buscador es HTML. Sin índice JSON no hay vínculo automático serie ↔ comunicación. |
+
+## 3. Definiciones, lado a lado
+
+El panel no marca una fila como "la" reserva o "el" resultado. Cada fila es una definición.
+
+### 3.1 Reservas
+
+| Id de definición | Fórmula | Fuente | Cuándo hay número |
+|---|---|---|---|
+| `reserves.gross` | Stock de la variable 1 | BCRA v4 | Siempre que la serie tenga dato |
+| `reserves.ex-deg-2009` | Stock de la variable 74, tal como el BCRA la nombra | BCRA v4 | Siempre que haya dato. Si coincide con la 1, el gráfico lo muestra: no se fuerza una resta |
+| `reserves.gold-fx-placements` | Stock de la variable 75 | BCRA v4 | Igual. El 2024-06-05 coincidió con la bruta |
+| `reserves.gold-fx-placements-1245` | Stock de la variable 1245, título distinto al de la 75 | BCRA v4 | Cuando haya dato |
+| `reserves.fx-swap-liability` | Stock de la variable 76 | BCRA v4 | Cuando haya dato |
+| `reserves.deg-2009` | Stock de la variable 83 | BCRA v4 | Cuando haya dato |
+| `reserves.bopreal-and-legacy` | Stock de la variable 158 (LEBAC, LEDIV y BOPREAL, título conjunto) | BCRA v4 | Cuando haya dato. No se parte en tres |
+| `reserves.net.market` | Brutas − encajes − swap China − pases − depósitos del Tesoro − BOPREAL | — | Sin número. Faltan patas |
+| `reserves.net.imf` | La resta que fije el memorándum del programa vigente | FMI, texto del programa, no el DataMapper | Sin número |
+| `reserves.super-net` | Una resta más estricta que la neta, publicada por analistas | — | Sin número |
+
+Puente (cascada) en una fecha `t`:
+
+1. Barra de reservas brutas (variable 1).
+2. Una barra por cada componente de stock que ese día sea distinto de la bruta y distinto de cero (76, 83, 158, y 74 o 75 o 1245 solo si difieren de la 1).
+3. Un escalón "no explicado por las series abiertas" = bruta − suma de los componentes que sí se restan. El escalón existe para que la cascada cierre. No se lo llama "netas".
+
+Compras contra stock, en una ventana:
+
+- Barras: variable 78 (compra de divisas), 79, 80, 81, 82. Son flujos en millones de USD.
+- Línea: diferencia del stock de la variable 1 entre el extremo de la ventana.
+- La suma de los flujos no tiene por qué igualar al cambio del stock (valuación del oro, DEG, otros). El residuo se dibuja y se nombra "resto no abierto en estos cinco flujos".
+
+### 3.2 Dólar y tipo de cambio real
+
+| Id | Fórmula | Fuente |
+|---|---|---|
+| `fx.retail` | Variable 4, promedio vendedor minorista | BCRA |
+| `fx.wholesale` | Variable 5, mayorista de referencia | BCRA |
+| `fx.reference-usd` | `tipoCotizacion` de cambiarias USD | BCRA |
+| `fx.retail-wholesale-gap` | variable 4 / variable 5 − 1, el día en que ambas existen | cálculo sobre series publicadas |
+| `fx.mep` `fx.ccl` `fx.blue` `fx.futures` | — | sin fuente abierta |
+| `fx.reer` | Serie `116.4_TCRZE_2015_D_36_4`, base publicada 17-dic-2015 = 100 | SSPM, CC BY 4.0 |
+| `fx.reer.rebased` | `indice(t) / promedio(indice en el año base elegido) × 100` | la misma serie. El selector de año no cambia la serie guardada |
+
+El riesgo país no se superpone hasta que haya una serie con licencia. El hueco se ve en el gráfico como una serie ausente, con el motivo.
+
+### 3.3 Fiscal
+
+| Id | Fórmula | Fuente |
+|---|---|---|
+| `fiscal.primary` | IMIG resultado primario, millones de pesos corrientes | `452.3_RESULTADO_RIO_0_M_18_54` |
+| `fiscal.financial` | IMIG resultado financiero | `452.3_RESULTADO_ERO_0_M_20_25` |
+| `fiscal.interest-net` | IMIG intereses netos | `452.3_INTERESES_TOS_0_M_15_62` |
+| `fiscal.interest-paid` | intereses pagados en efectivo | no está como serie propia |
+| `fiscal.interest-capitalized` | intereses capitalizados, bajo la línea | no está como serie propia |
+| `fiscal.ex-privatizations` | primario sin ingresos de privatizaciones | no está separado en IMIG |
+| `fiscal.debt-stock-change` | contraste por variación del stock | sin stock abierto en este pase |
+
+Nota que el panel muestra junto a las tres series IMIG: son base caja, en pesos corrientes, y los intereses capitalizados no están en "intereses netos". Quien compare con un superávit "financiero de devengado" está usando otra definición. El panel no convierte una en la otra.
+
+### 3.4 Deuda, rollover y curva
+
+| Id | Qué es | Estado |
+|---|---|---|
+| `debt.stock.gross` `debt.stock.net-intrasector` `debt.stock.consolidated` | Stocks que discuten las cuentas públicas | Sin serie abierta conectada |
+| `debt.amortization-profile` | Vencimientos por moneda | Sin CSV de perfil en este pase |
+| `debt.rollover` | Adjudicado / vencido, con y sin los bonos que pagan el mismo día | Sin microdato de licitación |
+| `debt.yield.{ticker}` | `yield` del CSV 179 | Conectado para los tickers del archivo. No es la curva AL30/GD30 |
+| `debt.price.{ticker}` | cotización del mismo CSV | Igual |
+| `debt.years.{ticker}` | `ppv_en_anios` del mismo CSV | Sirve para ordenar una curva en una fecha, dentro de ese universo |
+
+### 3.5 Precios, salarios, pobreza, actividad
+
+| Id | Estado |
+|---|---|
+| `activity.emae-sa` | Conectado. EMAE desestacionalizado base 2004, vía SSPM |
+| `activity.gdp-growth.imf` | Conectado. DataMapper `NGDP_RPCH` de ARG |
+| `activity.gdp-growth.wb` | Conectado. `NY.GDP.MKTP.KD.ZG` |
+| IPC nivel, núcleo, estacionales, regulados, IPIM | Sin id inequívoco en este pase |
+| Salario real deflactado por IPC y por ENGHo | Sin las dos canastas como series limpias |
+| Pobreza EPH nacional y ODSA | No conectado |
+
+### 3.6 Normas
+
+Tabla `economy_documents`. En la fase 1 tiene una fila por fuente normativa (buscador de comunicaciones) con URL y la lista de series que *esa fuente debería* poder vincular el día que exista índice. No se inventan números de comunicación.
+
+## 4. Modelo de series
+
+Una observación es única por `(series_id, period, vintage)`.
+
+- `period` es la fecha de la observación, `YYYY-MM-DD` (el día, el primer día del mes, o el 1 de enero si el dato es anual).
+- `vintage` es la fecha en que esta corrida vio el valor, `YYYY-MM-DD`. Una corrección posterior inserta otra fila. No pisa el vintage viejo.
+- La lectura por defecto usa, para cada período, el vintage máximo. La lectura puede pedir un vintage fijo.
+- `value` es numérico. Un hueco de la fuente no se guarda como cero.
+- La serie guarda unidad, frecuencia, fórmula en texto, grupo de definición, rol (`published`, `reconstruction`, `unavailable`), editor, licencia y URL.
+
+Reconstrucción (`fx.reer.rebased`, brecha minorista/mayorista, puente) se calcula al leer. No se guarda como si fuera un dato del organismo. La respuesta incluye la fórmula y los ids de entrada.
+
+Ingesta idempotente:
+
+1. Traer la ventana.
+2. `INSERT` con clave `(series_id, period, vintage)`.
+3. Si la clave existe y el valor es el mismo, no se escribe de nuevo.
+4. Si la clave existe y el valor cambió dentro del mismo vintage (misma corrida, dato corregido a mitad de corrida), se actualiza esa fila y queda anotado en `economy_ingest_runs`.
+5. Correr dos veces la misma ventana y el mismo vintage no duplica filas.
+
+El backfill histórico parte la historia en ventanas (1000 días en el BCRA, que pagina de a 1000). Se puede reanudar: la ventana ya cargada no cambia el conteo.
+
+## 5. Arquitectura Cloudflare
+
+No se crea ningún recurso en esta entrega. El `wrangler.toml` nombra lo que habría que crear. El worker no tiene `routes` hacia `ciutatis.com`: un deploy accidental no se cuelga del dominio.
+
+```text
+apps/landing  /economia
+    lee el snapshot de fase 1 (estático)
+    y, si el worker existe, /api/economy/*
+        |
+workers/economy   (Hono, todavía no desplegado)
+    D1  ciutatis-db   (la base que ya usa workers/api)
+    R2  ciutatis-economy-raw   (no creado)
+    Queue ciutatis-economy-ingest   (no creada)
+    Cron  (definido, apagado por variable)
+    Durable Object EconomyGuide   (clase en código, no migrada en la cuenta)
+        |
+packages/economy
+    conectores, consulta, definiciones, simulación, agente determinista
+```
+
+Por qué cada pieza:
+
+| Pieza | Uso | Por qué no otra |
+|---|---|---|
+| Worker `ciutatis-economy` | HTTP de consulta y el cron de refresco | Separado del admin API para que un bug de ingesta no comparta el proceso de la sesión cívica. Misma cuenta, otra script. |
+| D1 `ciutatis-db` | Series, observaciones, vintages, corridas, fichas de documentos | El volumen de la fase 1 (ventana corta de unas decenas de series, más el CSV 179 recortado) entra en D1. Es la base que ya usan los datos de municipios. Analytics Engine no sirve: es un log de eventos, no una consulta de historia con vintage. |
+| R2 `ciutatis-economy-raw` | CSV y JSON crudos de cada corrida | El archivo 179 pesa 1,6 MB. Los crudos no van a D1. |
+| Queue | Un mensaje por fuente y por ventana de backfill | El cron solo encola. El consumidor pagina. Si la cola no existe, el backfill es el script de Node. |
+| Cron | Una vez por día, 11:00 UTC | El handler no hace nada si `ECONOMY_INGEST_ENABLED` no es `true`. |
+| Durable Object `EconomyGuide` | Estado de la vista de una sesión de chat | El SDK de Agents guarda el estado de esa sesión. No es un almacén de series. |
+
+La ingesta de producción queda apagada hasta el OK. El script `backfill` corre en una máquina, escribe un snapshot JSON y, si alguien aplica la migración en local, puede volcar SQL. No llama a `wrangler d1 execute --remote`.
+
+### 5.1 Consulta
+
+`GET /api/economy/series?group=`
+`GET /api/economy/observations?ids=&from=&to=&vintage=latest`
+`GET /api/economy/definitions?group=`
+`GET /api/economy/bridge?date=`
+`POST /api/economy/simulate` con un cuerpo chico y validado
+`POST /api/economy/guide` con mensaje y estado de vista
+
+Límites: a lo sumo 12 ids, a lo sumo 5000 filas, ids que matchean `^[a-z0-9._-]{1,80}$`, fechas `YYYY-MM-DD`. SQL solo con placeholders. Un id inválido es HTTP 400.
+
+`POST /api/economy/ingest` responde 404 si no está la variable `ECONOMY_INGEST_TOKEN`. Con el token, solo acepta un nombre de fuente del catálogo. No es un proxy abierto.
+
+### 5.2 Seguridad
+
+- Validación de ids, fechas, grupos y tamaño del mensaje (500 caracteres).
+- Consultas con parámetros ligados. El `IN` se arma con un `?` por id ya validado.
+- El worker de economía manda `content-security-policy: default-src 'none'; frame-ancestors 'none'`, `x-content-type-options: nosniff`, `referrer-policy: no-referrer` en las respuestas JSON.
+- No hay secretos en el repo. El token de ingesta y cualquier clave futura van por `wrangler secret`, y el código no los escribe en logs.
+- El agente no recibe una herramienta de escritura a D1 ni al repositorio.
+- Central de Deudores queda fuera.
+- Límite del guide: 30 mensajes cada 10 minutos por dirección, en memoria del isolate y, cuando el DO está activo, también en el estado de esa sesión.
+- No hay Workers AI. No hay endpoint que dispare gasto de modelo.
+
+La CSP de todo el sitio de landing no se cambia en esta fase: el sitio carga mapas y otros orígenes, y una CSP global a ciegas lo rompe. El JSON del panel sí la lleva.
+
+### 5.3 Costo, si Jorge habilita la cuenta
+
+Precios de lista leídos el 2026-12-18 en la documentación de Cloudflare. Hay que reconfirmarlos en el dashboard antes de prender nada. Esta entrega no cambia el plan.
+
+| Recurso | Qué habría que crear | Lista publicada | Qué pasa con la fase 1 |
+|---|---|---|---|
+| Workers | Worker nuevo `ciutatis-economy`, sin ruta de producción | El plan pago arranca en 5 USD por mes e incluye 10 millones de requests. El plan free existe, con CPU corta por invocación | La consulta chica puede entrar en el free. El backfill largo no debe correr dentro del worker free: corre el script de Node. Durable Objects, en la página de Workers, se cuentan dentro del uso que lleva a los 5 USD |
+| D1 | Ninguna base nueva. Migración `0011_economy.sql` sobre `ciutatis-db` (`2978f493-067e-40c8-ab7d-ca4b2926d17c`) | Free: 5 millones de filas leídas por día, 100.000 escritas por día, 5 GB. Pago: primeras 50 millones de escrituras del mes incluidas, después 1 USD por millón; almacenamiento 0,75 USD por GB después de 5 GB | La fase 1 queda lejos de 5 GB. Un backfill diario completo del catálogo de 4037 variables puede pasar las 100.000 escrituras del free en un día. Por eso el cron nace apagado |
+| R2 | Bucket `ciutatis-economy-raw` | Almacenamiento estándar 0,0185 USD por GB-mes en altas nuevas (0,015 USD hasta el 15-mar-2027 si la suscripción empezó antes del 1-ene-2027). Egress a internet en la lista: free | Unos pocos MB de CSV y JSON. Confirmar el cupo free del bucket antes de crearlo |
+| Queues | Cola `ciutatis-economy-ingest` | Free: 10.000 operaciones por día. Pago: 1 millón por mes, después 0,40 USD por millón | Sobran para un refresco diario de unas decenas de series |
+| Durable Objects | Clase `EconomyGuide` | La página de DO lista 100.000 requests por día en free y, en pago, 1 millón por mes y después 0,15 USD por millón. La página de Workers asocia el uso de DO al mínimo de 5 USD | Hace falta el OK explícito: crear la clase puede exigir el plan pago |
+| Workers AI | No se usa | Queda en cero | El agente es determinista |
+
+Costo de la fase 1 encendida con prudencia: 0 USD si la consulta y un DO liviano entran en los cupos free, o 5 USD por mes si la cuenta tiene que pasar a Workers Paid para publicar el DO. No hay otra línea de gasto prevista. No se activa nada de esto acá.
+
+## 6. UI
+
+Ruta pública `/economia` y `/es/economia`, dentro de la app de landing (Next.js 16, React 19, Tailwind 4), al lado de los datos de municipios. El nav público gana un enlace.
+
+La pantalla tiene:
+
+- Pestañas por grupo: reservas, dólar, fiscal, deuda, actividad.
+- Gráfico de líneas con la unidad en el eje y la fuente debajo de cada serie.
+- Cascada de reservas en la fecha elegida.
+- Compras contra variación del stock.
+- Selector de año base del tipo de cambio real.
+- Tabla de definiciones del grupo, incluidas las que no tienen número, con la fórmula y el motivo.
+- Filtro de fechas.
+- Descarga CSV de lo visible.
+- Panel del agente.
+
+El snapshot de la fase 1 viaja con el sitio. La pantalla funciona aunque el worker no esté desplegado. Cuando el worker exista, la misma UI puede leer `/api/economy`.
+
+### 6.1 ui-sdk (`vercel-labs/ui`)
+
+Qué es: un kit de comportamientos accesibles (foco, selección, pestañas, listbox, slider) para que un agente arme interfaz. No es una librería de gráficos. Repositorio `https://github.com/vercel-labs/ui`, licencia Apache-2.0, paquete `@ui-sdk/react` versión `0.1.0-beta.25` (beta), peer `react >= 19`. El landing ya usa React 19. Encaja para los controles.
+
+La fase 1 lo usa en las pestañas del grupo, el selector de año base y el slider del shock cambiario. Los gráficos son SVG propio: ui-sdk no trae charts, y sumar otra librería de charts no hace falta para líneas y cascada.
+
+No se usa como "el agente que modifica el frontend en producción". El readme empuja a darle el skill al agente de código. Eso editaría el repositorio. Acá el agente de la pantalla solo devuelve un parche de vista.
+
+## 7. Agente
+
+Dos capas, la misma función pura en el medio.
+
+1. `guide()` en `@ciutatis/economy`. Lee el store, cita serie, fuente y fecha, devuelve un texto y un parche de vista (`group`, `seriesIds`, `from`, `to`, `baseYear`, `fxShockPct`). No escribe.
+2. Durable Object `EconomyGuide`, subclase de `Agent` del paquete `agents` (Cloudflare Agents SDK, MIT, `agents@0.37.1`). Guarda el estado de la vista de esa sesión. `onRequest` llama a `guide()` y persiste solo ese estado. El paquete declara peers de IA como opcionales. No se instala Workers AI ni una API key de modelo.
+
+Simulaciones, todas etiquetadas como contabilidad sobre series publicadas, no como un modelo causal:
+
+| Pedido | Qué hace |
+|---|---|
+| Año base del TCR | `indice(t) / promedio del año × 100` |
+| Shock del tipo de cambio sobre un stock en pesos | El usuario pasa el stock en pesos. USD = stock / tipo de cambio. USD' = stock / (tipo de cambio × (1 + shock)). No inventa el stock de deuda |
+| Compras apagadas desde una fecha | `stock_sim(t) = stock(t) − suma de la variable 78 desde el día siguiente a la fecha`. El resto de los flujos queda igual. El gráfico compara las dos líneas |
+
+Si el mensaje pide netas FMI, blue o riesgo país, la respuesta dice que no hay serie y muestra las definiciones vecinas que sí tienen número.
+
+Límite de uso: 30 por 10 minutos por clave de sesión. Mensaje de más de 500 caracteres: 400.
+
+## 8. Fases
+
+**Fase 1 (esta entrega, sin deploy).** Esquema D1, conectores de lo que respondió, backfill a snapshot, API de consulta en el worker, panel, agente determinista, DO definido en código. Cron y cola apagados.
+
+**Fase 2.** IPC con id confirmado contra el texto del dataset INDEC, recaudación CSV 142/172, stock y perfil de deuda si la Secretaría de Finanzas publica un archivo estable, índice de comunicaciones si aparece un JSON, riesgo país solo con una licencia escrita.
+
+**Fase 3.** Backfill largo de las 4037 variables monetarias a R2 + D1, con el cron prendido y el plan que alcance para las escrituras. Cola por ventanas. Revisiones comparadas entre vintages en la UI.
+
+**Fase 4.** MEP/CCL/blue y la curva soberana vigente solo si hay un proveedor con licencia. Ahí se superpone riesgo país y TCR.
+
+## 9. Decisiones que necesita Jorge
+
+1. Aplicar `0011_economy.sql` en el D1 `ciutatis-db` de la cuenta. Es la base que ya está en producción para el portal cívico. La migración solo agrega tablas `economy_*`.
+2. Crear o no el worker, el bucket R2, la cola y la clase Durable Object. Crear el DO puede exigir Workers Paid (5 USD por mes de mínimo publicado).
+3. Dejar el panel en `/economia` del sitio público (esta propuesta) o solo dentro del admin.
+4. Confirmar que el agente siga sin modelo de lenguaje hasta una segunda decisión. Un modelo suma costo y una superficie de prompt injection.
+5. Aceptar que netas FMI, blue, EMBI y la curva AL30/GD30 se muestren como definiciones sin número hasta tener fuente.
+
+## 10. Qué no hace esta entrega
+
+- No corre `wrangler deploy`, `d1 execute --remote`, ni crea buckets, colas o clases en la cuenta.
+- No cambia el plan de Cloudflare.
+- No agrega runners self-hosted a los workflows.
+- No commitea secretos.
+- No scrapea BYMA, BNA ni el buscador de comunicaciones.
+- No publica un endpoint que llame a un modelo pago.
