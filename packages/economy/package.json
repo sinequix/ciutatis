@@ -8,11 +8,12 @@
   "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
-    "./snapshot.json": "./snapshots/phase1.json"
+    "./snapshot.json": "./snapshots/phase1.json",
+    "./panel.json": "./snapshots/panel.json"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/economy.test.ts",
+    "test": "tsx --test src/economy.test.ts src/dashboard.test.ts",
     "backfill": "tsx src/backfill-cli.ts"
   },
   "devDependencies": {

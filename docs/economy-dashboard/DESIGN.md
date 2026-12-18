@@ -34,7 +34,7 @@ Leyenda de la columna Estado: **responde** (se puede conectar), **parcial** (el 
 | INDEC (sitio) | `https://www.indec.gob.ar/` | HTML | Datos oficiales del INDEC. Muchas series se redistribuyen en el catálogo SSPM de datos.gob.ar. | El home responde HTTP 200. No hay una API JSON única de series. | No | **Parcial.** La fase 1 lee INDEC a través de las series SSPM que citan esa fuente (EMAE). El IPC nacional vigente no apareció con un id limpio en la búsqueda (ver 2.2). |
 | MECON / SSPM fiscal | Series IMIG en la API de series (dataset 452) | JSON | CC BY 4.0. Editor: Subsecretaría de Programación Macroeconómica (`datoseconomicos@mecon.gov.ar`). Landing del dataset: `https://www.economia.gob.ar/datos/` | Mensual, cobertura en 2.1. | No | **Responde**, vía datos.gob.ar. `https://www.argentina.gob.ar/economia/finanzas` es HTML 200, no una API. |
 | Deuda: títulos públicos | `https://infra.datos.gob.ar/catalog/sspm/dataset/179/distribution/179.1/download/titulos-publicos.csv` | CSV ancho: fecha, `{ticker}_cotizacion`, `{ticker}_yield`, `{ticker}_dur`, `{ticker}_ppv_en_anios` | CC BY 4.0 | Histórico de tickers viejos del MERVAL (aa19, aa26, …). No están AL30, GD30, AL29, GD35, TX26 ni AE38. | No | **Responde**, con ese universo de tickers. No es la curva soberana actual. |
-| Recaudación | Paquete CKAN `sspm-recursos-tributarios-totales-por-tributo` y `sspm-principales-subgrupos-recaudacion-tributaria` | CSV en `infra.datos.gob.ar` | CC BY 4.0 | Anual, trimestral y mensual. | No | **Responde** como archivo. La fase 1 no lo ingesta todavía: entra en la fase 2 junto con el resto del catálogo fiscal largo. |
+| Recaudación | Paquete CKAN `sspm-recursos-tributarios-totales-por-tributo` y `sspm-principales-subgrupos-recaudacion-tributaria` | CSV en `infra.datos.gob.ar` | CC BY 4.0 | Anual, trimestral y mensual. | No | **Responde** como archivo. El total mensual entra por la API de series (sección 2.3). La apertura por tributo queda para la fase 2. |
 | Banco Nación | `https://www.bna.com.ar/Personas` y `https://www.bna.com.ar/Cotizador/MonedasHistorico` | HTML | Cotización del banco. No se encontró un contrato de API. | El cotizador histórico devolvió un fragmento HTML (HTTP 200) sin rutas `/Cotizador/` machine-readable. | No | **Parcial.** No se parsea HTML. El tipo de cambio oficial de la fase 1 sale del BCRA (variables 4 y 5, y cambiarias USD). |
 | CNV | `https://www.cnv.gov.ar/` falla DNS. `https://www.argentina.gob.ar/cnv` y `https://www.cnv.gov.ar/SitioWeb/Home` | HTML | — | HTTP 200 en el portal de argentina.gob.ar. Sin API JSON encontrada. | No | **Parcial.** No se conecta. |
 | BYMA / BYMA Data | `https://open.bymadata.com.ar/` | HTML de una SPA | Cotizaciones de mercado. No hay una licencia abierta verificada para redistribuirlas. | HTTP 200. No se llamó a un endpoint de cotizaciones. | Probable registro | **No se conecta.** Tomar precios de la SPA sin un contrato abierto no entra en este panel. |
@@ -42,8 +42,8 @@ Leyenda de la columna Estado: **responde** (se puede conectar), **parcial** (el 
 | FMI DataMapper | `https://www.imf.org/external/datamapper/api/v1/NGDP_RPCH/ARG` | JSON | Copyright del FMI. Redistribuir la serie en un sitio público es bloqueante hasta tener un permiso escrito: ver la decisión 6. El path `/ARG` no filtra: la respuesta trae todos los países (se comprobó la clave `ARG`, 1980 = 0,7). | Anual, desde 1980 en el fragmento leído el 2026-12-18. | No | **Responde.** El conector filtra `ARG`. No se publica el snapshot del FMI hasta la decisión 6. |
 | FMI SDMX | `https://dataservices.imf.org/REST/SDMX_JSON.svc/...` | — | — | — | No | **No.** El nombre no resuelve (DNS). `https://sdmx.imf.org/rest/dataflow` dio HTTP 404. |
 | Banco Mundial | `https://api.worldbank.org/v2/country/ARG/indicator/NY.GDP.MKTP.KD.ZG?format=json` | JSON | CC BY 4.0 (términos de datos abiertos del Banco Mundial). | La primera llamada, con `per_page=2`, agotó el tiempo. La segunda, con `ARG` y `per_page=1`, respondió HTTP 200. `lastupdated` 2026-12-16. | No | **Responde**, con reintento. |
-| dolarapi.com | `https://dolarapi.com/v1/dolares` | JSON | Sitio de terceros. No se verificó una licencia de datos abiertos. El 2026-12-18 el oficial figuraba compra 1595 / venta 1645, `fechaActualizacion` 2026-12-17. | Spot, no es un archivo histórico oficial. | No | **Responde y no se conecta.** No es fuente oficial. |
-| argentinadatos.com | `https://api.argentinadatos.com/` y `.../v1/finanzas/indices/riesgo-pais` | JSON | Sitio de terceros. Sin licencia abierta verificada. El índice arranca en 1999. | Diaria, reconstruida por el sitio. | No | **Responde y no se conecta.** El riesgo país (EMBI) es de J.P. Morgan. No hay serie oficial abierta en la búsqueda de datos.gob.ar. |
+| dolarapi.com | `https://dolarapi.com/v1/dolares` | JSON | Sitio de terceros. No se verificó una licencia de datos abiertos. El 2026-12-18 el oficial figuraba compra 1595 / venta 1645, `fechaActualizacion` 2026-12-17. | Spot, no es un archivo histórico oficial. | No | **Responde y no se conecta.** Devuelve solo la cotización del día (7 filas el 2026-12-18), sin historia. Sus cotizaciones llegan al panel a través de argentinadatos, que la nombra como origen. |
+| argentinadatos.com | `https://api.argentinadatos.com/v1/cotizaciones/dolares/{casa}` y `.../v1/finanzas/indices/riesgo-pais` | JSON | Sitio de terceros. Su página de uso de datos (`/docs/uso.html`, leída el 2026-12-18, fechada 2026-10-15) permite consultar, guardar una copia y publicar un trabajo basado en los datos, con la cita "ArgentinaDatos https://argentinadatos.com". La licencia MIT cubre el programa y no las series. El sitio no cambia la licencia de lo que toma de terceros. | Diaria. Una llamada trae toda la historia de la serie. Pide no repetir una consulta en menos de unas 3 horas. | No | **Conectada como fuente no oficial** desde el 2026-12-18, por decisión de Jorge (decisión 5). Ver la sección 2.4. |
 
 ### 2.1 Series que la fase 1 sabe leer
 
@@ -89,14 +89,61 @@ Por eso estas definiciones se documentan y no se calculan con un número inventa
 | Reservas netas "de mercado" (brutas menos encajes, swap China, pases, depósitos del Tesoro, BOPREAL) | Faltan las patas. BOPREAL sí está (id 158). El pase pasivo con el exterior está (id 76) y el día probado valía 0. El resto no está en el catálogo. |
 | Reservas netas definición FMI | Vive en el memorándum técnico de cada programa. No es una serie de la API v4. |
 | "Súper netas" | Es una cuenta de analistas. No hay fuente abierta reproducible. |
-| Dólar MEP, CCL, blue, futuros | No hay API oficial abierta. dolarapi responde y queda fuera. |
-| Riesgo país EMBI y "riesgo país 2027" | EMBI es de J.P. Morgan. La búsqueda `riesgo pais` en datos.gob.ar no devolvió el índice. |
+| Dólar MEP, CCL y blue | No hay API oficial abierta. Desde el 2026-12-18 el panel los muestra desde una fuente no oficial, marcados (sección 2.4). |
+| Dólar futuro | No hay una API abierta de futuros con licencia verificada. Sigue sin número. |
+| Riesgo país EMBI y "riesgo país 2027" | La búsqueda `riesgo pais` en datos.gob.ar no devolvió el índice. El panel muestra el riesgo país que releva la fuente no oficial (sección 2.4), que no dice qué índice es. "Riesgo país 2027" sigue sin número. |
 | Intereses capitalizados por separado del primario | IMIG publica "intereses netos". No publica en esa serie la apertura pagados vs capitalizados. La nota metodológica lo dice. La variación del stock de deuda como contraste queda para cuando haya stock abierto. |
 | Curva AL30 / GD30 / TX26 | Esos tickers no están en el CSV 179. BYMA no se scrapea. |
 | Pobreza INDEC vs ODSA-UCA | ODSA no es un API abierto verificado en este pase. La fase 1 no mete una encuesta privada. |
-| IPC nacional vigente (nivel general, núcleo, estacionales, regulados) | La búsqueda "nivel general del ipc" devolvió series viejas (IPC resto hasta 2013, o "nivel de precios" sin la apertura pedida). No se elige un id ambiguo. |
+| IPC nacional, apertura de estacionales | El nivel general, el núcleo y los regulados entraron con el panel ampliado (sección 2.3), con id del dataset 148. La apertura de estacionales no se sumó. |
 | Rollover de licitaciones | No se encontró un CSV de licitaciones con adjudicado y vencimiento en este pase. |
 | Resoluciones del BCRA con mercado afectado | El buscador es HTML. Sin índice JSON no hay vínculo automático serie ↔ comunicación. |
+
+### 2.3 Series que suma el panel ampliado
+
+El panel de la sección 6 lee 98 series: las 48 de la fase 1, 46 más de fuentes oficiales y 4 de una fuente no oficial (sección 2.4). Las 46 no traen un organismo nuevo. Son más variables de las mismas APIs que ya respondían (BCRA v4, la API de series de datos.gob.ar y el Banco Mundial), con la misma licencia que su fuente en la tabla de arriba. La lista completa, con id, unidad y fórmula, es `packages/economy/src/catalog.ts`. La cobertura es la del snapshot `panel.json` generado el 2026-12-18.
+
+| Grupo | Series nuevas | Fuente | Frecuencia | Cobertura en el snapshot |
+|---|---|---|---|---|
+| Dinero y tasas | Circulación monetaria, billetes y monedas en poder del público, depósitos en efectivo y a plazo, M2 y su variación interanual, préstamos al sector privado en pesos y en dólares, depósitos en dólares, pases pasivos, LELIQ y NOTALQ, tasas BADLAR, TAMAR, depósitos a 30 días, préstamos personales y de política monetaria (BCRA 7, 12, 14, 16, 17, 21, 24, 25, 26, 44, 108, 109, 125, 152, 155, 160) | BCRA v4 | Diaria | Desde 2003-01-02, o desde el primer dato de la variable. La tasa de política monetaria termina el 2025-07-10 |
+| Precios | Inflación mensual, interanual y esperada a 12 meses (REM), CER y UVA (BCRA 27, 28, 29, 30, 31). IPC nacional: nivel general, núcleo y regulados (dataset 148) | BCRA v4. INDEC, vía SSPM | Mensual. CER y UVA diarias | Inflación desde 1992. IPC nacional desde 2016-12 |
+| Actividad | EMAE serie original, IPI manufacturero (original y desestacionalizado), ISAC, PIB a precios de 2004. PIB y PIB per cápita en USD corrientes | INDEC, vía SSPM. Banco Mundial | Mensual, trimestral y anual | Según la serie, desde 2004, 2012 o 2016. Banco Mundial desde 1992 |
+| Fiscal | Recaudación tributaria total, resultado primario con P.I.P. | SSPM | Mensual | Recaudación desde 1997. IMIG desde 2016 |
+| Sector externo | Exportaciones e importaciones totales. Cuenta corriente e importaciones como porcentaje del PIB | INDEC, vía SSPM. Banco Mundial | Mensual y anual | Desde 1992 |
+| Empleo e ingresos | Índice de salarios, RIPTE, línea de pobreza, tasas de desocupación y de empleo, población bajo la línea de pobreza. Gini, desocupación OIT y población | INDEC y Secretaría de Trabajo, vía SSPM. Banco Mundial | Mensual, trimestral, semestral y anual | Según la serie. RIPTE desde 1994 |
+
+Dos indicadores del Banco Mundial no entraron porque la llamada agotó el tiempo las veces que se probó: `NE.EXP.GNFS.ZS` y `GC.DOD.TOTL.GD.ZS`.
+
+El snapshot del panel guarda la historia desde 2003 para las series diarias y desde 1992 para las de menor frecuencia. Las proyecciones del FMI posteriores a la fecha del snapshot no se dibujan.
+
+### 2.4 Fuente no oficial: dólar blue, MEP, CCL y riesgo país
+
+El 2026-12-18 Jorge pidió sumar las cotizaciones paralelas y el riesgo país aunque ningún organismo público los publique. Eso cambia la decisión 5. Entran cuatro series, todas desde `api.argentinadatos.com`:
+
+| Serie | Id | Endpoint | Origen que nombra la API | Unidad | Cobertura en el snapshot |
+|---|---|---|---|---|---|
+| Dólar blue (venta) | `ad.dolar.blue` | `cotizaciones/dolares/blue` | DolarApi | ARS por USD | 2011-01-03 a 2026-12-17 |
+| Dólar MEP (venta) | `ad.dolar.mep` | `cotizaciones/dolares/bolsa` | DolarApi | ARS por USD | 2018-10-29 a 2026-12-17 |
+| Dólar contado con liquidación (venta) | `ad.dolar.ccl` | `cotizaciones/dolares/contadoconliqui` | DolarApi | ARS por USD | 2013-01-02 a 2026-12-17 |
+| Riesgo país | `ad.riesgo-pais` | `finanzas/indices/riesgo-pais` | Ámbito | puntos básicos | 2003-01-02 a 2026-12-17 |
+
+Qué se guarda y qué no:
+
+- Cada fila de dólar trae `compra` y `venta`. Se guarda `venta`, igual que el minorista del BCRA es el promedio vendedor. La compra no se guarda.
+- El riesgo país empieza en 1999 en la API. El snapshot lo corta en 2003, como el resto de las series diarias.
+- El blue viene en pesos enteros. Hasta 2017 se mueve en escalones de 5 % o más: figura en 4 de enero a octubre de 2011 y en 5 desde el 2011-11-01. La brecha contra el mayorista calculada con ese dato no sirve antes de 2018. El MEP y el CCL traen decimales.
+- Las tres cotizaciones traen una fila por día calendario. El sábado y el domingo repiten el último valor (en el blue, los 832 domingos y 798 de los 832 sábados). No son operaciones de ese día. El riesgo país tiene días sin fila (6.756 filas en 8.751 días).
+- La descarga manda el `User-Agent` del script de backfill, que nombra el proyecto y su repositorio, igual que con las demás fuentes.
+- La API no dice qué índice es el riesgo país. El panel no lo llama EMBI.
+- No se sumaron `oficial` (ya está la serie del BCRA), `cripto` ni `tarjeta`.
+
+Cómo se marcan. El catálogo tiene una sola fuente no oficial (`argentinadatos`) y una función, `isUnofficialSeries`, que la pantalla consulta. El editor de cada serie dice "ArgentinaDatos, origen … (no oficial)", así que la marca viaja con el número al pie del gráfico, a la tarjeta, al CSV y a la cita de la guía. Además, cada widget que usa una de estas series lleva la etiqueta "No oficial" en el título y una línea al pie, y la misma etiqueta aparece en el constructor, en las definiciones y en el widget de fuentes. Una serie combinada con una de estas (la brecha blue / mayorista) también queda marcada. "Dólar" a secas en la guía sigue siendo el mayorista del BCRA.
+
+Licencia. La cita que pide el sitio está en el campo de licencia de cada serie. El sitio no relicencia lo que toma de DolarApi y de Ámbito, y ninguno de los dos declara una licencia en lo que se leyó. Un índice de riesgo país suele ser propiedad de quien lo calcula. Por eso estas cuatro series entran en la lista bloqueante de la decisión 6 antes de un despliegue público.
+
+Actualización. `pnpm backfill --only argentinadatos --packed --merge-into <panel.json>` lee solo esta fuente (cuatro llamadas) y deja las demás series del archivo como estaban. Las dos fechas tienen que coincidir: un archivo empaquetado tiene una sola vintage.
+
+Efecto fuera del panel. Un `pnpm backfill` sin `--only` ahora también lee esta fuente, así que el próximo `phase1.json` que se genere va a traer las cuatro series, y con él el worker que lo carga. El `phase1.json` que está en el repositorio no se regeneró y no las tiene. Con ese archivo, `guide()` del worker responde "sin número" para las cuatro y dice que falta la fuente no oficial. Para generar un snapshot solo con fuentes oficiales hay que pasar `--only` con las otras seis.
 
 ## 3. Definiciones, lado a lado
 
@@ -144,11 +191,15 @@ Compras contra stock, en una ventana `[from, to]` con `from` ≤ `to`:
 | `fx.wholesale` | Variable 5, mayorista de referencia | BCRA |
 | `fx.reference-usd` | `tipoCotizacion` de cambiarias USD | BCRA |
 | `fx.retail-wholesale-gap` | variable 4 / variable 5 − 1, el día en que ambas existen | cálculo sobre series publicadas |
-| `fx.mep` `fx.ccl` `fx.blue` `fx.futures` | — | sin fuente abierta |
+| `fx.mep` `fx.ccl` `fx.blue` | Precio de venta que releva ArgentinaDatos | no oficial (sección 2.4) |
+| `fx.gap.blue` `fx.gap.ccl` | blue o CCL / variable 5 − 1 | cálculo con un lado no oficial |
+| `fx.risk` | Riesgo país en puntos básicos, como lo releva ArgentinaDatos | no oficial (sección 2.4) |
+| `fx.card` | — | dólar tarjeta y dólar cripto: la fuente no oficial los releva y no se conectaron |
+| `fx.futures` | — | sin fuente abierta |
 | `fx.reer` | Serie `116.4_TCRZE_2015_D_36_4`, base publicada 17-dic-2015 = 100 | SSPM, CC BY 4.0 |
 | `fx.reer.rebased` | `indice(t) / promedio(indice en el año base elegido) × 100` | la misma serie. El selector de año no cambia la serie guardada |
 
-El riesgo país no se superpone hasta que haya una serie con licencia. El hueco se ve en el gráfico como una serie ausente, con el motivo.
+El riesgo país se dibuja desde la fuente no oficial, con su marca. Un snapshot generado sin esa fuente lo muestra como un hueco, con el motivo.
 
 ### 3.3 Fiscal
 
@@ -293,31 +344,52 @@ Costo previsto de la fase 1: 0 USD, dentro de los cupos free. El mínimo de 5 US
 
 Ruta en inglés `/economy` y en español `/es/economia`, dentro de la app de landing (Next.js 16, React 19, Tailwind 4), al lado de los datos de municipios. `/economia` redirige a `/economy` para no dejar colgado el enlace corto. El nav público gana un enlace.
 
-La pantalla tiene:
+La pantalla es un tablero que arma quien lo usa. Tiene tres zonas:
 
-- Pestañas por grupo: reservas, dólar, fiscal, deuda, actividad.
-- Gráfico de líneas con la unidad en el eje y la fuente debajo de cada serie.
-- Cascada de reservas en la fecha elegida.
-- Compras contra variación del stock.
-- Selector de año base del tipo de cambio real.
-- Tabla de definiciones del grupo, incluidas las que no tienen número, con la fórmula y el motivo.
-- Filtro de fechas.
-- Descarga CSV de lo visible.
-- Panel del agente.
+- **Línea temporal, arriba.** Una franja con toda la historia del snapshot y los cambios de gobierno marcados. El rango se elige arrastrando la selección o sus bordes, con los atajos (1M a Máx) o escribiendo las fechas. "Comparar" pone dos puntos, A y B, que también se arrastran. Queda fija al hacer scroll.
+- **Widgets, en una grilla de cuatro columnas.** Se agregan con el constructor, se reordenan arrastrando, se duplican, se combinan y cambian de tamaño. Hay ocho tipos: gráfico, indicador, tabla, puente de reservas, compras contra stock, definiciones de un grupo, simulación y fuentes. Diez vistas armadas (panorama, reservas, dólar, precios, dinero y tasas, fiscal, actividad, sector externo, empleo e ingresos, deuda) reemplazan los widgets de una vez.
+- **Guía, a la derecha.** El chat de la sección 7. En pantallas angostas es un cajón que se abre con un botón.
 
-El snapshot de la fase 1 se carga solo en esa ruta (import dinámico o fetch del asset). No entra en el bundle inicial del resto de las páginas públicas. La pantalla funciona aunque el worker no esté desplegado. Cuando el worker exista, la misma UI puede leer `/api/economy`.
+Reglas de los widgets:
+
+- Un gráfico acepta hasta ocho series. Si las unidades difieren, dibuja un panel por unidad. Nunca dos ejes en el mismo panel. La alternativa es el cálculo "base 100".
+- Una serie puede ser una combinación de dos, fecha por fecha: cociente, diferencia, suma o producto. La combinación lleva la etiqueta "se calcula acá" y usa el último dato publicado de la serie más lenta mientras no sea viejo.
+- Cálculos sobre la serie: valor publicado, variación contra el período anterior, variación interanual, diferencia, acumulado y base 100. Un hueco de la fuente no se lee como una variación y la línea se corta ahí.
+- Con una comparación activa, cada widget muestra el dato publicado en A y en B (el último en esa fecha o antes, con su fecha real) y la diferencia. La base 100 se apoya en A.
+- Cada gráfico tiene su tabla y su descarga CSV, y debajo la fuente y la fecha del último dato.
+
+El estado del tablero es un objeto (`DashboardState`: rango, comparación y lista de widgets) que solo cambia con acciones tipadas (`DashboardAction`) a través de un reductor puro en `@ciutatis/economy`. La línea temporal, el constructor y la guía despachan las mismas acciones, así que deshacer y rehacer valen para las tres. El tablero se guarda en `localStorage` del navegador. "Copiar enlace" lo pone en el fragmento de la URL, que no viaja al servidor. Un tablero leído de un enlace o del almacenamiento pasa por el mismo validador y pierde lo que el catálogo no tiene.
+
+El snapshot del panel (`panel.json`, formato por columnas: 98 series, unas 227.000 observaciones, alrededor de 635 KB comprimido) se carga solo en esa ruta con un import dinámico. No entra en el bundle inicial del resto de las páginas públicas. El snapshot `phase1.json` sigue siendo el que usa el worker. La pantalla funciona aunque el worker no esté desplegado. Cuando el worker exista, la misma UI puede leer `/api/economy`.
 
 ### 6.1 ui-sdk (`vercel-labs/ui`)
 
 Qué es: un kit de comportamientos accesibles (foco, selección, pestañas, listbox, slider) para que un agente arme interfaz. No es una librería de gráficos. Repositorio `https://github.com/vercel-labs/ui`, licencia Apache-2.0. Versiones fijadas: `@ui-sdk/react@0.1.0-beta.25` y `@ui-sdk/core@0.1.0-beta.25`. Siguen en beta: un control primario puede cambiar de API. Peer `react >= 19`. El landing ya usa React 19. Encaja para los controles.
 
-La fase 1 lo usa en las pestañas del grupo, el selector de año base y el slider del shock cambiario. Los gráficos son SVG propio: ui-sdk no trae charts, y sumar otra librería de charts no hace falta para líneas y cascada.
+La fase 1 lo usó en las pestañas del grupo, el selector de año base y el slider del shock cambiario. El tablero ampliado no lo usa: sus controles son botones, campos y menús nativos, y el arrastre de widgets usa `@dnd-kit`, que el landing ya tenía. Los gráficos son SVG propio: ui-sdk no trae charts, y sumar otra librería de charts no hace falta para líneas, barras y cascada.
 
 No se usa como "el agente que modifica el frontend en producción". El readme empuja a darle el skill al agente de código. Eso editaría el repositorio. Acá el agente de la pantalla solo devuelve un parche de vista.
 
 ## 7. Agente
 
-Dos capas, la misma función pura en el medio.
+La guía del tablero es `assist()` en `@ciutatis/economy`. Corre en el navegador, sobre el snapshot. Lee el mensaje con un vocabulario fijo en español e inglés y devuelve un texto, las citas (serie, valor, unidad, fecha, editor) y una lista de `DashboardAction`. El tablero aplica esas acciones con el mismo reductor que usa el resto de la pantalla, y cada respuesta trae un "Deshacer". Sigue sin modelo de lenguaje (decisión 4): un texto que no reconoce no produce ninguna acción, y la respuesta lo dice y sugiere pedidos que sí entiende.
+
+Qué entiende:
+
+| Pedido | Ejemplo | Acción |
+|---|---|---|
+| Rango | "últimos 5 años", "desde marzo de 2024", "el gobierno de Macri", "toda la historia" | `setRange` |
+| Comparación | "compará diciembre 2023 con hoy", "sacá la comparación" | `setCompare`, `clearCompare` |
+| Agregar | "agregá inflación mensual en barras", "tabla de reservas", "agregá el dólar blue", "agregá el riesgo país", "agregá la brecha cambiaria" | `addWidget` |
+| Combinar | "base monetaria en dólares", "exportaciones menos importaciones", "juntá salarios e IPC en base 100" | `addWidget` con una serie combinada, o `mergeWidgets` |
+| Editar y quitar | "pasá reservas a área", "sacá el gráfico de tasas" | `updateWidget`, `removeWidget` |
+| Vistas | "cargá la vista fiscal", "vaciá el panel", "reiniciá" | `replaceWidgets` |
+| Simulaciones | "año base 2015", "compras en cero desde el 13/12/2023" | `addWidget` de simulación |
+| Preguntas | "¿cuánto valía el dólar el 13/12/2023?" | Ninguna. Responde con el dato y su cita |
+
+Un mensaje puede traer varios pedidos ("mostrame los últimos 5 años y sacá la comparación"). Se leen de a uno, cada uno contra el tablero que deja el anterior. El mensaje tiene el mismo tope de 500 caracteres que en el worker. El límite de 30 pedidos cada 10 minutos de la sección 5.2 no se aplica acá: la guía corre en la página y no llama a ningún servicio, así que no hay un recurso que cuidar. Ese límite sigue valiendo para la ruta del worker.
+
+Del lado del worker siguen las dos capas de la fase 1, con la misma función pura en el medio.
 
 1. `guide()` en `@ciutatis/economy`. Lee el store, cita serie, fuente y fecha, devuelve un texto y un parche de vista (`group`, `seriesIds`, `from`, `to`, `baseYear`, `fxShockPct`). No escribe.
 2. Durable Object `EconomyGuide`, subclase de `Agent` del paquete `agents` (Cloudflare Agents SDK, MIT). Versión fijada: `agents@0.37.1`. `onRequest` llama a `guide()` y, si el JSON es inválido o la entrada no pasa la validación, responde 400. La ruta pública no llama a `getAgentByName` con un id elegido por el cliente: `guide()` corre en el worker y la vista vuelve en la respuesta. El paquete declara peers de IA como opcionales. No se instala Workers AI ni una API key de modelo.
@@ -330,7 +402,7 @@ Simulaciones, todas etiquetadas como contabilidad sobre series publicadas, no co
 | Shock del tipo de cambio sobre un stock en pesos | El usuario pasa el stock en pesos. USD = stock / tipo de cambio. USD' = stock / (tipo de cambio × (1 + shock)). No inventa el stock de deuda |
 | Compras apagadas desde una fecha | `stock_sim(t) = stock(t) − suma de la variable 78 desde el día siguiente a la fecha`. El resto de los flujos queda igual. El gráfico compara las dos líneas |
 
-Si el mensaje pide netas FMI, blue o riesgo país, la respuesta dice que no hay serie y muestra las definiciones vecinas que sí tienen número.
+Si el mensaje pide netas FMI o dólar futuro, la respuesta dice que no hay serie y muestra las definiciones vecinas que sí tienen número. Blue, MEP ("dólar bolsa"), CCL ("contado con liqui", "cable") y riesgo país tienen número desde la fuente no oficial, y la respuesta que dibuja o cita uno de ellos agrega una línea que dice que no es un dato oficial. "Brecha" a secas sigue siendo minorista sobre mayorista. "Brecha cambiaria" es blue sobre mayorista. "Brecha entre el blue y el oficial" o "entre el CCL y el MEP" arma un solo cociente con las dos cotizaciones nombradas, en ese orden. El dólar tarjeta y el dólar cripto se responden como huecos (`fx.card`): la fuente los releva y no se conectaron. Con un snapshot sin esa fuente, los cuatro vuelven a responderse como huecos.
 
 Límite de uso: el de la sección 5.2, 30 requests cada 10 minutos por IP, no por clave de sesión. Mensaje de más de 500 caracteres: 400. Un `EconomyInputError` del Durable Object también sale como 400.
 
@@ -338,11 +410,13 @@ Límite de uso: el de la sección 5.2, 30 requests cada 10 minutos por IP, no po
 
 **Fase 1 (implementación propuesta en [#23](https://github.com/sinequix/ciutatis/pull/23) y [#25](https://github.com/sinequix/ciutatis/pull/25); este pull request solo trae el diseño).** Esquema D1, conectores de lo que respondió, backfill a snapshot, API de consulta en el worker, panel, agente determinista, clase DO en código. Cron comentado y cola sin escritura.
 
-**Fase 2.** IPC con id confirmado contra el texto del dataset INDEC, recaudación CSV 142/172, stock y perfil de deuda si la Secretaría de Finanzas publica un archivo estable, índice de comunicaciones si aparece un JSON, riesgo país solo con una licencia escrita.
+**Tablero ampliado.** Línea temporal con rango y comparación, widgets que se arman y se combinan, guía a la derecha que modifica el tablero, las 4 series no oficiales de la sección 2.4 y las 46 series de la sección 2.3, entre ellas el IPC nacional y la recaudación total que estaban anotados para la fase 2. Todo corre en el navegador sobre `panel.json`. No cambia el worker ni el esquema D1.
+
+**Fase 2.** Apertura de estacionales del IPC, recaudación por tributo (CSV 142/172), stock y perfil de deuda si la Secretaría de Finanzas publica un archivo estable, índice de comunicaciones si aparece un JSON, y los términos de uso del riesgo país y de las cotizaciones paralelas por escrito antes de un despliegue público.
 
 **Fase 3.** Backfill largo de las 4037 variables monetarias a R2 + D1, con el cron prendido y el plan que alcance para las escrituras. Cola por ventanas. Revisiones comparadas entre vintages en la UI.
 
-**Fase 4.** MEP/CCL/blue y la curva soberana vigente solo si hay un proveedor con licencia. Ahí se superpone riesgo país y TCR.
+**Fase 4.** La curva soberana vigente solo si hay un proveedor con licencia, y un proveedor con licencia para MEP, CCL y blue que reemplace a la fuente no oficial. Riesgo país y TCR ya se pueden superponer en un widget en base 100.
 
 ## 9. Decisiones
 
@@ -350,8 +424,8 @@ Límite de uso: el de la sección 5.2, 30 requests cada 10 minutos por IP, no po
 2. Crear el worker, el bucket R2 y la cola si entran en el plan free. La clase Durable Object SQLite también entra en el plan free. No se activa Workers Paid.
 3. El panel vive en el sitio público: inglés en `/economy`, español en `/es/economia`.
 4. El agente sigue sin modelo de lenguaje. Un modelo suma costo y una superficie de prompt injection.
-5. Netas FMI, blue, EMBI y la curva AL30/GD30 se muestran como definiciones sin número hasta tener fuente.
-6. **Bloqueante para tratar las series del BCRA y del FMI como contenido público redistribuible.** El JSON del BCRA no trae licencia machine-readable y pide citar la fuente. El DataMapper del FMI está bajo copyright del FMI. El snapshot de la fase 1 las incluye para la revisión interna. Antes de presentarlas como un producto de datos abiertos hace falta el texto legal del BCRA y un permiso escrito del FMI. El Banco Mundial y la SSPM (CC BY 4.0) pueden mostrarse con atribución. Central de Deudores no se llama.
+5. Netas FMI, dólar futuro y la curva AL30/GD30 se muestran como definiciones sin número hasta tener fuente. **Cambiada el 2026-12-18 por Jorge:** blue, MEP, CCL y riesgo país dejaron de ser huecos y se muestran desde una fuente no oficial, marcados en cada lugar donde aparece el número (sección 2.4). Antes de esa fecha esta decisión los dejaba sin número.
+6. **Bloqueante para tratar las series del BCRA y del FMI como contenido público redistribuible.** Desde el 2026-12-18 también alcanza a las cuatro series de la fuente no oficial: ArgentinaDatos permite el uso con cita, pero no relicencia lo que toma de DolarApi y de Ámbito, y falta saber de quién es el índice de riesgo país. El JSON del BCRA no trae licencia machine-readable y pide citar la fuente. El DataMapper del FMI está bajo copyright del FMI. El snapshot de la fase 1 las incluye para la revisión interna. Antes de presentarlas como un producto de datos abiertos hace falta el texto legal del BCRA y un permiso escrito del FMI. El Banco Mundial y la SSPM (CC BY 4.0) pueden mostrarse con atribución. Central de Deudores no se llama.
 
 ## 10. Qué no hace este diseño
 

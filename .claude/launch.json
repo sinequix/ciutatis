@@ -34,6 +34,15 @@
       "port": 5180
     },
     {
+      "name": "landing",
+      "runtimeExecutable": "/bin/sh",
+      "runtimeArgs": [
+        "-c",
+        "cd apps/landing && LANDING_PORT=3210 pnpm dev"
+      ],
+      "port": 3210
+    },
+    {
       "name": "artifact-directions",
       "runtimeExecutable": "/bin/sh",
       "runtimeArgs": [

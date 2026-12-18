@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
-import { PUBLISHED_SERIES } from "./catalog.js";
+import { backfill } from "./backfill.js";
+import { PUBLISHED_SERIES, UNOFFICIAL_SOURCE_ID, isUnofficialSeries } from "./catalog.js";
 import { fxShockOnPesoStock, purchaseVersusStock, purchasesOff, rebaseRealExchangeRate, reservesBridge } from "./derive.js";
 import { allowRequest, guide } from "./guide.js";
-import { parseBcraDetail, parseBcraFx, parseBondCsv, parseDatosGobAr, parseImfGrowth, parseWorldBankGrowth } from "./parse.js";
+import { parseArgentinaDatos, parseBcraDetail, parseBcraFx, parseBondCsv, parseDatosGobAr, parseImfGrowth, parseWorldBankGrowth } from "./parse.js";
 import { MemoryStore } from "./store.js";
 import { EconomyInputError, isSeriesId, parseSeriesIds, tokensMatch } from "./validate.js";
 
@@ -70,6 +71,63 @@ describe("parsers", () => {
     const rows = parseWorldBankGrowth([{}, [{ date: "2023", value: -1.6 }, { date: "2022", value: null }]], VINTAGE);
     assert.equal(rows.length, 1);
     assert.equal(rows[0]?.value, -1.6);
+  });
+
+  it("stores the selling price of a relayed dollar quote and the level of a relayed index", () => {
+    const quotes = parseArgentinaDatos(
+      "ad.dolar.blue",
+      [
+        { casa: "blue", compra: 1210, venta: 1230, fecha: "2024-06-05" },
+        { casa: "blue", compra: 1190, venta: 1200, fecha: "2024-06-04" },
+        { casa: "blue", compra: 1195, venta: 1215, fecha: "2024-06-04" },
+        { casa: "blue", compra: 1180, venta: null, fecha: "2024-06-03" },
+        { casa: "blue", compra: 0, venta: 0, fecha: "2024-06-02" },
+        { casa: "blue", compra: 1, venta: 2, fecha: "ayer" },
+      ],
+      VINTAGE,
+    );
+    assert.deepEqual(quotes, [
+      { seriesId: "ad.dolar.blue", period: "2024-06-04", vintage: VINTAGE, value: 1215 },
+      { seriesId: "ad.dolar.blue", period: "2024-06-05", vintage: VINTAGE, value: 1230 },
+    ]);
+    assert.deepEqual(parseArgentinaDatos("ad.riesgo-pais", [{ valor: 937, fecha: "1999-01-22" }], VINTAGE), [
+      { seriesId: "ad.riesgo-pais", period: "1999-01-22", vintage: VINTAGE, value: 937 },
+    ]);
+    assert.deepEqual(parseArgentinaDatos("ad.riesgo-pais", { error: "no" }, VINTAGE), []);
+  });
+
+  it("reads only the sources it is asked for and cuts a relayed history at the first day asked", async () => {
+    const urls: string[] = [];
+    const fetchImpl = (async (input: Parameters<typeof fetch>[0]) => {
+      const url = String(input);
+      urls.push(url);
+      const body = url.endsWith("riesgo-pais")
+        ? [{ valor: 937, fecha: "1999-01-22" }, { valor: 1900, fecha: "2024-01-02" }]
+        : [{ compra: 990, venta: 1000, fecha: "2024-01-02" }, { compra: 995, venta: 1005, fecha: "2024-01-09" }];
+      return new Response(JSON.stringify(body), { status: 200 });
+    }) as typeof fetch;
+    const snapshot = await backfill(new MemoryStore(), {
+      from: "2003-01-01",
+      to: "2024-01-03",
+      vintage: "2024-01-03",
+      fetchImpl,
+      only: [UNOFFICIAL_SOURCE_ID],
+    });
+    assert.deepEqual(urls, [
+      "https://api.argentinadatos.com/v1/cotizaciones/dolares/blue",
+      "https://api.argentinadatos.com/v1/cotizaciones/dolares/bolsa",
+      "https://api.argentinadatos.com/v1/cotizaciones/dolares/contadoconliqui",
+      "https://api.argentinadatos.com/v1/finanzas/indices/riesgo-pais",
+    ]);
+    assert.deepEqual(snapshot.runs, [{ sourceId: UNOFFICIAL_SOURCE_ID, ok: true, detail: "fetched", rows: 4 }]);
+    assert.deepEqual(snapshot.observations.map((row) => `${row.seriesId} ${row.period} ${row.value}`), [
+      "ad.dolar.blue 2024-01-02 1000",
+      "ad.dolar.mep 2024-01-02 1000",
+      "ad.dolar.ccl 2024-01-02 1000",
+      "ad.riesgo-pais 2024-01-02 1900",
+    ]);
+    assert.ok(snapshot.series.every(isUnofficialSeries));
+    assert.ok(snapshot.series.every((item) => /no oficial/.test(item.publisher) && /argentinadatos\.com/.test(item.license)));
   });
 
   it("parses bond yield columns and skips empty cells", () => {
@@ -206,6 +264,14 @@ describe("guide", () => {
     assert.match(reply.text, /sin número/);
     assert.equal(reply.view.group, "reserves");
     assert.ok(reply.citations.some((item) => item.seriesId === "bcra.monetarias.1" && item.period === "2024-06-05"));
+  });
+
+  it("says the unofficial series have no number in a store loaded without that source", async () => {
+    const reply = await guide(await seeded(), "explicame el dólar", { group: "fx", seriesIds: [] });
+    assert.match(reply.text, /Dólar blue: sin número\. Ningún organismo público lo publica/);
+    assert.match(reply.text, /Riesgo país: sin número\. Ningún organismo público lo publica/);
+    assert.match(reply.text, /Dólar futuro: sin número\. No open futures API/);
+    assert.ok(!reply.citations.some((item) => item.seriesId.startsWith("ad.")));
   });
 
   it("rebases when asked for a base year", async () => {
