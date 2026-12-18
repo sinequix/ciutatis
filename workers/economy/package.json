@@ -1,0 +1,21 @@
+{
+  "name": "@ciutatis/workers-economy",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "typecheck": "tsc --noEmit",
+    "deploy": "echo \"Refusing to deploy. See docs/economy-dashboard/DESIGN.md\" && exit 1"
+  },
+  "dependencies": {
+    "@ciutatis/economy": "workspace:*",
+    "agents": "0.37.1",
+    "hono": "^4.7.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250109.0",
+    "typescript": "^5.7.3",
+    "wrangler": "^4.40.0"
+  }
+}

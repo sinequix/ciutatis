@@ -1,0 +1,46 @@
+# Economy query worker. Not deployed.
+# No [[routes]]: a deploy does not attach this worker to ciutatis.com.
+# Apply the D1 migration and create the R2 bucket, queue, and Durable Object
+# class only after the design in docs/economy-dashboard/DESIGN.md is approved.
+name = "ciutatis-economy"
+main = "src/index.ts"
+compatibility_date = "2026-04-17"
+compatibility_flags = ["nodejs_compat"]
+
+account_id = "b9f5ebc6c05975fab56f056782461b77"
+
+[vars]
+ECONOMY_INGEST_ENABLED = "false"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "ciutatis-db"
+database_id = "2978f493-067e-40c8-ab7d-ca4b2926d17c"
+migrations_dir = "../../packages/db-cloudflare/src/migrations"
+
+# Bucket does not exist yet. Do not create it from this change.
+[[r2_buckets]]
+binding = "RAW"
+bucket_name = "ciutatis-economy-raw"
+
+# Queue does not exist yet. The consumer drops messages while ingest is off.
+[[queues.producers]]
+binding = "INGEST_QUEUE"
+queue = "ciutatis-economy-ingest"
+
+[[queues.consumers]]
+queue = "ciutatis-economy-ingest"
+max_batch_size = 4
+
+# No cron until ingest is approved. A schedule whose handler returns
+# immediately would still register a no-op trigger.
+# [triggers]
+# crons = ["0 11 * * *"]
+
+[[durable_objects.bindings]]
+name = "ECONOMY_GUIDE"
+class_name = "EconomyGuide"
+
+[[migrations]]
+tag = "v1-economy-guide"
+new_sqlite_classes = ["EconomyGuide"]
