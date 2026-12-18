@@ -8,10 +8,12 @@ import {
   IndexedStore,
   PRESET_IDS,
   SeriesIndex,
+  SHARE_KEY,
   applyActions,
-  dashboardFromUnknown,
   isoDay,
+  openDashboard,
   presetWidgets,
+  shareFragment,
   type DashboardAction,
   type DashboardState,
   type PackedSnapshot,
@@ -30,9 +32,7 @@ type Range = { from: string; to: string };
 type Compare = { a: string; b: string };
 
 const STORAGE_KEY = "ciutatis.economy.panel.v1";
-const HASH_KEY = "panel=";
 const MAX_HISTORY = 60;
-const MAX_HASH = 24_000;
 
 interface Loaded {
   index: SeriesIndex;
@@ -91,21 +91,6 @@ function shiftMonths(iso: string, months: number): string {
   return date.toISOString().slice(0, 10);
 }
 
-function encodeState(state: DashboardState): string {
-  let binary = "";
-  for (const byte of new TextEncoder().encode(JSON.stringify(state))) binary += String.fromCharCode(byte);
-  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
-}
-
-function decodeState(text: string): unknown {
-  try {
-    const binary = atob(text.replaceAll("-", "+").replaceAll("_", "/"));
-    return JSON.parse(new TextDecoder().decode(Uint8Array.from(binary, (char) => char.charCodeAt(0))));
-  } catch {
-    return null;
-  }
-}
-
 function packedFile(mod: unknown): PackedSnapshot {
   const record = mod as { default?: PackedSnapshot } & Partial<PackedSnapshot>;
   if (record.format === "packed-1") return record as PackedSnapshot;
@@ -122,7 +107,9 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
   const [builder, setBuilder] = useState<{ widget: WidgetSpec | null } | null>(null);
   const [dockOpen, setDockOpen] = useState(true);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [copied, setCopied] = useState<"" | "ok" | "failed">("");
+  const [copied, setCopied] = useState<"" | "ok" | "failed" | "tooLong">("");
+  // The reader's saved panel while a shared link shows another one. Nothing is saved until they choose.
+  const [kept, setKept] = useState<DashboardState | null>(null);
   const [headerHeight, setHeaderHeight] = useState(0);
   const [timelineHeight, setTimelineHeight] = useState(0);
   const timelineRef = useRef<HTMLDivElement>(null);
@@ -145,21 +132,20 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
           [{ type: "replaceWidgets", widgets: presetWidgets("overview") }],
           known,
         );
-        let stored: DashboardState | null = null;
+        let stored: string | null = null;
         try {
-          const hash = window.location.hash.replace(/^#/, "");
-          if (hash.startsWith(HASH_KEY) && hash.length < MAX_HASH) {
-            stored = dashboardFromUnknown(decodeState(hash.slice(HASH_KEY.length)), known);
-            // A shared link opens once. After that the reader's own edits win.
-            window.history.replaceState(null, "", window.location.pathname + window.location.search);
-          }
-          if (!stored) {
-            const raw = window.localStorage.getItem(STORAGE_KEY);
-            stored = raw ? dashboardFromUnknown(JSON.parse(raw), known) : null;
-          }
+          stored = window.localStorage.getItem(STORAGE_KEY);
         } catch {
+          // Storage can be blocked. A shared link still opens.
           stored = null;
         }
+        const hash = window.location.hash;
+        const opened = openDashboard({ hash, stored }, known);
+        if (hash.replace(/^#/, "").startsWith(SHARE_KEY)) {
+          // A shared link opens once, so a reload does not bring it back over the reader's choice.
+          window.history.replaceState(null, "", window.location.pathname + window.location.search);
+        }
+        setKept(opened.kept ? withinLimits(opened.kept, extent) : null);
         setLoaded({
           index,
           store: new IndexedStore(index),
@@ -168,7 +154,7 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
           extent,
           points: packed.data.reduce((total, item) => total + item.t.length, 0),
         });
-        send({ type: "init", state: withinLimits(stored ?? fallback, extent) });
+        send({ type: "init", state: withinLimits(opened.state ?? fallback, extent) });
       })
       .catch(() => {
         if (!cancelled) setLoadFailed(true);
@@ -181,7 +167,8 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
   const present = history?.present ?? null;
 
   useEffect(() => {
-    if (!present) return;
+    // A panel that came from a link does not replace the saved one until the reader keeps it.
+    if (!present || kept) return;
     const timer = window.setTimeout(() => {
       try {
         window.localStorage.setItem(STORAGE_KEY, JSON.stringify(present));
@@ -190,7 +177,7 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
       }
     }, 300);
     return () => window.clearTimeout(timer);
-  }, [present]);
+  }, [present, kept]);
 
   // The timeline sticks under the site header, and the chat under both.
   useEffect(() => {
@@ -304,14 +291,25 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
 
   async function share() {
     if (!present) return;
-    try {
-      const url = `${window.location.origin}${window.location.pathname}#${HASH_KEY}${encodeState(present)}`;
-      await navigator.clipboard.writeText(url);
-      setCopied("ok");
-    } catch {
-      setCopied("failed");
+    // A link the page would refuse to open is not copied.
+    const fragment = shareFragment(present);
+    if (!fragment) {
+      setCopied("tooLong");
+    } else {
+      try {
+        await navigator.clipboard.writeText(`${window.location.origin}${window.location.pathname}#${fragment}`);
+        setCopied("ok");
+      } catch {
+        setCopied("failed");
+      }
     }
-    window.setTimeout(() => setCopied(""), 2200);
+    window.setTimeout(() => setCopied(""), fragment ? 2200 : 5000);
+  }
+
+  function backToOwnPanel() {
+    if (!kept) return;
+    send({ type: "init", state: kept });
+    setKept(null);
   }
 
   if (loadFailed) {
@@ -398,7 +396,9 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
               </button>
               <button type="button" className={tool} onClick={() => void share()} title={t.share}>
                 {copied === "ok" ? <Check className="h-3.5 w-3.5" /> : <Link2 className="h-3.5 w-3.5" />}
-                <span className="hidden @2xl:inline">{copied === "ok" ? t.shared : copied === "failed" ? t.shareFailed : t.share}</span>
+                <span className={copied === "failed" || copied === "tooLong" ? undefined : "hidden @2xl:inline"} aria-live="polite">
+                  {copied === "ok" ? t.shared : copied === "failed" ? t.shareFailed : copied === "tooLong" ? t.shareTooLong : t.share}
+                </span>
               </button>
               <button type="button" className={tool} onClick={() => loadPreset("overview")} title={t.reset} aria-label={t.reset}>
                 <RotateCcw className="h-3.5 w-3.5" />
@@ -411,6 +411,18 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
               ) : null}
             </div>
           </div>
+
+          {kept ? (
+            <div role="status" className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-[var(--border-strong)] bg-[var(--panel)] px-3 py-2 text-xs text-[var(--ink)]">
+              <p className="min-w-0 flex-1 basis-64 leading-relaxed">{t.sharedNotice}</p>
+              <button type="button" className={tool} onClick={backToOwnPanel}>
+                {t.sharedBack}
+              </button>
+              <button type="button" className={`${tool} !border-[var(--ink)] !bg-[var(--ink)] !text-white hover:!bg-black`} onClick={() => setKept(null)}>
+                {t.sharedKeep}
+              </button>
+            </div>
+          ) : null}
 
           {present.widgets.length === 0 ? (
             <div className="grid min-h-56 place-items-center rounded-md border border-dashed border-[var(--border-strong)] px-6 py-12 text-center text-sm text-[var(--muted-strong)]">

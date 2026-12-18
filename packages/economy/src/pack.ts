@@ -64,23 +64,46 @@ export function packSnapshot(snapshot: SnapshotFile): PackedSnapshot {
 /**
  * Puts the sources read in `addition` into `base` and leaves every other
  * source as it was. Both files must carry the same vintage, because a packed
- * file has one vintage for all of its series.
+ * file has one vintage for all of its series. A source whose run failed in
+ * `addition` is not merged: `base` keeps the series and the run it had, so a
+ * fetch that fails cannot remove data from the file.
  */
 export function mergePacked(base: PackedSnapshot, addition: PackedSnapshot): PackedSnapshot {
+  assertPacked(base);
+  assertPacked(addition);
   if (base.vintage !== addition.vintage) {
     throw new EconomyInputError(`cannot merge vintage ${addition.vintage} into ${base.vintage}. Run a full backfill.`);
   }
-  const replaced = new Set(addition.runs.map((run) => run.sourceId));
+  const replaced = new Set(addition.runs.filter((run) => run.ok).map((run) => run.sourceId));
+  const added = addition.series.filter((item) => replaced.has(item.sourceId));
+  const addedIds = new Set(added.map((item) => item.id));
   const dropped = new Set(base.series.filter((item) => replaced.has(item.sourceId)).map((item) => item.id));
-  for (const item of addition.series) dropped.add(item.id);
+  for (const id of addedIds) dropped.add(id);
   return {
     format: "packed-1",
     generatedAt: addition.generatedAt,
     vintage: base.vintage,
-    series: [...base.series.filter((item) => !dropped.has(item.id)), ...addition.series],
-    data: [...base.data.filter((entry) => !dropped.has(entry.id)), ...addition.data].sort((a, b) => a.id.localeCompare(b.id)),
-    runs: [...base.runs.filter((run) => !replaced.has(run.sourceId)), ...addition.runs],
+    series: [...base.series.filter((item) => !dropped.has(item.id)), ...added],
+    data: [
+      ...base.data.filter((entry) => !dropped.has(entry.id)),
+      ...addition.data.filter((entry) => addedIds.has(entry.id)),
+    ].sort((a, b) => a.id.localeCompare(b.id)),
+    runs: [...base.runs.filter((run) => !replaced.has(run.sourceId)), ...addition.runs.filter((run) => run.ok)],
   };
+}
+
+/** Throws when a value read from disk is not a packed snapshot. */
+export function assertPacked(value: unknown): asserts value is PackedSnapshot {
+  const record = value as Partial<PackedSnapshot> | null;
+  const ok =
+    record != null &&
+    typeof record === "object" &&
+    record.format === "packed-1" &&
+    typeof record.vintage === "string" &&
+    Array.isArray(record.series) &&
+    Array.isArray(record.data) &&
+    Array.isArray(record.runs);
+  if (!ok) throw new EconomyInputError("not a packed snapshot (format packed-1 with series, data and runs)");
 }
 
 export interface SeriesColumn {

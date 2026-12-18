@@ -3,9 +3,8 @@ import path from "node:path";
 
 import { backfill } from "./backfill.js";
 import { seriesById } from "./catalog.js";
-import { mergePacked, packSnapshot } from "./pack.js";
+import { assertPacked, mergePacked, packSnapshot } from "./pack.js";
 import { MemoryStore } from "./store.js";
-import type { PackedSnapshot } from "./types.js";
 
 function arg(name: string, fallback: string): string {
   const index = process.argv.indexOf(name);
@@ -39,7 +38,10 @@ let output: unknown = snapshot;
 if (packed) {
   const fresh = packSnapshot(snapshot);
   if (mergeInto) {
-    const merged = mergePacked(JSON.parse(await readFile(mergeInto, "utf8")) as PackedSnapshot, fresh);
+    const base: unknown = JSON.parse(await readFile(mergeInto, "utf8"));
+    assertPacked(base);
+    // A source that failed is left as the file had it. The run list below still reports the failure.
+    const merged = mergePacked(base, fresh);
     output = { ...merged, series: merged.series.map((item) => seriesById(item.id) ?? item) };
   } else {
     output = fresh;

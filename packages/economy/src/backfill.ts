@@ -7,6 +7,8 @@ const USER_AGENT = "CiutatisEconomy/0.1 (+https://github.com/sinequix/ciutatis)"
 const BOND_URL = "https://infra.datos.gob.ar/catalog/sspm/dataset/179/distribution/179.1/download/titulos-publicos.csv";
 const REER_ID = "sspm.116.4_TCRZE_2015_D_36_4";
 const DATOS_PAGE = 5000;
+/** 100,000 rows: more than 270 years of a daily series. */
+const DATOS_MAX_PAGES = 20;
 
 export interface BackfillOptions {
   /** First day asked of the daily series. */
@@ -90,17 +92,20 @@ async function datosSeries(
 ): Promise<Observation[]> {
   const rows: Observation[] = [];
   let cursor = from;
-  for (let page = 0; page < 20; page += 1) {
+  for (let page = 0; page < DATOS_MAX_PAGES; page += 1) {
     const url = `https://apis.datos.gob.ar/series/api/series/?ids=${encodeURIComponent(item.sourceKey)}&start_date=${cursor}&limit=${DATOS_PAGE}`;
     const body = (await getJson(url, fetchImpl)) as Parameters<typeof parseDatosGobAr>[1];
     const parsed = parseDatosGobAr(item.id, body, vintage);
     rows.push(...parsed);
     const received = body.data?.length ?? 0;
     const lastPeriod = body.data?.[received - 1]?.[0];
-    if (received < DATOS_PAGE || !lastPeriod) break;
+    if (received < DATOS_PAGE || !lastPeriod) return rows;
+    // A full page that does not move the date forward would repeat for ever.
+    if (lastPeriod < cursor) throw new Error(`a full page ends at ${lastPeriod}, before its start date ${cursor}`);
     cursor = addDays(lastPeriod, 1);
   }
-  return rows;
+  // The series is longer than the pages read. A cut history must not look complete, so the series fails.
+  throw new Error(`more than ${DATOS_MAX_PAGES * DATOS_PAGE} rows. History cut at ${cursor}`);
 }
 
 async function eachSeries(

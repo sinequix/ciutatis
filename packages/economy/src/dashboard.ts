@@ -21,6 +21,12 @@ export const COMBINE_OPS: CombineOp[] = ["ratio", "diff", "sum", "product"];
 export const MAX_WIDGETS = 24;
 export const MAX_WIDGET_SERIES = 8;
 const MAX_TITLE = 120;
+/** Upper limit for a peso stock or an exchange rate a reader types into a simulation. */
+const SIMULATION_MAX = 1e18;
+/** The part of a share link after the `#`. */
+export const SHARE_KEY = "panel=";
+/** A longer share fragment is not opened, so one is not made either. */
+export const MAX_SHARE_CHARS = 24_000;
 
 /** A published series, or two published series combined point by point. */
 export type SeriesRef = { id: string } | { op: CombineOp; a: string; b: string; label?: string };
@@ -96,22 +102,22 @@ function cleanRef(value: unknown, known?: (id: string) => boolean): SeriesRef | 
 function cleanSimulation(value: unknown): SimulationSpec | undefined {
   if (!value || typeof value !== "object") return undefined;
   const record = value as Record<string, unknown>;
-  if (record.kind === "fx-rebase" && Number.isInteger(record.baseYear)) {
-    return { kind: "fx-rebase", baseYear: record.baseYear as number };
+  const within = (item: unknown, min: number, max: number): item is number =>
+    typeof item === "number" && Number.isFinite(item) && item >= min && item <= max;
+  if (record.kind === "fx-rebase" && Number.isInteger(record.baseYear) && within(record.baseYear, 1997, 2100)) {
+    return { kind: "fx-rebase", baseYear: record.baseYear };
   }
   if (record.kind === "reserve-purchases-off" && isDate(record.from)) {
     return { kind: "reserve-purchases-off", from: record.from };
   }
+  // The same limits the calculation has: a positive stock and rate, and a shock that keeps the rate positive.
   if (
     record.kind === "fx-shock-debt" &&
-    [record.pesoStock, record.fx, record.shockPct].every((item) => typeof item === "number" && Number.isFinite(item))
+    within(record.pesoStock, Number.MIN_VALUE, SIMULATION_MAX) &&
+    within(record.fx, Number.MIN_VALUE, SIMULATION_MAX) &&
+    within(record.shockPct, -99.99, 100_000)
   ) {
-    return {
-      kind: "fx-shock-debt",
-      pesoStock: record.pesoStock as number,
-      fx: record.fx as number,
-      shockPct: record.shockPct as number,
-    };
+    return { kind: "fx-shock-debt", pesoStock: record.pesoStock, fx: record.fx, shockPct: record.shockPct };
   }
   return undefined;
 }
@@ -218,7 +224,7 @@ export function reduceDashboard(
       const widget = normalizeWidget(action.widget, nextId(state.widgets), known);
       if (!widget) return state;
       const widgets = [...state.widgets];
-      const index = action.index == null ? widgets.length : Math.max(0, Math.min(widgets.length, action.index));
+      const index = Number.isInteger(action.index) ? Math.max(0, Math.min(widgets.length, action.index as number)) : widgets.length;
       widgets.splice(index, 0, widget);
       return { ...state, widgets };
     }
@@ -235,7 +241,7 @@ export function reduceDashboard(
     }
     case "moveWidget": {
       const from = state.widgets.findIndex((item) => item.id === action.id);
-      if (from < 0) return state;
+      if (from < 0 || !Number.isInteger(action.toIndex)) return state;
       const to = Math.max(0, Math.min(state.widgets.length - 1, action.toIndex));
       if (from === to) return state;
       const widgets = [...state.widgets];
@@ -323,6 +329,63 @@ export function dashboardFromUnknown(value: unknown, known?: (id: string) => boo
     widgets.push(widget);
   }
   return { version: 1, range: { from, to }, compare, widgets };
+}
+
+// ── Share links and the saved panel ────────────────────────────────────────
+
+function encodeDashboard(state: DashboardState): string {
+  let binary = "";
+  for (const byte of new TextEncoder().encode(JSON.stringify(state))) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}
+
+function decodeDashboard(text: string, known?: (id: string) => boolean): DashboardState | null {
+  try {
+    const binary = atob(text.replaceAll("-", "+").replaceAll("_", "/"));
+    const value: unknown = JSON.parse(new TextDecoder().decode(Uint8Array.from(binary, (char) => char.charCodeAt(0))));
+    return dashboardFromUnknown(value, known);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The fragment of a share link for this panel, without the `#`. Null when it
+ * would be longer than a reader's page accepts, so a link that cannot open is
+ * never copied.
+ */
+export function shareFragment(state: DashboardState): string | null {
+  const fragment = `${SHARE_KEY}${encodeDashboard(state)}`;
+  return fragment.length <= MAX_SHARE_CHARS ? fragment : null;
+}
+
+export interface OpenedDashboard {
+  /** The panel to show: the linked one, else the saved one, else null. */
+  state: DashboardState | null;
+  fromLink: boolean;
+  /**
+   * The reader's saved panel when a link shows a different one. The page must
+   * not overwrite it until the reader chooses to keep the linked panel.
+   */
+  kept: DashboardState | null;
+}
+
+/** Decides what to show from the address fragment and the stored panel. Both are untrusted text. */
+export function openDashboard(
+  input: { hash: string; stored: string | null },
+  known?: (id: string) => boolean,
+): OpenedDashboard {
+  let own: DashboardState | null = null;
+  try {
+    own = input.stored ? dashboardFromUnknown(JSON.parse(input.stored), known) : null;
+  } catch {
+    own = null;
+  }
+  const hash = input.hash.replace(/^#/, "");
+  const linked =
+    hash.startsWith(SHARE_KEY) && hash.length <= MAX_SHARE_CHARS ? decodeDashboard(hash.slice(SHARE_KEY.length), known) : null;
+  const replaces = linked != null && own != null && JSON.stringify(linked) !== JSON.stringify(own);
+  return { state: linked ?? own, fromLink: linked != null, kept: replaces ? own : null };
 }
 
 // ── Starting dashboards ────────────────────────────────────────────────────

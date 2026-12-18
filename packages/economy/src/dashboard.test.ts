@@ -5,18 +5,22 @@ import { describe, it } from "node:test";
 import { assist, normalizeText, type AssistantContext } from "./assistant.js";
 import { DEFINITIONS, PUBLISHED_SERIES, isUnofficialSeries } from "./catalog.js";
 import {
+  MAX_SHARE_CHARS,
   MAX_WIDGETS,
   PRESET_IDS,
   SERIES,
+  SHARE_KEY,
   applyActions,
   dashboardFromUnknown,
+  openDashboard,
   presetWidgets,
   reduceDashboard,
   seriesRefIds,
+  shareFragment,
   type DashboardState,
 } from "./dashboard.js";
 import { purchasesOff, rebaseRealExchangeRate } from "./derive.js";
-import { IndexedStore, SeriesIndex, dayNumber, isoDay, mergePacked, packSnapshot } from "./pack.js";
+import { IndexedStore, SeriesIndex, assertPacked, dayNumber, isoDay, mergePacked, packSnapshot } from "./pack.js";
 import { combineColumns, decimate, transformColumn, valueAt } from "./transform.js";
 import type { Observation, PackedSnapshot, SnapshotFile } from "./types.js";
 import { EconomyInputError } from "./validate.js";
@@ -135,6 +139,30 @@ describe("packed snapshot", () => {
     ]);
     assert.deepEqual(merged.runs.map((run) => `${run.sourceId} ${run.ok}`), ["bcra-monetarias true", "argentinadatos true"]);
     assert.throws(() => mergePacked(base, { ...addition, vintage: "2026-12-19" }), EconomyInputError);
+
+    // A fetch that failed leaves the file as it was: no series lost, and the run it had.
+    const failed: PackedSnapshot = {
+      ...addition,
+      series: [],
+      data: [],
+      runs: [{ sourceId: "bcra-monetarias", ok: false, detail: "503", rows: 0 }],
+    };
+    const kept = mergePacked(merged, failed);
+    assert.deepEqual(kept.series.map((item) => item.id), merged.series.map((item) => item.id));
+    assert.deepEqual(kept.data, merged.data);
+    assert.deepEqual(kept.runs, merged.runs);
+    // A partial fetch does not replace the whole source either.
+    const partial: PackedSnapshot = {
+      ...addition,
+      series: [meta(SERIES.blue)],
+      data: [{ id: SERIES.blue, t: [20000], v: [7] }],
+      runs: [{ sourceId: "argentinadatos", ok: false, detail: "partial. ad.riesgo-pais: 503", rows: 1 }],
+    };
+    assert.deepEqual(mergePacked(merged, partial).data, merged.data);
+
+    assert.throws(() => mergePacked({ format: "rows", series: [] } as unknown as PackedSnapshot, addition), EconomyInputError);
+    assert.throws(() => assertPacked([1, 2]), EconomyInputError);
+    assert.doesNotThrow(() => assertPacked(merged));
   });
 });
 
@@ -276,6 +304,86 @@ describe("dashboard reducer", () => {
     assert.notEqual(state.widgets[1]?.id, "w7");
     assert.equal(dashboardFromUnknown({ widgets: [] }), null);
   });
+
+  it("ignores a move or an insert at a position that is not a whole number", () => {
+    const state = applyActions(
+      empty(index),
+      [
+        { type: "addWidget", widget: { kind: "stat", series: [{ id: SERIES.reserves }] } },
+        { type: "addWidget", widget: { kind: "stat", series: [{ id: SERIES.wholesale }] } },
+      ],
+      known,
+    );
+    assert.equal(reduceDashboard(state, { type: "moveWidget", id: "w2", toIndex: Number.NaN }, known), state);
+    assert.equal(reduceDashboard(state, { type: "moveWidget", id: "w2", toIndex: 0.5 }, known), state);
+    assert.deepEqual(reduceDashboard(state, { type: "moveWidget", id: "w2", toIndex: -3 }, known).widgets.map((item) => item.id), ["w2", "w1"]);
+    const appended = reduceDashboard(state, { type: "addWidget", widget: { kind: "stat", series: [{ id: SERIES.retail }] }, index: Number.NaN }, known);
+    assert.deepEqual(appended.widgets.map((item) => item.id), ["w1", "w2", "w3"]);
+  });
+
+  it("drops a simulation whose numbers the calculation would refuse", () => {
+    const sim = (simulation: unknown) =>
+      dashboardFromUnknown({ range: { from: "2024-01-01", to: "2025-01-01" }, widgets: [{ kind: "simulation", simulation }] }, known)?.widgets.length;
+    assert.equal(sim({ kind: "fx-rebase", baseYear: 2015 }), 1);
+    assert.equal(sim({ kind: "fx-rebase", baseYear: 999_999 }), 0);
+    assert.equal(sim({ kind: "fx-rebase", baseYear: 1900 }), 0);
+    assert.equal(sim({ kind: "fx-shock-debt", pesoStock: 1e12, fx: 1000, shockPct: 10 }), 1);
+    assert.equal(sim({ kind: "fx-shock-debt", pesoStock: 1e12, fx: 0, shockPct: 10 }), 0);
+    assert.equal(sim({ kind: "fx-shock-debt", pesoStock: -5, fx: 1000, shockPct: 10 }), 0);
+    assert.equal(sim({ kind: "fx-shock-debt", pesoStock: 1e12, fx: 1000, shockPct: -100 }), 0);
+    assert.equal(sim({ kind: "fx-shock-debt", pesoStock: 1e300, fx: 1000, shockPct: 10 }), 0);
+  });
+});
+
+describe("share links and the saved panel", () => {
+  const index = fixture();
+  const known = (id: string) => index.has(id);
+  const withWidget = (id: string): DashboardState =>
+    reduceDashboard(empty(index), { type: "addWidget", widget: { kind: "stat", series: [{ id }], title: "Título con ñ y —" } }, known);
+
+  it("opens a link it made, and reads the fragment through the same validation as a stored panel", () => {
+    const shared = withWidget(SERIES.reserves);
+    const fragment = shareFragment(shared);
+    assert.ok(fragment && fragment.startsWith(SHARE_KEY));
+    assert.ok(!/[+/=]/.test(fragment.slice(SHARE_KEY.length)));
+    assert.deepEqual(openDashboard({ hash: `#${fragment}`, stored: null }, known), { state: shared, fromLink: true, kept: null });
+
+    const unknownSeries = shareFragment({ ...shared, widgets: [{ ...shared.widgets[0]!, series: [{ id: "bcra.monetarias.424242" }] }] });
+    assert.deepEqual(openDashboard({ hash: `#${unknownSeries}`, stored: null }, known).state?.widgets, []);
+  });
+
+  it("keeps the reader's saved panel apart when a link shows a different one", () => {
+    const own = withWidget(SERIES.wholesale);
+    const shared = withWidget(SERIES.reserves);
+    const opened = openDashboard({ hash: `#${shareFragment(shared)}`, stored: JSON.stringify(own) }, known);
+    assert.deepEqual(opened, { state: shared, fromLink: true, kept: own });
+    // The same panel on both sides leaves nothing to keep apart.
+    assert.equal(openDashboard({ hash: `#${shareFragment(own)}`, stored: JSON.stringify(own) }, known).kept, null);
+  });
+
+  it("falls back to the saved panel when the fragment is not a panel", () => {
+    const own = withWidget(SERIES.wholesale);
+    const stored = JSON.stringify(own);
+    for (const hash of ["", "#other", `#${SHARE_KEY}`, `#${SHARE_KEY}%%%`, `#${SHARE_KEY}${"A".repeat(MAX_SHARE_CHARS)}`]) {
+      assert.deepEqual(openDashboard({ hash, stored }, known), { state: own, fromLink: false, kept: null }, hash.slice(0, 20));
+    }
+    assert.deepEqual(openDashboard({ hash: "", stored: "{not json" }, known), { state: null, fromLink: false, kept: null });
+    assert.deepEqual(openDashboard({ hash: "", stored: null }, known), { state: null, fromLink: false, kept: null });
+  });
+
+  it("does not make a link that is too long to open", () => {
+    let state = empty(index);
+    const series = [SERIES.reserves, SERIES.wholesale, SERIES.retail].flatMap((a) =>
+      [SERIES.reserves, SERIES.wholesale, SERIES.retail].map((b) => ({ op: "ratio" as const, a, b, label: `${a} sobre ${b} `.repeat(4) })),
+    );
+    for (let i = 0; i < MAX_WIDGETS; i += 1) {
+      state = reduceDashboard(state, { type: "addWidget", widget: { kind: "chart", series: series.slice(0, 8), title: "x".repeat(120) } }, known);
+    }
+    assert.equal(state.widgets.length, MAX_WIDGETS);
+    assert.equal(state.widgets[0]?.series.length, 8);
+    assert.equal(shareFragment(state), null);
+    assert.ok((shareFragment(withWidget(SERIES.reserves))?.length ?? 0) < MAX_SHARE_CHARS);
+  });
 });
 
 describe("presets and vocabulary against the shipped snapshot", () => {
@@ -299,6 +407,17 @@ describe("presets and vocabulary against the shipped snapshot", () => {
       );
       assert.equal(state.widgets.length, drafts.length, preset);
     }
+  });
+
+  it("carries the same titles, units, formulas and licences as the catalog", () => {
+    // The file is one long line, so a stale description would not show in a diff.
+    for (const entry of PUBLISHED_SERIES) {
+      assert.deepEqual(packed.series.find((item) => item.id === entry.id), entry, entry.id);
+    }
+    // The bond columns are the only series the catalog does not list one by one: the CSV names them.
+    const extra = packed.series.filter((item) => !PUBLISHED_SERIES.some((entry) => entry.id === item.id));
+    assert.ok(extra.every((item) => item.sourceId === "sspm-bond-csv"), extra.map((item) => item.id).join(" "));
+    assert.ok(packed.runs.every((run) => run.ok));
   });
 
   it("every stable id and every definition series is in the catalog", () => {

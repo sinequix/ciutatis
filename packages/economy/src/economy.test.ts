@@ -130,6 +130,33 @@ describe("parsers", () => {
     assert.ok(snapshot.series.every((item) => /no oficial/.test(item.publisher) && /argentinadatos\.com/.test(item.license)));
   });
 
+  it("fails a paged series whose full pages do not move forward, and says so in the run", async () => {
+    // Every answer is one full page that ends on the same day, as if the API ignored start_date.
+    const page = JSON.stringify({
+      data: Array.from({ length: 5000 }, (_, row) => [`2003-01-${String((row % 28) + 1).padStart(2, "0")}`, row]),
+    });
+    let calls = 0;
+    const fetchImpl = (async () => {
+      calls += 1;
+      return new Response(page, { status: 200 });
+    }) as typeof fetch;
+    const snapshot = await backfill(new MemoryStore(), {
+      from: "2003-01-01",
+      to: "2026-12-18",
+      vintage: "2026-12-18",
+      fetchImpl,
+      only: ["datosgobar-series"],
+    });
+    const paged = PUBLISHED_SERIES.filter((item) => item.sourceId === "datosgobar-series");
+    // Two pages each: the second one shows that the date did not advance.
+    assert.equal(calls, paged.length * 2);
+    assert.equal(snapshot.runs.length, 1);
+    assert.equal(snapshot.runs[0]?.ok, false);
+    assert.match(snapshot.runs[0]?.detail ?? "", /^partial\. .*a full page ends at 2003-01-\d\d, before its start date/);
+    assert.equal(snapshot.series.length, 0);
+    assert.equal(snapshot.observations.length, 0);
+  });
+
   it("parses bond yield columns and skips empty cells", () => {
     const csv = [
       "indice_tiempo,aa26_cotizacion,aa26_yield,aa26_ppv_en_anios",

@@ -16,25 +16,30 @@ export {
 export {
   COMBINE_OPS,
   MARKS,
+  MAX_SHARE_CHARS,
   MAX_WIDGETS,
   MAX_WIDGET_SERIES,
   PRESET_IDS,
   SERIES,
+  SHARE_KEY,
   TRANSFORMS,
   WIDGET_KINDS,
   applyActions,
   dashboardFromUnknown,
   normalizeWidget,
+  openDashboard,
   presetWidgets,
   reduceDashboard,
   seriesRefIds,
   seriesRefKey,
+  shareFragment,
 } from "./dashboard.js";
 export type {
   CombineOp,
   DashboardAction,
   DashboardState,
   Mark,
+  OpenedDashboard,
   PresetId,
   SeriesRef,
   SimulationSpec,
@@ -56,7 +61,7 @@ export {
 export { DEFAULT_VIEW, allowRequest, guide, viewFromUnknown } from "./guide.js";
 export { MILESTONES, TERMS } from "./milestones.js";
 export type { Milestone } from "./milestones.js";
-export { IndexedStore, SeriesIndex, dayNumber, isoDay, mergePacked, packSnapshot } from "./pack.js";
+export { IndexedStore, SeriesIndex, assertPacked, dayNumber, isoDay, mergePacked, packSnapshot } from "./pack.js";
 export type { SeriesColumn } from "./pack.js";
 export { parseArgentinaDatos, parseBcraDetail, parseBcraFx, parseBondCsv, parseDatosGobAr, parseImfGrowth, parseWorldBank, parseWorldBankGrowth } from "./parse.js";
 export { MemoryStore, classifyObservation, loadSnapshot } from "./store.js";
