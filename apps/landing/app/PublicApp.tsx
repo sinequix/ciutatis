@@ -741,7 +741,14 @@ export default function PublicApp({ initialRouteState }: { initialRouteState: Ro
       <div className="h-1 w-full bg-[var(--ink)]" />
       <div className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(circle_at_top,rgba(196,169,98,0.05),transparent_40%),linear-gradient(180deg,rgba(255,255,255,0)_0%,#fdfcfb_100%)]" />
       <Header locale={locale} route={route} alternatePath={altPath} />
-      <main className="mx-auto flex w-full max-w-7xl flex-col px-4 pb-20 pt-10 sm:px-6 lg:px-12 lg:pb-32 lg:pt-24">
+      {/* The economy panel lays out its own full-width columns: timeline, widgets and guide. */}
+      <main
+        className={
+          route === "economy"
+            ? "flex w-full flex-col"
+            : "mx-auto flex w-full max-w-7xl flex-col px-4 pb-20 pt-10 sm:px-6 lg:px-12 lg:pb-32 lg:pt-24"
+        }
+      >
         {route === "home" ? <HomePage locale={locale} /> : null}
         {route === "govops" ? <GovOpsPage locale={locale} /> : null}
         {route === "scrutiny" ? <ScrutinyPage locale={locale} /> : null}

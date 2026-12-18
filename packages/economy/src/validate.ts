@@ -1,8 +1,8 @@
-import { MAX_OBSERVATIONS, MAX_SERIES_IDS, type DefinitionGroup } from "./types.js";
+import { DEFINITION_GROUPS, MAX_OBSERVATIONS, MAX_SERIES_IDS, type DefinitionGroup } from "./types.js";
 
 const SERIES_ID = /^[A-Za-z0-9._-]{1,80}$/;
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
-const GROUPS = new Set<DefinitionGroup>(["reserves", "fx", "fiscal", "debt", "activity"]);
+const GROUPS = new Set<DefinitionGroup>(DEFINITION_GROUPS);
 
 export class EconomyInputError extends Error {
   constructor(message: string) {
@@ -40,7 +40,7 @@ export function parseOptionalDate(value: string | undefined, label: string): str
 export function parseGroup(value: string | undefined): DefinitionGroup | undefined {
   if (value == null || value === "") return undefined;
   if (!GROUPS.has(value as DefinitionGroup)) {
-    throw new EconomyInputError("group must be reserves, fx, fiscal, debt, or activity");
+    throw new EconomyInputError(`group must be one of ${DEFINITION_GROUPS.join(", ")}`);
   }
   return value as DefinitionGroup;
 }

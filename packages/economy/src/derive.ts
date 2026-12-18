@@ -1,19 +1,40 @@
 import { BRIDGE_ALTERNATE_IDS, BRIDGE_SUBTRACT_IDS, FLOW_SERIES_IDS, seriesById } from "./catalog.js";
 import { latestVintage } from "./store.js";
 import type { BridgeStep, EconomyStore, Observation, SimulationResult } from "./types.js";
-import { EconomyInputError, parseIsoDate } from "./validate.js";
+import { EconomyInputError, addDays, parseIsoDate } from "./validate.js";
 
 const REER_ID = "sspm.116.4_TCRZE_2015_D_36_4";
 const GROSS_ID = "bcra.monetarias.1";
 const PURCHASE_ID = "bcra.monetarias.78";
 
-async function points(store: EconomyStore, seriesIds: string[], from?: string, to?: string): Promise<Observation[]> {
-  const page = await store.observations({ seriesIds, from, to, vintage: "latest", limit: 5000 });
-  if (page.truncated) {
-    throw new EconomyInputError("observation page truncated; refusing a partial result");
+const PAGE_ROWS = 5000;
+const MAX_PAGES = 64;
+
+/**
+ * Reads every observation of each series in the window. A long history is
+ * more than one 5,000-row page, so each series is read in pages by date. A
+ * page that reports truncation without moving forward is refused: the caller
+ * never gets a partial result.
+ */
+export async function readAll(store: EconomyStore, seriesIds: string[], from?: string, to?: string): Promise<Observation[]> {
+  const rows: Observation[] = [];
+  for (const seriesId of seriesIds) {
+    let cursor = from;
+    for (let page = 0; ; page += 1) {
+      const result = await store.observations({ seriesIds: [seriesId], from: cursor, to, vintage: "latest", limit: PAGE_ROWS });
+      for (const row of result.observations) rows.push(row);
+      if (!result.truncated) break;
+      const last = result.observations[result.observations.length - 1];
+      if (!last || page >= MAX_PAGES) {
+        throw new EconomyInputError("observation page truncated; refusing a partial result");
+      }
+      cursor = addDays(last.period, 1);
+    }
   }
-  return page.observations;
+  return rows;
 }
+
+const points = readAll;
 
 function at(rows: Observation[], seriesId: string, period: string): Observation | undefined {
   return rows.find((row) => row.seriesId === seriesId && row.period === period);

@@ -79,15 +79,45 @@ export function parseImfGrowth(body: ImfBody, vintage: string): Observation[] {
   return rows;
 }
 
-export function parseWorldBankGrowth(body: unknown, vintage: string): Observation[] {
+/** One annual World Bank indicator. The series id is the caller's, so one parser reads every indicator. */
+export function parseWorldBank(seriesId: string, body: unknown, vintage: string): Observation[] {
   if (!Array.isArray(body) || !Array.isArray(body[1])) return [];
   const rows: Observation[] = [];
   for (const item of body[1] as WorldBankRow[]) {
     if (!item.date || item.value == null || !/^\d{4}$/.test(item.date)) continue;
-    const row = observation("wb.NY.GDP.MKTP.KD.ZG.ARG", `${item.date}-01-01`, vintage, item.value);
+    const row = observation(seriesId, `${item.date}-01-01`, vintage, item.value);
     if (row) rows.push(row);
   }
   return rows;
+}
+
+interface RelayedRow {
+  fecha?: string;
+  /** Selling price of a dollar quote. */
+  venta?: number | null;
+  /** Level of an index, such as country risk. */
+  valor?: number | null;
+}
+
+/**
+ * One ArgentinaDatos list. A dollar quote row carries `compra` and `venta` and
+ * the catalog stores `venta`; an index row carries `valor`. A day that appears
+ * twice keeps its last row.
+ */
+export function parseArgentinaDatos(seriesId: string, body: unknown, vintage: string): Observation[] {
+  if (!Array.isArray(body)) return [];
+  const byPeriod = new Map<string, Observation>();
+  for (const item of body as RelayedRow[]) {
+    const value = item?.venta ?? item?.valor;
+    if (!item?.fecha || value == null || value <= 0) continue;
+    const row = observation(seriesId, item.fecha, vintage, value);
+    if (row) byPeriod.set(row.period, row);
+  }
+  return [...byPeriod.values()].sort((a, b) => a.period.localeCompare(b.period));
+}
+
+export function parseWorldBankGrowth(body: unknown, vintage: string): Observation[] {
+  return parseWorldBank("wb.NY.GDP.MKTP.KD.ZG.ARG", body, vintage);
 }
 
 export interface BondExtract {
