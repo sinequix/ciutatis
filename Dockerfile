@@ -79,8 +79,19 @@ COPY --parents packages/plugins/sandbox-providers/./*/package.json packages/plug
 COPY packages/plugins/paperclip-plugin-fake-sandbox/package.json packages/plugins/paperclip-plugin-fake-sandbox/
 COPY packages/plugins/plugin-llm-wiki/package.json packages/plugins/plugin-llm-wiki/
 COPY packages/plugins/plugin-workspace-diff/package.json packages/plugins/plugin-workspace-diff/
+# Ciutatis wrapper packages. pnpm-workspace.yaml lists them, so the install
+# below needs their manifests. scripts/check-docker-deps-stage.mjs checks this.
+COPY apps/landing/package.json apps/landing/
+COPY apps/superparser-portal/package.json apps/superparser-portal/
+COPY packages/adapters/cloudflare-workers-ai/package.json packages/adapters/cloudflare-workers-ai/
+COPY packages/civic-shared/package.json packages/civic-shared/
+COPY packages/db-cloudflare/package.json packages/db-cloudflare/
 COPY packages/economy/package.json packages/economy/
+COPY workers/api/package.json workers/api/
+COPY workers/dispatcher/package.json workers/dispatcher/
 COPY workers/economy/package.json workers/economy/
+COPY workers/status/package.json workers/status/
+COPY workers/tenant-runtime/package.json workers/tenant-runtime/
 COPY patches/ patches/
 COPY scripts/link-plugin-dev-sdk.mjs scripts/
 COPY packages/paperclip-runner/scripts/install-copilot-assets.mjs packages/paperclip-runner/scripts/materialize-copilot-binary.mjs packages/paperclip-runner/scripts/copilot-inner-distribution.mjs packages/paperclip-runner/scripts/
