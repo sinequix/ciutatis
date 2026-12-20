@@ -1,6 +1,30 @@
-export type Frequency = "D" | "M" | "Q" | "A";
+/** D daily, M monthly, Q quarterly, S half-yearly, A annual. */
+export type Frequency = "D" | "M" | "Q" | "S" | "A";
 
-export type DefinitionGroup = "reserves" | "fx" | "fiscal" | "debt" | "activity";
+export type DefinitionGroup =
+  | "reserves"
+  | "fx"
+  | "fiscal"
+  | "debt"
+  | "activity"
+  | "prices"
+  | "money"
+  | "external"
+  | "social"
+  | "markets";
+
+export const DEFINITION_GROUPS: DefinitionGroup[] = [
+  "reserves",
+  "fx",
+  "prices",
+  "money",
+  "fiscal",
+  "debt",
+  "activity",
+  "external",
+  "social",
+  "markets",
+];
 
 export type DefinitionRole = "published" | "reconstruction" | "unavailable";
 
@@ -54,6 +78,26 @@ export interface SnapshotFile {
   vintage: string;
   series: SeriesMeta[];
   observations: Observation[];
+  runs: SourceRun[];
+}
+
+/**
+ * Compact snapshot for the public panel. One entry per series: `t` holds day
+ * numbers (days since 1970-01-01, first absolute, then deltas) and `v` the
+ * values in the same order. It keeps one vintage: the run that wrote it.
+ */
+export interface PackedSeries {
+  id: string;
+  t: number[];
+  v: number[];
+}
+
+export interface PackedSnapshot {
+  format: "packed-1";
+  generatedAt: string;
+  vintage: string;
+  series: SeriesMeta[];
+  data: PackedSeries[];
   runs: SourceRun[];
 }
 

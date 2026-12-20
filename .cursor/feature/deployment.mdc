@@ -8,7 +8,7 @@ Two stacks. Never apply a Postgres runbook to D1 or a wrangler runbook to ECS.
 - DB: embedded Postgres if `DATABASE_URL` unset; else Postgres
 - UI: `apps/landing` in dev; optional `SERVE_UI` static `server/ui-dist` in images
 - Env: `PAPERCLIP_DEPLOYMENT_MODE`, `PAPERCLIP_DEPLOYMENT_EXPOSURE`, `PAPERCLIP_PUBLIC_URL`, `BETTER_AUTH_SECRET`
-- Docker: `Dockerfile`, `docker-compose.yml`, `docker-compose.quickstart.yml`
+- Docker: `Dockerfile`, `docker/docker-compose.yml`, `docker/docker-compose.quickstart.yml`
 - Release: npm canary/stable via `.github/workflows/release.yml` (triggers on **`master`**, not `main`)
 - Health: `GET /api/health`
 - Docs: `doc/DEVELOPING.md`, `doc/DOCKER.md`, `doc/RELEASING.md`, `doc/DEPLOYMENT-MODES.md`

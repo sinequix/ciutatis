@@ -2,6 +2,7 @@ import { createEconomyApp, type EconomyEnv } from "./app.js";
 import { storeFor } from "./store-for.js";
 
 export { EconomyGuide } from "./agent.js";
+export { DecideBudget } from "./budget-object.js";
 
 export default {
   async fetch(request: Request, env: EconomyEnv): Promise<Response> {

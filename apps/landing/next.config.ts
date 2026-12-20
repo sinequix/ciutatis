@@ -7,6 +7,11 @@ import { LEGACY_REDIRECTS } from "./lib/routes";
 // the catch-all page and returns HTML (breaking /ar and other public surfaces).
 const API_INTERNAL_BASE = (process.env.API_INTERNAL_BASE || "https://admin.ciutatis.com").replace(/\/$/, "");
 
+// Origin of the economy worker (`workers/economy`, `wrangler dev` locally). Unset by default:
+// then no rewrite is added and the panel's guide reads with its fixed vocabulary and calls nothing.
+// It goes before the generic /api rewrite, which would otherwise send /api/economy to the admin API.
+const ECONOMY_API_BASE = (process.env.ECONOMY_API_BASE || "").replace(/\/$/, "");
+
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   transpilePackages: ["@ciutatis/economy", "@ui-sdk/react", "@ui-sdk/core"],
@@ -27,6 +32,7 @@ const nextConfig: NextConfig = {
   },
   async rewrites() {
     return [
+      ...(ECONOMY_API_BASE ? [{ source: "/api/economy/:path*", destination: `${ECONOMY_API_BASE}/api/economy/:path*` }] : []),
       {
         source: "/api/:path*",
         destination: `${API_INTERNAL_BASE}/api/:path*`,

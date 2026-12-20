@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { MemoryStore, PUBLISHED_SERIES, type Observation, type SeriesMeta } from "@ciutatis/economy";
 
@@ -55,7 +57,6 @@ class FakeD1 {
       const id = String(args[0]);
       const current = this.series.get(id);
       this.series.set(id, {
-        id,
         sourceId: String(args[1]),
         sourceKey: String(args[2]),
         title: String(args[3]),
@@ -140,7 +141,7 @@ class FakeD1 {
 
 function publishedAndSnapshotIds(): string[] {
   const snapshot = JSON.parse(
-    readFileSync(new URL("../../../packages/economy/snapshots/phase1.json", import.meta.url), "utf8"),
+    readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../../packages/economy/snapshots/phase1.json"), "utf8"),
   ) as { series: Array<{ id: string }>; observations: Array<{ seriesId: string }> };
   return [
     ...new Set([
@@ -169,7 +170,7 @@ describe("uppercase series ids", () => {
       get ECONOMY_GUIDE(): DurableObjectNamespace {
         throw new Error("durable object namespace was touched");
       },
-    } as EconomyEnv;
+    } as unknown as EconomyEnv;
     const app = createEconomyApp(new MemoryStore(), env);
     for (const group of chunks(ids, 12)) {
       const response = await app.request(
@@ -235,7 +236,7 @@ describe("guide http", () => {
       get ECONOMY_GUIDE(): DurableObjectNamespace {
         throw new Error("durable object namespace was touched");
       },
-    } as EconomyEnv;
+    } as unknown as EconomyEnv;
     const app = createEconomyApp(store, env);
     const throughApp = await app.request("http://economy.internal/api/economy/guide", {
       method: "POST",
