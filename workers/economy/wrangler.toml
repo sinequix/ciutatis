@@ -9,8 +9,32 @@ compatibility_flags = ["nodejs_compat"]
 
 account_id = "b9f5ebc6c05975fab56f056782461b77"
 
+# `agents` imports this peer and the workspace does not install it. The worker uses
+# no MCP client, so the import resolves to a file whose exports throw if called.
+[alias]
+"@modelcontextprotocol/client" = "./src/stubs/mcp-client.ts"
+"@modelcontextprotocol/client/validators/cf-worker" = "./src/stubs/mcp-client.ts"
+
 [vars]
 ECONOMY_INGEST_ENABLED = "false"
+# "true" lets POST /api/economy/decide call the decision model. Each message costs
+# input tokens on this account (docs/economy-dashboard/DESIGN.md has the figure).
+# It is off here so that a deploy of this file publishes no billed route. Locally it
+# is turned on in .dev.vars (see .dev.vars.example). Before turning it on in a
+# deployed worker, put a rate-limit rule in front of that path: the limit in the
+# code is kept per isolate.
+ECONOMY_DECIDE_ENABLED = "false"
+# "true" makes /api/economy/panel serve snapshots/panel-private.json, which also holds the series whose
+# terms keep them private (BYMA's indices: see docs/economy-dashboard/DESIGN.md, section 2.8). It stays
+# "false" here so that a deploy of this file cannot give them out. A local `wrangler dev` turns it on
+# with `--var ECONOMY_PRIVATE_SERIES:true` (the `economy-worker-private` entry of .claude/launch.json
+# does; `economy-worker` leaves it off).
+ECONOMY_PRIVATE_SERIES = "false"
+
+# Workers AI has no local simulation: `wrangler dev` calls the account too, and is billed.
+# The worker calls one model, @cf/cloudflare/clef-2, from one route.
+[ai]
+binding = "AI"
 
 [[d1_databases]]
 binding = "DB"
@@ -18,10 +42,13 @@ database_name = "ciutatis-db"
 database_id = "2978f493-067e-40c8-ab7d-ca4b2926d17c"
 migrations_dir = "../../packages/db-cloudflare/src/migrations"
 
-# Bucket does not exist yet. Do not create it from this change.
+# Every download (raw/) and the snapshots built from them (snapshots/).
+# The bucket has no public address. `remote = true` makes `wrangler dev` read and
+# write this bucket, not a local copy, so the script and the panel see one store.
 [[r2_buckets]]
 binding = "RAW"
 bucket_name = "ciutatis-economy-raw"
+remote = true
 
 # Queue does not exist yet. The consumer drops messages while ingest is off.
 [[queues.producers]]

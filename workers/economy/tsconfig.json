@@ -4,7 +4,10 @@
     "module": "ES2022",
     "moduleResolution": "bundler",
     "lib": ["ES2022"],
-    "types": ["@cloudflare/workers-types"],
+    // The tests run under Node (node:test), so the program also reads Node's types. This
+    // package does not install them; @ciutatis/economy, which it depends on, does.
+    "typeRoots": ["./node_modules", "../../packages/economy/node_modules/@types"],
+    "types": ["@cloudflare/workers-types", "node"],
     "strict": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
@@ -14,6 +17,5 @@
     "noEmit": true,
     "jsx": "react-jsx"
   },
-  "include": ["src/**/*.ts"],
-  "exclude": ["src/**/*.test.ts"]
+  "include": ["src/**/*.ts"]
 }

@@ -1,7 +1,7 @@
-import { definitionsFor } from "./catalog.js";
-import { fxShockOnPesoStock, purchasesOff, rebaseRealExchangeRate, reservesBridge } from "./derive.js";
+import { definitionsFor, isUnofficialSeries, seriesById } from "./catalog.js";
+import { fxShockOnPesoStock, purchasesOff, readAll, rebaseRealExchangeRate, reservesBridge } from "./derive.js";
 import type { Citation, EconomyStore, GuideReply, SimulationResult, ViewState } from "./types.js";
-import { MAX_GUIDE_CHARS } from "./types.js";
+import { DEFINITION_GROUPS, MAX_GUIDE_CHARS } from "./types.js";
 import { EconomyInputError } from "./validate.js";
 
 export const DEFAULT_VIEW: ViewState = {
@@ -19,6 +19,11 @@ const GROUP_SERIES: Record<ViewState["group"], string[]> = {
   ],
   debt: [],
   activity: ["sspm.143.3_NO_PR_2004_A_31", "imf.NGDP_RPCH.ARG", "wb.NY.GDP.MKTP.KD.ZG.ARG"],
+  prices: ["bcra.monetarias.27", "bcra.monetarias.28", "sspm.148.3_INIVELNAL_DICI_M_26"],
+  money: ["bcra.monetarias.15", "bcra.monetarias.109", "bcra.monetarias.7"],
+  external: ["sspm.74.3_IET_0_M_16", "sspm.74.3_IIT_0_M_25"],
+  social: ["sspm.42.3_EPH_PUNTUATAL_0_M_30", "sspm.64.2_POBLACION_NUA_0_0_34_74", "sspm.149.1_TL_INDIIOS_OCTU_0_21"],
+  markets: [],
 };
 
 const WORD_EDGE = String.raw`[\p{L}\p{N}_]`;
@@ -98,14 +103,11 @@ export async function guide(store: EconomyStore, message: string, view: ViewStat
 
 async function citationsFor(store: EconomyStore, seriesIds: string[]): Promise<Citation[]> {
   if (seriesIds.length === 0) return [];
-  const page = await store.observations({ seriesIds, vintage: "latest", limit: 5000 });
-  if (page.truncated) {
-    throw new EconomyInputError("observation page truncated; refusing a partial result");
-  }
+  const observations = await readAll(store, seriesIds);
   const series = await store.listSeries();
   const byId = new Map(series.map((item) => [item.id, item]));
-  const latest = new Map<string, (typeof page.observations)[number]>();
-  for (const row of page.observations) {
+  const latest = new Map<string, (typeof observations)[number]>();
+  for (const row of observations) {
     const previous = latest.get(row.seriesId);
     if (!previous || row.period > previous.period) latest.set(row.seriesId, row);
   }
@@ -124,6 +126,11 @@ async function citationsFor(store: EconomyStore, seriesIds: string[]): Promise<C
     });
   }
   return citations.sort((a, b) => a.seriesId.localeCompare(b.seriesId));
+}
+
+function unofficialDefinition(seriesId: string | null): boolean {
+  const meta = seriesId ? seriesById(seriesId) : undefined;
+  return meta != null && isUnofficialSeries(meta);
 }
 
 async function explainGroup(
@@ -147,6 +154,9 @@ async function explainGroup(
       );
     } else if (definition.role === "reconstruction") {
       lines.push(`${definition.title}: se calcula al ver la pantalla. ${definition.formula}`);
+    } else if (unofficialDefinition(definition.seriesId)) {
+      // A store loaded without the unofficial source still says why these have no number.
+      lines.push(`${definition.title}: sin número. Ningún organismo público lo publica y este snapshot no trae la fuente no oficial.`);
     }
   }
   if (view.group === "reserves" && citations.some((item) => item.seriesId === "bcra.monetarias.1")) {
@@ -174,7 +184,7 @@ export function viewFromUnknown(value: unknown): ViewState {
   if (!value || typeof value !== "object") return { ...DEFAULT_VIEW, seriesIds: [...DEFAULT_VIEW.seriesIds] };
   const record = value as Partial<ViewState>;
   const group = record.group;
-  if (group !== "reserves" && group !== "fx" && group !== "fiscal" && group !== "debt" && group !== "activity") {
+  if (!group || !DEFINITION_GROUPS.includes(group)) {
     return { ...DEFAULT_VIEW, seriesIds: [...DEFAULT_VIEW.seriesIds] };
   }
   const seriesIds = Array.isArray(record.seriesIds)
