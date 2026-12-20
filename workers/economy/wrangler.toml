@@ -1,13 +1,21 @@
-# Economy query worker. Not deployed.
-# No [[routes]]: a deploy does not attach this worker to ciutatis.com.
-# Apply the D1 migration and create the R2 bucket, queue, and Durable Object
-# class only after the design in docs/economy-dashboard/DESIGN.md is approved.
+# Economy query worker. Deployed on 2026-12-20, at Jorge's request, to serve the panel's
+# snapshot and the guide's decision model on ciutatis.com/api/economy/*.
+# The route below is more specific than ciutatis.com/api/* (ciutatis-api), so it wins.
+# There is no workers.dev address and no preview URL: every request comes through the
+# ciutatis.com zone, where the rate-limiting rule on /api/economy/decide* applies.
 name = "ciutatis-economy"
 main = "src/index.ts"
 compatibility_date = "2026-04-17"
 compatibility_flags = ["nodejs_compat"]
 
 account_id = "b9f5ebc6c05975fab56f056782461b77"
+
+workers_dev = false
+preview_urls = false
+
+[[routes]]
+pattern = "ciutatis.com/api/economy/*"
+zone_name = "ciutatis.com"
 
 # `agents` imports this peer and the workspace does not install it. The worker uses
 # no MCP client, so the import resolves to a file whose exports throw if called.
@@ -17,13 +25,15 @@ account_id = "b9f5ebc6c05975fab56f056782461b77"
 
 [vars]
 ECONOMY_INGEST_ENABLED = "false"
-# "true" lets POST /api/economy/decide call the decision model. Each message costs
-# input tokens on this account (docs/economy-dashboard/DESIGN.md has the figure).
-# It is off here so that a deploy of this file publishes no billed route. Locally it
-# is turned on in .dev.vars (see .dev.vars.example). Before turning it on in a
-# deployed worker, put a rate-limit rule in front of that path: the limit in the
-# code is kept per isolate.
-ECONOMY_DECIDE_ENABLED = "false"
+# "true" lets POST /api/economy/decide, /decide/shape and /decide/formula call the
+# models. Each call costs tokens on this account (docs/economy-dashboard/DESIGN.md has
+# the figures). Three limits apply: the zone's rate-limiting rule per address, the
+# per-isolate counter in app.ts, and the daily cap below, shared by the whole worker.
+ECONOMY_DECIDE_ENABLED = "true"
+# Model calls a day for the whole worker (src/budget.ts). A message makes 2 to 5 calls,
+# at about 0.01 USD each, so 500 calls cap a day near 5 USD. Past it the routes answer
+# 429 until 00:00 UTC and the chat reads with its fixed vocabulary.
+ECONOMY_DECIDE_DAILY_CAP = "500"
 # "true" makes /api/economy/panel serve snapshots/panel-private.json, which also holds the series whose
 # terms keep them private (BYMA's indices: see docs/economy-dashboard/DESIGN.md, section 2.8). It stays
 # "false" here so that a deploy of this file cannot give them out. A local `wrangler dev` turns it on
@@ -50,7 +60,7 @@ binding = "RAW"
 bucket_name = "ciutatis-economy-raw"
 remote = true
 
-# Queue does not exist yet. The consumer drops messages while ingest is off.
+# The consumer drops messages while ingest is off.
 [[queues.producers]]
 binding = "INGEST_QUEUE"
 queue = "ciutatis-economy-ingest"
@@ -68,6 +78,14 @@ max_batch_size = 4
 name = "ECONOMY_GUIDE"
 class_name = "EconomyGuide"
 
+[[durable_objects.bindings]]
+name = "ECONOMY_DECIDE_BUDGET"
+class_name = "DecideBudget"
+
 [[migrations]]
 tag = "v1-economy-guide"
 new_sqlite_classes = ["EconomyGuide"]
+
+[[migrations]]
+tag = "v2-decide-budget"
+new_sqlite_classes = ["DecideBudget"]
