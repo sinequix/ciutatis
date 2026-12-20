@@ -20,6 +20,7 @@ import {
 import { Hono } from "hono";
 
 import type { EconomyGuide } from "./agent.js";
+import { spendFromBudget, type BudgetNamespace } from "./budget.js";
 import { DecisionUnavailable, PANEL_KEY, decide, shape, type DecisionModel } from "./decide.js";
 import { guideResponse } from "./guide-http.js";
 import { writeFormula } from "./written.js";
@@ -46,6 +47,10 @@ export interface EconomyEnv {
   /** The text model that writes a request as a formula (`FORMULA_MODELS` in written.ts). Anything not on that list leaves the default. */
   ECONOMY_FORMULA_MODEL?: string;
   ECONOMY_GUIDE?: DurableObjectNamespace<EconomyGuide>;
+  /** The account's daily count of model calls (budget.ts). Without it, as in tests and a local worker, there is no daily cap. */
+  ECONOMY_DECIDE_BUDGET?: BudgetNamespace;
+  /** Model calls a day for the whole worker, across `/decide`, `/decide/shape` and `/decide/formula`. Defaults to 500. */
+  ECONOMY_DECIDE_DAILY_CAP?: string;
 }
 
 const hitsByKey = new Map<string, number[]>();
@@ -177,6 +182,7 @@ export function createEconomyApp(store: EconomyStore, env: EconomyEnv): Hono {
       const allowed = allowRequest(decideHitsByKey.get(key) ?? [], Date.now(), decideLimit(env), RATE_WINDOW_MS);
       rememberHits(key, allowed.hits, decideHitsByKey);
       if (!allowed.ok) return c.json({ error: "rate limit" }, 429);
+      if (!(await spendFromBudget(env.ECONOMY_DECIDE_BUDGET, env.ECONOMY_DECIDE_DAILY_CAP)).ok) return c.json({ error: "daily limit" }, 429);
       let body: unknown;
       try {
         body = await c.req.json();
@@ -205,6 +211,7 @@ export function createEconomyApp(store: EconomyStore, env: EconomyEnv): Hono {
       const allowed = allowRequest(shapeHitsByKey.get(key) ?? [], Date.now(), decideLimit(env), RATE_WINDOW_MS);
       rememberHits(key, allowed.hits, shapeHitsByKey);
       if (!allowed.ok) return c.json({ error: "rate limit" }, 429);
+      if (!(await spendFromBudget(env.ECONOMY_DECIDE_BUDGET, env.ECONOMY_DECIDE_DAILY_CAP)).ok) return c.json({ error: "daily limit" }, 429);
       let body: unknown;
       try {
         body = await c.req.json();
@@ -232,6 +239,7 @@ export function createEconomyApp(store: EconomyStore, env: EconomyEnv): Hono {
       const allowed = allowRequest(formulaHitsByKey.get(key) ?? [], Date.now(), decideLimit(env), RATE_WINDOW_MS);
       rememberHits(key, allowed.hits, formulaHitsByKey);
       if (!allowed.ok) return c.json({ error: "rate limit" }, 429);
+      if (!(await spendFromBudget(env.ECONOMY_DECIDE_BUDGET, env.ECONOMY_DECIDE_DAILY_CAP)).ok) return c.json({ error: "daily limit" }, 429);
       let body: unknown;
       try {
         body = await c.req.json();
