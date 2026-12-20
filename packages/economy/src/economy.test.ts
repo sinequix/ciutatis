@@ -6,7 +6,7 @@ import { backfill } from "./backfill.js";
 import { PUBLISHED_SERIES, UNOFFICIAL_SOURCE_ID, isUnofficialSeries } from "./catalog.js";
 import { fxShockOnPesoStock, purchaseVersusStock, purchasesOff, rebaseRealExchangeRate, reservesBridge } from "./derive.js";
 import { allowRequest, guide } from "./guide.js";
-import { parseArgentinaDatos, parseBcraDetail, parseBcraFx, parseBondCsv, parseDatosGobAr, parseImfGrowth, parseWorldBankGrowth } from "./parse.js";
+import { parseArgentinaDatos, parseBcraDetail, parseBcraFx, parseBondCsv, parseDatosGobAr, parseImfGrowth, parseWorldBankGrowth, parseWorldBankMonthly } from "./parse.js";
 import { MemoryStore } from "./store.js";
 import { EconomyInputError, isSeriesId, parseSeriesIds, tokensMatch } from "./validate.js";
 
@@ -73,6 +73,15 @@ describe("parsers", () => {
     assert.equal(rows[0]?.value, -1.6);
   });
 
+  it("reads the months of a World Bank monthly indicator and skips its annual rows", () => {
+    const rows = parseWorldBankMonthly(
+      "wbgem.DSTKMKTXD.ARG",
+      [{}, [{ date: "2026M08", value: 129194.9 }, { date: "2026M07", value: null }, { date: "2026", value: 127634.8 }, { date: "2026M13", value: 1 }, { date: "2026Q2", value: 2 }]],
+      VINTAGE,
+    );
+    assert.deepEqual(rows, [{ seriesId: "wbgem.DSTKMKTXD.ARG", period: "2026-08-01", vintage: VINTAGE, value: 129194.9 }]);
+  });
+
   it("stores the selling price of a relayed dollar quote and the level of a relayed index", () => {
     const quotes = parseArgentinaDatos(
       "ad.dolar.blue",
@@ -117,13 +126,19 @@ describe("parsers", () => {
       "https://api.argentinadatos.com/v1/cotizaciones/dolares/blue",
       "https://api.argentinadatos.com/v1/cotizaciones/dolares/bolsa",
       "https://api.argentinadatos.com/v1/cotizaciones/dolares/contadoconliqui",
+      "https://api.argentinadatos.com/v1/cotizaciones/dolares/oficial",
+      "https://api.argentinadatos.com/v1/cotizaciones/dolares/tarjeta",
+      "https://api.argentinadatos.com/v1/cotizaciones/dolares/cripto",
       "https://api.argentinadatos.com/v1/finanzas/indices/riesgo-pais",
     ]);
-    assert.deepEqual(snapshot.runs, [{ sourceId: UNOFFICIAL_SOURCE_ID, ok: true, detail: "fetched", rows: 4 }]);
+    assert.deepEqual(snapshot.runs, [{ sourceId: UNOFFICIAL_SOURCE_ID, ok: true, detail: "fetched", rows: 7 }]);
     assert.deepEqual(snapshot.observations.map((row) => `${row.seriesId} ${row.period} ${row.value}`), [
       "ad.dolar.blue 2024-01-02 1000",
       "ad.dolar.mep 2024-01-02 1000",
       "ad.dolar.ccl 2024-01-02 1000",
+      "ad.dolar.oficial 2024-01-02 1000",
+      "ad.dolar.tarjeta 2024-01-02 1000",
+      "ad.dolar.cripto 2024-01-02 1000",
       "ad.riesgo-pais 2024-01-02 1900",
     ]);
     assert.ok(snapshot.series.every(isUnofficialSeries));

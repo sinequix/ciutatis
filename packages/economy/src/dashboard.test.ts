@@ -484,9 +484,15 @@ describe("presets and vocabulary against the shipped snapshot", () => {
   it("reads a gap between two named rates as one ratio, and a quote it does not carry as a gap", () => {
     assert.deepEqual(drawn("Agregá la brecha entre el blue y el oficial"), [[{ op: "ratio", a: SERIES.blue, b: SERIES.wholesale }]]);
     assert.deepEqual(drawn("Agregá la brecha entre el CCL y el MEP"), [[{ op: "ratio", a: SERIES.ccl, b: SERIES.mep }]]);
-    const card = ask("Agregá el dólar tarjeta");
-    assert.equal(card.actions.length, 0);
-    assert.match(card.text, /Dólar tarjeta y dólar cripto: no hay una serie abierta/);
+    const futures = ask("Agregá el dólar futuro");
+    assert.equal(futures.actions.length, 0);
+    assert.match(futures.text, /Dólar futuro: no hay una serie abierta/);
+    // The card and crypto quotes are relayed series now.
+    assert.deepEqual(drawn("Agregá el dólar tarjeta"), [[{ id: SERIES.card }]]);
+    assert.deepEqual(drawn("Agregá el dólar cripto"), [[{ id: SERIES.crypto }]]);
+    // "Tarjeta" after "dólar" is the quote, not a tile: the two rates go on one chart.
+    assert.deepEqual(drawn("dólar tarjeta contra el blue"), [[{ id: SERIES.card }, { id: SERIES.blue }]]);
+    assert.deepEqual(ask("poneme una tarjeta con el blue").actions.map((action) => (action.type === "addWidget" ? action.widget.kind : action.type)), ["stat"]);
   });
 
   it("answers country risk with a number and keeps the plain dollar on the BCRA series", () => {
@@ -503,7 +509,25 @@ describe("presets and vocabulary against the shipped snapshot", () => {
 
   it("marks every series of the unofficial source and none of the others", () => {
     const unofficial = index.list().filter(isUnofficialSeries).map((item) => item.id);
-    assert.deepEqual(unofficial, [SERIES.blue, SERIES.ccl, SERIES.mep, SERIES.risk]);
+    // The relayed dollar quotes and country risk, every closing price of the market relay, the index calculated from those
+    // closes, and the bond yields calculated from the dollar closes.
+    assert.deepEqual(unofficial.filter((id) => !id.startsWith("d912.")), [
+      SERIES.blue,
+      SERIES.ccl,
+      SERIES.crypto,
+      SERIES.mep,
+      "ad.dolar.oficial",
+      SERIES.card,
+      SERIES.risk,
+      "calc.panel-lider",
+      "calc.tir.al30",
+      "calc.tir.gd30",
+    ]);
+    assert.match(ask("mostrame el panel líder").text, /ni el S&P Merval/);
+    assert.doesNotMatch(ask("mostrame el panel líder").text, /Lo releva un sitio privado/);
+    const relayed = unofficial.filter((id) => id.startsWith("d912."));
+    assert.equal(relayed.length, 33);
+    for (const id of [SERIES.al30, SERIES.gd30, SERIES.ggal, SERIES.ypf]) assert.ok(relayed.includes(id), id);
     for (const item of index.list()) assert.equal(/no oficial/.test(item.publisher), isUnofficialSeries(item), item.id);
   });
 });

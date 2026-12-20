@@ -91,6 +91,22 @@ export function parseWorldBank(seriesId: string, body: unknown, vintage: string)
   return rows;
 }
 
+/**
+ * One monthly indicator of the World Bank's Global Economic Monitor. A period reads "2026M08".
+ * Annual and quarterly rows of the same answer are skipped.
+ */
+export function parseWorldBankMonthly(seriesId: string, body: unknown, vintage: string): Observation[] {
+  if (!Array.isArray(body) || !Array.isArray(body[1])) return [];
+  const rows: Observation[] = [];
+  for (const item of body[1] as WorldBankRow[]) {
+    const match = /^(\d{4})M(\d{2})$/.exec(item.date ?? "");
+    if (!match || item.value == null || Number(match[2]) < 1 || Number(match[2]) > 12) continue;
+    const row = observation(seriesId, `${match[1]}-${match[2]}-01`, vintage, item.value);
+    if (row) rows.push(row);
+  }
+  return rows;
+}
+
 interface RelayedRow {
   fecha?: string;
   /** Selling price of a dollar quote. */
@@ -114,6 +130,60 @@ export function parseArgentinaDatos(seriesId: string, body: unknown, vintage: st
     if (row) byPeriod.set(row.period, row);
   }
   return [...byPeriod.values()].sort((a, b) => a.period.localeCompare(b.period));
+}
+
+/**
+ * Daily closing prices relayed by data912: rows of `{date, o, h, l, c, v}`.
+ * An unknown ticker answers HTTP 200 with an `Error` object, which must not
+ * read as an empty history.
+ */
+export function parseData912(seriesId: string, body: unknown, vintage: string): Observation[] {
+  if (!Array.isArray(body)) {
+    const reason = (body as { Error?: unknown } | null)?.Error;
+    throw new Error(typeof reason === "string" ? reason : "not a list of sessions");
+  }
+  const byPeriod = new Map<string, Observation>();
+  for (const item of body as Array<{ date?: string; c?: number | null }>) {
+    if (!item?.date || item.c == null || !(item.c > 0)) continue;
+    const row = observation(seriesId, item.date.slice(0, 10), vintage, item.c);
+    if (row) byPeriod.set(row.period, row);
+  }
+  return [...byPeriod.values()].sort((a, b) => a.period.localeCompare(b.period));
+}
+
+/**
+ * The "Monthly Prices" sheet of the World Bank commodity file. The row that
+ * holds the name "Crude oil, Brent" gives each column its series, and every
+ * later row whose first cell is a period such as `1960M01` is a month. A cell
+ * with no price holds an ellipsis, and is skipped.
+ */
+export function parseCommoditySheet(
+  rows: Array<Array<string | number | null>>,
+  wanted: Map<string, string>,
+  vintage: string,
+): Observation[] {
+  const clean = (cell: unknown) => (typeof cell === "string" ? cell.replace(/\*/g, "").trim().toLowerCase() : "");
+  const header = rows.findIndex((row) => row.some((cell) => clean(cell) === "crude oil, brent"));
+  if (header < 0) throw new Error("the sheet has no header row with the commodity names");
+  const columns = new Map<number, string>();
+  (rows[header] ?? []).forEach((cell, position) => {
+    const seriesId = wanted.get(clean(cell));
+    if (seriesId) columns.set(position, seriesId);
+  });
+  const missing = [...wanted.entries()].filter(([, id]) => ![...columns.values()].includes(id)).map(([name]) => name);
+  if (missing.length > 0) throw new Error(`the sheet has no column named ${missing.join(", ")}`);
+  const result: Observation[] = [];
+  for (const row of rows.slice(header + 1)) {
+    const period = typeof row[0] === "string" ? /^(\d{4})M(\d{2})$/.exec(row[0].trim()) : null;
+    if (!period) continue;
+    for (const [position, seriesId] of columns) {
+      const value = row[position];
+      if (typeof value !== "number") continue;
+      const item = observation(seriesId, `${period[1]}-${period[2]}-01`, vintage, value);
+      if (item) result.push(item);
+    }
+  }
+  return result;
 }
 
 export function parseWorldBankGrowth(body: unknown, vintage: string): Observation[] {

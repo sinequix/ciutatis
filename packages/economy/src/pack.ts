@@ -1,3 +1,4 @@
+import { bondYieldColumns } from "./bonds.js";
 import { latestVintage } from "./store.js";
 import {
   MAX_OBSERVATIONS,
@@ -68,11 +69,25 @@ export function packSnapshot(snapshot: SnapshotFile): PackedSnapshot {
  * `addition` is not merged: `base` keeps the series and the run it had, so a
  * fetch that fails cannot remove data from the file.
  */
-export function mergePacked(base: PackedSnapshot, addition: PackedSnapshot): PackedSnapshot {
+export function mergePacked(base: PackedSnapshot, addition: PackedSnapshot, options: { partial?: boolean } = {}): PackedSnapshot {
   assertPacked(base);
   assertPacked(addition);
   if (base.vintage !== addition.vintage) {
     throw new EconomyInputError(`cannot merge vintage ${addition.vintage} into ${base.vintage}. Run a full backfill.`);
+  }
+  if (options.partial) {
+    // Some series of a source were read, not all of it. Only those are replaced, and a
+    // source the file already had keeps its run: the new rows do not describe the whole source.
+    const read = new Set(addition.data.map((entry) => entry.id));
+    const known = new Set(base.runs.map((run) => run.sourceId));
+    return {
+      format: "packed-1",
+      generatedAt: addition.generatedAt,
+      vintage: base.vintage,
+      series: [...base.series.filter((item) => !read.has(item.id)), ...addition.series.filter((item) => read.has(item.id))],
+      data: [...base.data.filter((entry) => !read.has(entry.id)), ...addition.data].sort((a, b) => a.id.localeCompare(b.id)),
+      runs: [...base.runs, ...addition.runs.filter((run) => !known.has(run.sourceId) && run.rows > 0)],
+    };
   }
   const replaced = new Set(addition.runs.filter((run) => run.ok).map((run) => run.sourceId));
   const added = addition.series.filter((item) => replaced.has(item.sourceId));
@@ -89,6 +104,36 @@ export function mergePacked(base: PackedSnapshot, addition: PackedSnapshot): Pac
       ...addition.data.filter((entry) => addedIds.has(entry.id)),
     ].sort((a, b) => a.id.localeCompare(b.id)),
     runs: [...base.runs.filter((run) => !replaced.has(run.sourceId)), ...addition.runs.filter((run) => run.ok)],
+  };
+}
+
+/**
+ * A copy of `packed` without the series in `ids`: their descriptions, their numbers, and the run of a source that is left
+ * with no series. This is what makes a file safe to write where others can read it.
+ */
+export function withoutSeries(packed: PackedSnapshot, ids: ReadonlySet<string>): PackedSnapshot {
+  const series = packed.series.filter((item) => !ids.has(item.id));
+  const gone = new Set(packed.series.filter((item) => ids.has(item.id)).map((item) => item.sourceId));
+  for (const item of series) gone.delete(item.sourceId);
+  return { ...packed, series, data: packed.data.filter((entry) => !ids.has(entry.id)), runs: packed.runs.filter((run) => !gone.has(run.sourceId)) };
+}
+
+/**
+ * Puts the series `ids` that `from` holds into `into` when `into` does not have them, with their numbers and the run of
+ * their source. A file that was published with private series keeps them when a later run did not read them again.
+ */
+export function carrySeries(into: PackedSnapshot, from: PackedSnapshot, ids: ReadonlySet<string>): PackedSnapshot {
+  const have = new Set(into.series.map((item) => item.id));
+  const carried = from.series.filter((item) => ids.has(item.id) && !have.has(item.id) && from.data.some((entry) => entry.id === item.id));
+  if (carried.length === 0) return into;
+  const carriedIds = new Set(carried.map((item) => item.id));
+  const sources = new Set(carried.map((item) => item.sourceId));
+  const known = new Set(into.runs.map((run) => run.sourceId));
+  return {
+    ...into,
+    series: [...into.series, ...carried],
+    data: [...into.data, ...from.data.filter((entry) => carriedIds.has(entry.id))].sort((a, b) => a.id.localeCompare(b.id)),
+    runs: [...into.runs, ...from.runs.filter((run) => sources.has(run.sourceId) && !known.has(run.sourceId))],
   };
 }
 
@@ -154,6 +199,12 @@ export class SeriesIndex {
         values[index] = entry.v[index] ?? Number.NaN;
       }
       this.columns.set(entry.id, { id: entry.id, days, values });
+    }
+    // The yields of the 2030 dollar bonds are calculated here, from the dollar closes the snapshot carries.
+    for (const derived of bondYieldColumns((id) => this.columns.get(id), isoDay)) {
+      if (this.meta.has(derived.meta.id) || this.columns.has(derived.meta.id)) continue;
+      this.meta.set(derived.meta.id, derived.meta);
+      this.columns.set(derived.meta.id, { id: derived.meta.id, days: derived.days, values: derived.values });
     }
   }
 

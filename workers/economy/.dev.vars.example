@@ -1,0 +1,6 @@
+# Copy to .dev.vars (git-ignored) to let the backfill script store downloads through `wrangler dev`.
+# Without both values /api/economy/store/* answers 404.
+# "true" lets POST /api/economy/decide call Workers AI from `wrangler dev`. It is billed on the account.
+ECONOMY_DECIDE_ENABLED=true
+ECONOMY_INGEST_ENABLED=true
+ECONOMY_INGEST_TOKEN=choose-a-long-random-value

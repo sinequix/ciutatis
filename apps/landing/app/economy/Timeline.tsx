@@ -23,7 +23,7 @@ interface TimelineProps {
 }
 
 const MIN_SPAN = 7;
-const HEIGHT = 74;
+const HEIGHT = 62;
 const PAD = 14;
 
 const BACKDROPS = [
@@ -312,7 +312,7 @@ export function Timeline({ index, locale, t, extent, today, range, compare, onRa
         </label>
       </div>
 
-      <div ref={ref} className="mt-2 w-full" style={{ height: HEIGHT }}>
+      <div ref={ref} className="mt-1 w-full" style={{ height: HEIGHT }}>
         {width > 0 ? (
           <svg
             width={width}

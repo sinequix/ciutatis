@@ -1,14 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ChartLine, Copy as CopyIcon, Download, GripVertical, Merge, MoreHorizontal, Pencil, Plus, Table2, Trash2 } from "lucide-react";
+import { ChartLine, Copy as CopyIcon, Download, GripVertical, Maximize2, Merge, Minimize2, MoreHorizontal, Pencil, Plus, Table2, Trash2 } from "lucide-react";
 import {
+  DEFINITION_TEXT_ES,
+  POLICY_EVENTS,
   SERIES,
+  SERIES_KINDS,
   SOURCES,
   UNOFFICIAL_SOURCE_ID,
   definitionsFor,
+  isRestrictedSeries,
   isUnofficialSeries,
+  seriesRefKey,
   fxShockOnPesoStock,
+  projectTrend,
   purchaseVersusStock,
   purchasesOff,
   rebaseRealExchangeRate,
@@ -18,7 +24,9 @@ import {
   type WidgetSpan,
   type WidgetSpec,
 } from "@ciutatis/economy";
-import { Sparkline, TimeChart, type PlotSeries } from "./Chart";
+import { CorrelationBody, EventBody, HeatmapBody, RegressionBody, ScatterBody } from "./Analytics";
+import { Sparkline, TimeChart, type PlotEvent, type PlotProjection, type PlotSeries } from "./Chart";
+import { AuctionsBody, MaturitiesBody, SankeyBody } from "./Money";
 import {
   buildSeries,
   dayNumber,
@@ -72,6 +80,8 @@ export function titleFor(widget: WidgetSpec, context: PanelContext): string {
   }
   if (widget.series.length === 0) return t.kinds[widget.kind];
   const names = widget.series.map((ref) => widgetTitle(index, { kind: widget.kind, series: [ref] }));
+  // A regression is named for what it explains: the first series, then what explains it.
+  if (widget.kind === "regression" && names.length >= 2) return names.length === 2 ? `${names[0]} ~ ${names[1]}` : `${names[0]} ~ ${names[1]} +${names.length - 2}`;
   return names.length <= 2 ? names.join(" · ") : `${names[0]} +${names.length - 1}`;
 }
 
@@ -83,8 +93,11 @@ export function WidgetCard({ widget, context, onEdit }: { widget: WidgetSpec; co
   const [menu, setMenu] = useState(false);
   const [merging, setMerging] = useState(false);
   const [table, setTable] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
-  const hasSeries = widget.kind === "chart" || widget.kind === "stat" || widget.kind === "table";
+  const hasSeries = SERIES_KINDS.includes(widget.kind);
+  // The kinds that have a second reading as rows.
+  const hasTable = widget.kind === "chart" || widget.kind === "scatter" || widget.kind === "regression" || widget.kind === "event" || widget.kind === "sankey";
 
   useEffect(() => {
     if (!menu) return;
@@ -102,7 +115,16 @@ export function WidgetCard({ widget, context, onEdit }: { widget: WidgetSpec; co
     };
   }, [menu]);
 
-  const targets = state.widgets.filter((item) => item.id !== widget.id && ["chart", "stat", "table"].includes(item.kind));
+  useEffect(() => {
+    if (!expanded) return;
+    function close(event: KeyboardEvent) {
+      if (event.key === "Escape") setExpanded(false);
+    }
+    document.addEventListener("keydown", close);
+    return () => document.removeEventListener("keydown", close);
+  }, [expanded]);
+
+  const targets = state.widgets.filter((item) => item.id !== widget.id && SERIES_KINDS.includes(item.kind));
   const act = (run: () => void) => () => {
     run();
     setMenu(false);
@@ -114,27 +136,33 @@ export function WidgetCard({ widget, context, onEdit }: { widget: WidgetSpec; co
   return (
     <article
       ref={sortable.setNodeRef}
-      style={{ transform: CSS.Transform.toString(sortable.transform), transition: sortable.transition }}
-      className={`${SPAN_CLASS[widget.span]} flex min-w-0 flex-col rounded-md border border-[var(--border)] bg-[var(--panel)] shadow-[0_1px_2px_rgba(28,25,23,0.04)] ${
-        sortable.isDragging ? "z-20 opacity-80 shadow-lg" : ""
-      }`}
+      style={expanded ? undefined : { transform: CSS.Transform.toString(sortable.transform), transition: sortable.transition }}
+      className={
+        expanded
+          ? "fixed inset-2 z-40 flex min-w-0 flex-col overflow-y-auto rounded-md border border-[var(--border-strong)] bg-[var(--panel)] shadow-2xl sm:inset-6"
+          : `${SPAN_CLASS[widget.span]} relative flex min-w-0 flex-col rounded-md border border-[var(--border)] bg-[var(--panel)] shadow-[0_1px_2px_rgba(28,25,23,0.04)] ${
+              sortable.isDragging ? "z-20 opacity-80 shadow-lg" : ""
+            }`
+      }
     >
       <header className="flex items-start gap-1 px-2 pt-2">
-        <button
-          type="button"
-          className="mt-0.5 grid h-6 w-5 shrink-0 cursor-grab place-items-center rounded text-[var(--muted)] hover:bg-[var(--panel-strong)] hover:text-[var(--ink)] active:cursor-grabbing"
-          aria-label={t.drag}
-          title={t.drag}
-          {...sortable.attributes}
-          {...sortable.listeners}
-        >
-          <GripVertical className="h-3.5 w-3.5" />
-        </button>
-        <h3 className="min-w-0 flex-1 py-0.5 text-[13px] font-semibold leading-snug text-[var(--ink)]" title={titleFor(widget, context)}>
+        {expanded ? null : (
+          <button
+            type="button"
+            className="mt-0.5 grid h-6 w-5 shrink-0 cursor-grab touch-none place-items-center rounded text-[var(--muted)] hover:bg-[var(--panel-strong)] hover:text-[var(--ink)] active:cursor-grabbing"
+            aria-label={t.drag}
+            title={t.drag}
+            {...sortable.attributes}
+            {...sortable.listeners}
+          >
+            <GripVertical className="h-3.5 w-3.5" />
+          </button>
+        )}
+        <h3 className={`min-w-0 flex-1 py-0.5 font-semibold leading-snug text-[var(--ink)] ${expanded ? "pl-1 text-base" : "text-[13px]"}`} title={titleFor(widget, context)}>
           <span className="line-clamp-2">{titleFor(widget, context)}</span>
           {widget.series.some((item) => refUnofficial(context.index, item)) ? <UnofficialBadge context={context} /> : null}
         </h3>
-        {widget.kind === "chart" ? (
+        {hasTable ? (
           <button
             type="button"
             onClick={() => setTable((value) => !value)}
@@ -146,7 +174,19 @@ export function WidgetCard({ widget, context, onEdit }: { widget: WidgetSpec; co
             {table ? <ChartLine className="h-3.5 w-3.5" /> : <Table2 className="h-3.5 w-3.5" />}
           </button>
         ) : null}
-        <div ref={menuRef} className="relative shrink-0">
+        {widget.kind === "stat" ? null : (
+          <button
+            type="button"
+            onClick={() => setExpanded((value) => !value)}
+            className="grid h-6 w-6 shrink-0 place-items-center rounded text-[var(--muted)] hover:bg-[var(--panel-strong)] hover:text-[var(--ink)]"
+            aria-label={expanded ? t.collapse : t.expand}
+            title={expanded ? t.collapse : t.expand}
+            aria-pressed={expanded}
+          >
+            {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+          </button>
+        )}
+        <div ref={menuRef} className="shrink-0">
           <button
             type="button"
             onClick={() => setMenu((value) => !value)}
@@ -158,7 +198,10 @@ export function WidgetCard({ widget, context, onEdit }: { widget: WidgetSpec; co
             <MoreHorizontal className="h-4 w-4" />
           </button>
           {menu ? (
-            <div role="menu" className="absolute right-0 top-7 z-30 w-52 rounded-md border border-[var(--border-strong)] bg-[var(--panel)] p-1 shadow-lg">
+            <div
+              role="menu"
+              className="absolute right-1 top-9 z-30 w-52 min-w-[10.5rem] max-w-[calc(100%-0.5rem)] rounded-md border border-[var(--border-strong)] bg-[var(--panel)] p-1 shadow-lg"
+            >
               {merging ? (
                 <>
                   <p className="px-2 py-1 text-[11px] text-[var(--muted)]">{t.mergeHint}</p>
@@ -240,7 +283,7 @@ export function WidgetCard({ widget, context, onEdit }: { widget: WidgetSpec; co
         </div>
       </header>
       <div className="min-w-0 flex-1 px-3 pb-3 pt-1">
-        <WidgetBody widget={widget} context={context} table={table} />
+        <WidgetBody widget={widget} context={context} table={table} tall={expanded} />
       </div>
     </article>
   );
@@ -253,15 +296,34 @@ export function WidgetBody({
   context,
   table = false,
   readOnly = false,
+  tall = false,
 }: {
   widget: WidgetSpec;
   context: PanelContext;
   table?: boolean;
   readOnly?: boolean;
+  /** The card fills the screen, so a chart can take more height. */
+  tall?: boolean;
 }) {
   switch (widget.kind) {
     case "chart":
-      return table ? <TableBody widget={widget} context={context} /> : <ChartBody widget={widget} context={context} />;
+      return table ? <TableBody widget={widget} context={context} /> : <ChartBody widget={widget} context={context} tall={tall} />;
+    case "scatter":
+      return <ScatterBody widget={widget} context={context} table={table} />;
+    case "correlation":
+      return <CorrelationBody widget={widget} context={context} />;
+    case "regression":
+      return <RegressionBody widget={widget} context={context} table={table} />;
+    case "event":
+      return <EventBody widget={widget} context={context} table={table} />;
+    case "heatmap":
+      return <HeatmapBody widget={widget} context={context} />;
+    case "sankey":
+      return <SankeyBody widget={widget} context={context} table={table} tall={tall} />;
+    case "auctions":
+      return <AuctionsBody widget={widget} context={context} tall={tall} />;
+    case "maturities":
+      return <MaturitiesBody context={context} tall={tall} table={table} />;
     case "stat":
       return <StatBody widget={widget} context={context} />;
     case "table":
@@ -305,14 +367,14 @@ function Empty({ built, context }: { built: BuiltSeries[]; context: PanelContext
   );
 }
 
-/** The mark a number carries when no public body publishes it. */
-function UnofficialBadge({ context }: { context: PanelContext }) {
+/** The mark a number carries when no public body publishes it, or, with its own words, when it may not be republished. */
+function UnofficialBadge({ context, label, note }: { context: PanelContext; label?: string; note?: string }) {
   return (
     <span
       className="mt-1 block w-fit rounded-sm border border-[var(--border-strong)] px-1 py-0.5 text-[10px] font-normal uppercase leading-none tracking-wide text-[var(--muted-strong)]"
-      title={context.t.unofficialNote}
+      title={note ?? context.t.unofficialNote}
     >
-      {context.t.unofficial}
+      {label ?? context.t.unofficial}
     </span>
   );
 }
@@ -333,6 +395,8 @@ function SourceLine({ built, context }: { built: BuiltSeries[]; context: PanelCo
       </p>
       {built.some((item) => item.computed) ? <p>{t.viewNote}</p> : null}
       {built.some((item) => item.unofficial) ? <p>{t.unofficialNote}</p> : null}
+      {built.some((item) => item.spliced) ? <p>{t.splicedNote}</p> : null}
+      {built.some((item) => item.restricted) ? <p>{t.restrictedNote}</p> : null}
       {built.some((item) => item.projected) ? <p>{t.projection(today)}</p> : null}
     </div>
   );
@@ -354,13 +418,26 @@ function Legend({ built }: { built: BuiltSeries[] }) {
   );
 }
 
-function toPlot(item: BuiltSeries): PlotSeries {
-  return { key: item.key, label: item.label, color: item.color, days: item.points.days, values: item.points.values, gap: item.gap, frequency: item.frequency };
+function toPlot(item: BuiltSeries, mark?: PlotSeries["mark"]): PlotSeries {
+  return { key: item.key, label: item.label, color: item.color, days: item.points.days, values: item.points.values, gap: item.gap, frequency: item.frequency, mark };
 }
 
-function ChartBody({ widget, context }: { widget: WidgetSpec; context: PanelContext }) {
-  const { locale, range, compare } = context;
+function ChartBody({ widget, context, tall = false }: { widget: WidgetSpec; context: PanelContext; tall?: boolean }) {
+  const { t, locale, range, compare } = context;
   const built = useBuilt(widget, context);
+  // A series keeps its own mark by its place in the widget, not by its place among the ones that have data.
+  const markOf = (item: BuiltSeries) => widget.marks?.[widget.series.findIndex((ref) => seriesRefKey(ref) === item.key)];
+  const events = useMemo<PlotEvent[]>(
+    () =>
+      widget.events
+        ? POLICY_EVENTS.filter((event) => event.date >= range.from && event.date <= range.to).map((event) => ({
+            id: event.id,
+            day: dayNumber(event.date),
+            label: event[locale],
+          }))
+        : [],
+    [widget.events, range.from, range.to, locale],
+  );
   // Two units never share an axis. Each unit gets its own panel on the same dates.
   const groups = useMemo(() => {
     const byUnit = new Map<string, BuiltSeries[]>();
@@ -372,8 +449,32 @@ function ChartBody({ widget, context }: { widget: WidgetSpec; context: PanelCont
     return [...byUnit.entries()];
   }, [built]);
 
+  // A straight line fitted to each line or area series over the range drawn, and its continuation. Not data: nothing below reads it.
+  const trends = useMemo(() => {
+    const periods = widget.projection;
+    if (!periods || built.length > 3 || widget.mark === "stack") return [];
+    return built.flatMap((item) => {
+      const own = widget.marks?.[widget.series.findIndex((ref) => seriesRefKey(ref) === item.key)] ?? widget.mark;
+      if (own !== "line" && own !== "area") return [];
+      const days: number[] = [];
+      const values: number[] = [];
+      item.points.days.forEach((day, position) => {
+        const value = item.points.values[position];
+        if (value == null || !Number.isFinite(value)) return;
+        days.push(day);
+        values.push(value);
+      });
+      const trend = projectTrend({ days, values }, item.frequency, periods);
+      if (!trend) return [];
+      const plot: PlotProjection = { key: item.key, color: item.color, fitted: trend.fitted, ahead: trend.ahead };
+      return [{ item, plot, slope: trend.slope, r2: trend.r2 }];
+    });
+  }, [built, widget.projection, widget.mark, widget.marks, widget.series]);
+
   if (built.every((item) => item.points.days.length === 0)) return <Empty built={built} context={context} />;
-  const height = groups.length > 1 ? 132 : widget.span === 1 ? 150 : 216;
+  const reach = trends.reduce((end, trend) => Math.max(end, trend.plot.ahead.days[trend.plot.ahead.days.length - 1] ?? end), 0);
+  const trendUnit = new Set(trends.map((trend) => trend.item.frequency)).size === 1 ? t.periods[trends[0]?.item.frequency ?? "D"] : t.analysis.trend.mixed;
+  const height = tall ? (groups.length > 1 ? 240 : 420) : groups.length > 1 ? 132 : widget.span === 1 ? 150 : 216;
   return (
     <div>
       <Legend built={built} />
@@ -381,18 +482,53 @@ function ChartBody({ widget, context }: { widget: WidgetSpec; context: PanelCont
         <div key={unit}>
           <p className="text-[11px] text-[var(--muted)]">{unit}</p>
           <TimeChart
-            series={items.map(toPlot)}
+            series={items.map((item) => toPlot(item, markOf(item)))}
             fromDay={dayNumber(range.from)}
             toDay={dayNumber(range.to)}
             mark={widget.mark}
             height={height}
             compare={compare ? { aDay: dayNumber(compare.a), bDay: dayNumber(compare.b) } : null}
+            events={events}
             locale={locale}
             suffix={items[0]?.unit.suffix ?? ""}
             label={`${items.map((item) => item.label).join(", ")}. ${unit}. ${range.from} – ${range.to}.`}
+            totalLabel={t.total}
+            projections={trends.filter((trend) => items.includes(trend.item)).map((trend) => trend.plot)}
+            extendTo={reach}
           />
         </div>
       ))}
+      {trends.length > 0 && widget.projection ? (
+        <div className="mt-1 space-y-0.5 text-[11px] leading-snug text-[var(--muted)]">
+          <p>{t.analysis.trend.note(widget.projection, trendUnit)}</p>
+          {trends.map((trend) => (
+            <p key={trend.item.key} className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
+              <span className="inline-block h-0 w-3 shrink-0 translate-y-[-2px] border-t-[1.5px] border-dashed" style={{ borderColor: trend.item.color }} />
+              <span className="min-w-0 max-w-full truncate" title={trend.item.label}>
+                {trend.item.label}
+              </span>
+              <span className="tabular-nums">
+                {t.analysis.trend.read(`${formatSigned(trend.slope, locale)}${trend.item.unit.suffix}`, formatNumber(trend.r2, locale))}
+              </span>
+            </p>
+          ))}
+        </div>
+      ) : null}
+      {events.length > 0 ? (
+        <details className="mt-1 text-[11px] text-[var(--muted-strong)]">
+          <summary className="cursor-pointer select-none text-[var(--muted)] hover:text-[var(--ink)]">▼ {t.event.inRange(events.length)}</summary>
+          <ul className="mt-1 max-h-40 space-y-0.5 overflow-y-auto">
+            {POLICY_EVENTS.filter((event) => event.date >= range.from && event.date <= range.to).map((event) => (
+              <li key={event.id} className="flex gap-2">
+                <span className="shrink-0 tabular-nums text-[var(--muted)]">{event.date}</span>
+                <a href={event.sourceUrl} target="_blank" rel="noreferrer" className="underline decoration-[var(--border-strong)] underline-offset-2 hover:text-[var(--ink)]">
+                  {event[locale]}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
       <CompareReadout built={built} context={context} />
       <SourceLine built={built} context={context} />
     </div>
@@ -709,6 +845,8 @@ function DefinitionsBody({ widget, context, readOnly }: { widget: WidgetSpec; co
             const meta = item.seriesId ? index.get(item.seriesId) : undefined;
             const found = item.seriesId ? index.at(item.seriesId, day) : null;
             const percent = meta?.unit.startsWith("proporción");
+            // The catalog's formula and gap are written in English; the Spanish page reads them translated.
+            const text = (locale === "es" ? DEFINITION_TEXT_ES[item.id] : undefined) ?? item;
             return (
               <tr key={item.id} className="border-t border-[var(--border)] align-top first:border-t-0">
                 <th scope="row" className="w-[30%] py-2 pr-3 font-medium text-[var(--ink)]">
@@ -719,10 +857,11 @@ function DefinitionsBody({ widget, context, readOnly }: { widget: WidgetSpec; co
                     </span>
                   ) : null}
                   {meta && isUnofficialSeries(meta) ? <UnofficialBadge context={context} /> : null}
+                  {meta && isRestrictedSeries(meta) ? <UnofficialBadge context={context} label={t.restricted} note={t.restrictedNote} /> : null}
                 </th>
                 <td className="py-2 pr-3 text-[var(--muted-strong)]">
-                  {item.formula}
-                  {item.gap ? <span className="mt-1 block text-[var(--muted)]">{item.gap}</span> : null}
+                  {text.formula}
+                  {text.gap ? <span className="mt-1 block text-[var(--muted)]">{text.gap}</span> : null}
                 </td>
                 <td className="w-[26%] whitespace-nowrap py-2 text-right">
                   {found && meta ? (

@@ -23,6 +23,7 @@ const GROUP_SERIES: Record<ViewState["group"], string[]> = {
   money: ["bcra.monetarias.15", "bcra.monetarias.109", "bcra.monetarias.7"],
   external: ["sspm.74.3_IET_0_M_16", "sspm.74.3_IIT_0_M_25"],
   social: ["sspm.42.3_EPH_PUNTUATAL_0_M_30", "sspm.64.2_POBLACION_NUA_0_0_34_74", "sspm.149.1_TL_INDIIOS_OCTU_0_21"],
+  markets: [],
 };
 
 const WORD_EDGE = String.raw`[\p{L}\p{N}_]`;

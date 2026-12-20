@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useDeferredValue, useEffect, useMemo, useReducer, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useReducer, useState, type CSSProperties } from "react";
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, rectSortingStrategy, sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { Check, Link2, MessageSquareText, Plus, Redo2, RotateCcw, Undo2 } from "lucide-react";
@@ -98,6 +98,33 @@ function packedFile(mod: unknown): PackedSnapshot {
   throw new Error("snapshot");
 }
 
+/** The path of the economy worker's routes, in a build that has them. Empty otherwise. */
+const ECONOMY_API = (process.env.NEXT_PUBLIC_ECONOMY_API ?? "").replace(/\/$/, "");
+const SNAPSHOT_TIMEOUT_MS = 6000;
+
+/**
+ * The snapshot the economy worker serves from the R2 bucket, in a build with that route.
+ * The copy bundled with the page otherwise, and whenever the route does not answer with a snapshot.
+ */
+async function loadSnapshot(): Promise<unknown> {
+  if (ECONOMY_API) {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), SNAPSHOT_TIMEOUT_MS);
+    try {
+      const response = await fetch(`${ECONOMY_API}/panel`, { signal: controller.signal, credentials: "omit" });
+      if (response.ok) {
+        const body: unknown = await response.json();
+        if (body && typeof body === "object" && (body as { format?: unknown }).format === "packed-1") return body;
+      }
+    } catch {
+      // No route, a slow one or a body that is not a snapshot: the bundled copy below.
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+  return import("@ciutatis/economy/panel.json");
+}
+
 export default function EconomyDashboard({ locale }: { locale: Locale }) {
   const t = COPY[locale];
   const [loaded, setLoaded] = useState<Loaded | null>(null);
@@ -112,12 +139,17 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
   const [kept, setKept] = useState<DashboardState | null>(null);
   const [headerHeight, setHeaderHeight] = useState(0);
   const [timelineHeight, setTimelineHeight] = useState(0);
-  const timelineRef = useRef<HTMLDivElement>(null);
+  // Set when the element is drawn: the panel renders a loading shell first, so a ref read on load would still be empty.
+  const [timelineEl, setTimelineEl] = useState<HTMLDivElement | null>(null);
+  // The docked chat is as tall as the room left under where it starts, so its text box is always on screen: before the
+  // page scrolls it starts below the title, and once it sticks, below the timeline.
+  const [dockEl, setDockEl] = useState<HTMLElement | null>(null);
+  const [dockHeight, setDockHeight] = useState<number | null>(null);
 
   // Load the snapshot in its own chunk, then the panel the reader last had.
   useEffect(() => {
     let cancelled = false;
-    void import("@ciutatis/economy/panel.json")
+    void loadSnapshot()
       .then((mod) => {
         // A run that was cancelled must not read the link: reading it removes it from the address.
         if (cancelled) return;
@@ -182,7 +214,7 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
   // The timeline sticks under the site header, and the chat under both.
   useEffect(() => {
     const header = document.querySelector("header");
-    const timeline = timelineRef.current;
+    const timeline = timelineEl;
     const update = () => {
       setHeaderHeight(header ? Math.round(header.getBoundingClientRect().height) : 0);
       setTimelineHeight(timeline ? Math.round(timeline.getBoundingClientRect().height) : 0);
@@ -192,7 +224,30 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
     if (header) observer.observe(header);
     if (timeline) observer.observe(timeline);
     return () => observer.disconnect();
-  }, [loaded]);
+  }, [timelineEl]);
+
+  useEffect(() => {
+    const dock = dockEl;
+    if (!dock) return;
+    let frame = 0;
+    const measure = () => {
+      frame = 0;
+      // Clear of the site's floating buttons at the bottom right.
+      const room = Math.round(window.innerHeight - Math.max(dock.getBoundingClientRect().top, 0) - 64);
+      setDockHeight((before) => (before === room ? before : room));
+    };
+    const later = () => {
+      if (!frame) frame = window.requestAnimationFrame(measure);
+    };
+    measure();
+    window.addEventListener("scroll", later, { passive: true });
+    window.addEventListener("resize", later);
+    return () => {
+      window.removeEventListener("scroll", later);
+      window.removeEventListener("resize", later);
+      if (frame) window.cancelAnimationFrame(frame);
+    };
+  }, [dockEl, dockOpen, headerHeight, timelineHeight]);
 
   const dispatch = useCallback(
     (actions: DashboardAction | DashboardAction[]) => {
@@ -336,22 +391,48 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
 
   return (
     <div className="w-full pb-16">
-      <div className={`${shell} flex flex-wrap items-end justify-between gap-x-8 gap-y-2 pb-4 pt-6`}>
-        <div className="min-w-0">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[var(--accent)]">{t.eyebrow}</p>
-          <h1 className="mt-1 font-serif text-3xl leading-tight text-[var(--ink)] sm:text-4xl">{t.title}</h1>
-          <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--muted-strong)]">{t.lede}</p>
+      {/* One line: the title and what the data is as of, and the panel's own tools on the right. */}
+      <div className={`${shell} flex flex-wrap items-center justify-between gap-x-6 gap-y-2 py-3 md:flex-nowrap`}>
+        <div className="flex w-full min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5 md:w-auto md:flex-1">
+          <h1 className="font-serif text-xl leading-tight text-[var(--ink)] sm:text-2xl">{t.title}</h1>
+          <p className="text-[11px] tabular-nums text-[var(--muted)]">
+            {t.snapshot(
+              formatDay(dayNumber(loaded.today), locale),
+              loaded.index.list().filter((item) => loaded.index.has(item.id)).length,
+              new Intl.NumberFormat(locale === "es" ? "es-AR" : "en-US").format(loaded.points),
+            )}
+          </p>
         </div>
-        <p className="text-[11px] tabular-nums text-[var(--muted)]">
-          {t.snapshot(
-            formatDay(dayNumber(loaded.today), locale),
-            loaded.index.list().filter((item) => loaded.index.has(item.id)).length,
-            new Intl.NumberFormat(locale === "es" ? "es-AR" : "en-US").format(loaded.points),
-          )}
-        </p>
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          <button type="button" className={`${tool} !border-[var(--ink)] !bg-[var(--ink)] !text-white hover:!bg-black`} onClick={() => setBuilder({ widget: null })}>
+            <Plus className="h-3.5 w-3.5" />
+            {t.addWidget}
+          </button>
+          <button type="button" className={tool} onClick={() => send({ type: "undo" })} disabled={history?.past.length === 0} aria-label={t.undo} title={t.undo}>
+            <Undo2 className="h-3.5 w-3.5" />
+          </button>
+          <button type="button" className={tool} onClick={() => send({ type: "redo" })} disabled={history?.future.length === 0} aria-label={t.redo} title={t.redo}>
+            <Redo2 className="h-3.5 w-3.5" />
+          </button>
+          <button type="button" className={tool} onClick={() => void share()} title={t.share}>
+            {copied === "ok" ? <Check className="h-3.5 w-3.5" /> : <Link2 className="h-3.5 w-3.5" />}
+            <span className={copied === "failed" || copied === "tooLong" ? undefined : "hidden sm:inline"} aria-live="polite">
+              {copied === "ok" ? t.shared : copied === "failed" ? t.shareFailed : copied === "tooLong" ? t.shareTooLong : t.share}
+            </span>
+          </button>
+          <button type="button" className={tool} onClick={() => loadPreset("overview")} title={t.reset} aria-label={t.reset}>
+            <RotateCcw className="h-3.5 w-3.5" />
+          </button>
+          {!dockOpen ? (
+            <button type="button" className={`${tool} hidden lg:inline-flex`} onClick={() => setDockOpen(true)}>
+              <MessageSquareText className="h-3.5 w-3.5" />
+              {t.chatTitle}
+            </button>
+          ) : null}
+        </div>
       </div>
 
-      <div ref={timelineRef} className="z-[35] border-y border-[var(--border)] bg-[var(--page)]/95 backdrop-blur-sm md:sticky" style={{ top: headerHeight }}>
+      <div ref={setTimelineEl} className="z-[35] border-y border-[var(--border)] bg-[var(--page)]/95 backdrop-blur-sm md:sticky" style={{ top: headerHeight }}>
         <div className={`${shell} py-2`}>
           <Timeline
             index={loaded.index}
@@ -369,8 +450,8 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
 
       <div className={`${shell} flex items-start gap-4 pt-3`}>
         <div className="@container min-w-0 flex-1">
-          <div className="flex flex-col gap-2 pb-3 @3xl:flex-row @3xl:items-start">
-            <div className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5 @3xl:flex-1" role="group" aria-label={t.views}>
+          <div className="pb-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5" role="group" aria-label={t.views}>
               <span className="mr-1 shrink-0 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">{t.views}</span>
               {PRESET_IDS.map((preset) => (
                 <button
@@ -382,33 +463,6 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
                   {t.presets[preset]}
                 </button>
               ))}
-            </div>
-            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-              <button type="button" className={`${tool} !border-[var(--ink)] !bg-[var(--ink)] !text-white hover:!bg-black`} onClick={() => setBuilder({ widget: null })}>
-                <Plus className="h-3.5 w-3.5" />
-                {t.addWidget}
-              </button>
-              <button type="button" className={tool} onClick={() => send({ type: "undo" })} disabled={history?.past.length === 0} aria-label={t.undo} title={t.undo}>
-                <Undo2 className="h-3.5 w-3.5" />
-              </button>
-              <button type="button" className={tool} onClick={() => send({ type: "redo" })} disabled={history?.future.length === 0} aria-label={t.redo} title={t.redo}>
-                <Redo2 className="h-3.5 w-3.5" />
-              </button>
-              <button type="button" className={tool} onClick={() => void share()} title={t.share}>
-                {copied === "ok" ? <Check className="h-3.5 w-3.5" /> : <Link2 className="h-3.5 w-3.5" />}
-                <span className={copied === "failed" || copied === "tooLong" ? undefined : "hidden @2xl:inline"} aria-live="polite">
-                  {copied === "ok" ? t.shared : copied === "failed" ? t.shareFailed : copied === "tooLong" ? t.shareTooLong : t.share}
-                </span>
-              </button>
-              <button type="button" className={tool} onClick={() => loadPreset("overview")} title={t.reset} aria-label={t.reset}>
-                <RotateCcw className="h-3.5 w-3.5" />
-              </button>
-              {!dockOpen ? (
-                <button type="button" className={`${tool} hidden lg:inline-flex`} onClick={() => setDockOpen(true)}>
-                  <MessageSquareText className="h-3.5 w-3.5" />
-                  {t.chatTitle}
-                </button>
-              ) : null}
             </div>
           </div>
 
@@ -443,9 +497,10 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
 
         {drawerOpen ? <button type="button" aria-label={t.chatHide} className="fixed inset-0 z-40 bg-[rgba(28,25,23,0.35)] lg:hidden" onClick={() => setDrawerOpen(false)} /> : null}
         <aside
+          ref={setDockEl}
           aria-label={t.chatTitle}
-          style={{ "--chat-top": `${chatTop}px` } as CSSProperties}
-          className={`fixed inset-y-0 right-0 z-50 w-[min(92vw,23rem)] p-2 pb-20 transition-transform duration-200 lg:sticky lg:inset-auto lg:top-[var(--chat-top)] lg:z-10 lg:h-[calc(100vh-var(--chat-top)-4rem)] lg:min-h-[22rem] lg:w-80 lg:shrink-0 lg:translate-x-0 lg:p-0 lg:pb-0 xl:w-[23rem] ${
+          style={{ "--chat-top": `${chatTop}px`, "--chat-h": dockHeight != null ? `${dockHeight}px` : `calc(100vh - ${chatTop}px - 4rem)` } as CSSProperties}
+          className={`fixed inset-y-0 right-0 z-50 w-[min(92vw,23rem)] p-2 pb-20 transition-transform duration-200 lg:sticky lg:inset-auto lg:top-[var(--chat-top)] lg:z-10 lg:h-[var(--chat-h)] lg:min-h-[16rem] lg:w-80 lg:shrink-0 lg:translate-x-0 lg:p-0 lg:pb-0 xl:w-[23rem] ${
             drawerOpen ? "translate-x-0" : "translate-x-full"
           } ${dockOpen ? "lg:block" : "lg:hidden"}`}
         >
@@ -463,7 +518,8 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
         <button
           type="button"
           onClick={() => setDrawerOpen(true)}
-          className="fixed bottom-20 right-4 z-40 inline-flex h-11 items-center gap-2 rounded-full bg-[var(--ink)] px-4 text-sm font-medium text-white shadow-lg lg:hidden"
+          // Below an open card menu (z-30) and an expanded card (z-40), which it would otherwise cover on a phone.
+          className="fixed bottom-20 right-4 z-20 inline-flex h-11 items-center gap-2 rounded-full bg-[var(--ink)] px-4 text-sm font-medium text-white shadow-lg lg:hidden"
         >
           <MessageSquareText className="h-4 w-4" />
           {t.chatTitle}

@@ -10,7 +10,8 @@ export type DefinitionGroup =
   | "prices"
   | "money"
   | "external"
-  | "social";
+  | "social"
+  | "markets";
 
 export const DEFINITION_GROUPS: DefinitionGroup[] = [
   "reserves",
@@ -22,6 +23,7 @@ export const DEFINITION_GROUPS: DefinitionGroup[] = [
   "activity",
   "external",
   "social",
+  "markets",
 ];
 
 export type DefinitionRole = "published" | "reconstruction" | "unavailable";

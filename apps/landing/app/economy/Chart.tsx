@@ -28,6 +28,26 @@ export interface PlotSeries {
   /** Largest step, in days, still drawn as one line. */
   gap: number;
   frequency: Frequency;
+  /** This series' own mark. The chart's mark when absent. A stacked chart ignores it. */
+  mark?: Mark;
+}
+
+/** A dated event drawn as a vertical rule. */
+export interface PlotEvent {
+  id: string;
+  day: number;
+  label: string;
+}
+
+/**
+ * The straight line fitted to a series over the range and its continuation.
+ * It is arithmetic on the past, never data: it has no tooltip and no row.
+ */
+export interface PlotProjection {
+  key: string;
+  color: string;
+  fitted: { days: number[]; values: number[] };
+  ahead: { days: number[]; values: number[] };
 }
 
 const STEP_DAYS: Record<Frequency, number> = { D: 1, M: 30.44, Q: 91.3, S: 182.6, A: 365.25 };
@@ -40,25 +60,57 @@ interface TimeChartProps {
   mark: Mark;
   height?: number;
   compare?: { aDay: number; bDay: number } | null;
+  events?: PlotEvent[];
   locale: Locale;
   /** Goes after each value: "%" or nothing. */
   suffix?: string;
   label: string;
+  /** Names the sum row of a stacked chart in the tooltip. */
+  totalLabel?: string;
+  /** Dashed trend lines drawn over the range and past its end. The x axis grows to their last date. */
+  projections?: PlotProjection[];
+  /** Another chart of the same widget reaches this far: the axis is the same on both. */
+  extendTo?: number;
 }
 
-export function TimeChart({ series, fromDay, toDay, mark, height = 200, compare = null, locale, suffix = "", label }: TimeChartProps) {
+interface Thin extends PlotSeries {
+  segments: Array<{ days: number[]; values: number[] }>;
+  drawn: Exclude<Mark, "stack">;
+}
+
+export function TimeChart({
+  series,
+  fromDay,
+  toDay,
+  mark,
+  height = 200,
+  compare = null,
+  events = [],
+  locale,
+  suffix = "",
+  label,
+  totalLabel = "Total",
+  projections = [],
+  extendTo = 0,
+}: TimeChartProps) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const clip = useId();
   const [hover, setHover] = useState<number | null>(null);
+  const stacked = mark === "stack";
 
-  const margin = { left: 46, right: 12, top: 12, bottom: 22 };
+  const margin = { left: width < 300 ? 38 : 46, right: 12, top: 12, bottom: 22 };
   const plotWidth = Math.max(10, width - margin.left - margin.right);
   const plotHeight = Math.max(10, height - margin.top - margin.bottom);
-  const span = Math.max(1, toDay - fromDay);
+  // The axis ends at the range, or at the last date of a trend line when one goes past it.
+  const endDay = useMemo(
+    () => projections.reduce((end, item) => Math.max(end, item.ahead.days[item.ahead.days.length - 1] ?? end), Math.max(toDay, extendTo)),
+    [projections, toDay, extendTo],
+  );
+  const span = Math.max(1, endDay - fromDay);
 
   // Holes are found on the published points, before thinning. Thinning first
   // would space the points out and draw a hole the source does not have.
-  const thin = useMemo(
+  const thin = useMemo<Thin[]>(
     () =>
       series.map((item) => {
         const segments: Array<{ days: number[]; values: number[] }> = [];
@@ -80,19 +132,47 @@ export function TimeChart({ series, fromDay, toDay, mark, height = 200, compare 
         }
         if (current.days.length > 0) segments.push(current);
         const budget = Math.max(240, plotWidth * 2);
-        const kept = segments.map((segment) =>
-          total > budget ? decimate(segment, Math.max(8, Math.round((budget * segment.days.length) / total))) : segment,
-        );
-        return { ...item, segments: kept, days: kept.flatMap((segment) => segment.days), values: kept.flatMap((segment) => segment.values) };
+        // A stack adds series up date by date, so every series keeps every date.
+        const kept = stacked
+          ? segments
+          : segments.map((segment) =>
+              total > budget ? decimate(segment, Math.max(8, Math.round((budget * segment.days.length) / total))) : segment,
+            );
+        const drawn: Thin["drawn"] = stacked ? "bars" : item.mark && item.mark !== "stack" ? item.mark : (mark as Thin["drawn"]);
+        return { ...item, segments: kept, drawn, days: kept.flatMap((segment) => segment.days), values: kept.flatMap((segment) => segment.values) };
       }),
-    [series, plotWidth],
+    [series, plotWidth, stacked, mark],
   );
+
+  // Where each stacked bar starts: above zero for a positive value, below it for a negative one.
+  const bases = useMemo(() => {
+    if (!stacked) return null;
+    const up = new Map<number, number>();
+    const down = new Map<number, number>();
+    return thin.map((item) =>
+      item.days.map((day, index) => {
+        const value = item.values[index] ?? 0;
+        const side = value >= 0 ? up : down;
+        const base = side.get(day) ?? 0;
+        side.set(day, base + value);
+        return base;
+      }),
+    );
+  }, [thin, stacked]);
 
   const scale = useMemo(() => {
     let low = Number.POSITIVE_INFINITY;
     let high = Number.NEGATIVE_INFINITY;
-    for (const item of thin) {
-      for (const value of item.values) {
+    thin.forEach((item, position) => {
+      item.values.forEach((value, index) => {
+        if (!Number.isFinite(value)) return;
+        const top = bases ? (bases[position]?.[index] ?? 0) + value : value;
+        if (top < low) low = top;
+        if (top > high) high = top;
+      });
+    });
+    for (const item of projections) {
+      for (const value of [...item.fitted.values, ...item.ahead.values]) {
         if (!Number.isFinite(value)) continue;
         if (value < low) low = value;
         if (value > high) high = value;
@@ -100,20 +180,21 @@ export function TimeChart({ series, fromDay, toDay, mark, height = 200, compare 
     }
     if (!Number.isFinite(low)) return null;
     // Bars and areas are read from zero, so zero is always on the axis.
-    if (mark !== "line") {
+    if (thin.some((item) => item.drawn !== "line")) {
       low = Math.min(low, 0);
       high = Math.max(high, 0);
     }
-    const ticks = niceTicks(low, high, 4);
+    const ticks = niceTicks(low, high, height < 150 ? 3 : 4);
     return { ticks, low: ticks[0] ?? low, high: ticks[ticks.length - 1] ?? high };
-  }, [thin, mark]);
+  }, [thin, bases, height, projections]);
 
   const x = (day: number) => margin.left + ((day - fromDay) / span) * plotWidth;
   const y = (value: number) =>
     scale ? margin.top + (1 - (value - scale.low) / (scale.high - scale.low || 1)) * plotHeight : margin.top + plotHeight;
 
-  const ticksX = useMemo(() => timeTicks(fromDay, toDay, Math.floor(plotWidth / 68), locale), [fromDay, toDay, plotWidth, locale]);
+  const ticksX = useMemo(() => timeTicks(fromDay, endDay, Math.floor(plotWidth / 68), locale), [fromDay, endDay, plotWidth, locale]);
   const finest = FINEST.find((frequency) => series.some((item) => item.frequency === frequency)) ?? "D";
+  const shownEvents = useMemo(() => events.filter((event) => event.day >= fromDay && event.day <= toDay), [events, fromDay, toDay]);
 
   const reading = useMemo(() => {
     if (hover == null) return null;
@@ -134,17 +215,20 @@ export function TimeChart({ series, fromDay, toDay, mark, height = 200, compare 
       const fresh = day != null && value != null && Number.isFinite(value) && anchor - day <= item.gap;
       return { key: item.key, label: item.label, color: item.color, day: fresh ? day : null, value: fresh ? value : null };
     });
-    return { day: anchor, rows };
-  }, [hover, series]);
+    const reach = (10 / Math.max(1, plotWidth)) * span;
+    const near = shownEvents.filter((event) => Math.abs(event.day - hover) <= reach);
+    return { day: anchor, rows, events: near };
+  }, [hover, series, shownEvents, plotWidth, span]);
 
   const baseline = scale ? y(Math.max(scale.low, Math.min(scale.high, 0))) : margin.top + plotHeight;
-  const drawArea = mark === "area" && thin.length === 1;
-  const drawBars = mark === "bars";
+  const bars = thin.filter((item) => item.drawn === "bars");
 
   function onMove(event: React.PointerEvent<SVGRectElement>) {
     const box = event.currentTarget.getBoundingClientRect();
     const ratio = (event.clientX - box.left) / Math.max(1, box.width);
-    setHover(fromDay + Math.max(0, Math.min(1, ratio)) * span);
+    const day = fromDay + Math.max(0, Math.min(1, ratio)) * span;
+    // Past the range there is only the trend line, which is not data and has no reading.
+    setHover(day > toDay ? null : day);
   }
 
   return (
@@ -179,49 +263,82 @@ export function TimeChart({ series, fromDay, toDay, mark, height = 200, compare 
           ))}
 
           <g clipPath={`url(#${clip})`}>
-            {drawBars
-              ? thin.map((item, position) => {
-                  const slot = (STEP_DAYS[item.frequency] / span) * plotWidth;
-                  const group = Math.max(1, Math.min(44, slot * 0.72));
-                  const each = group / thin.length;
-                  const gapPx = each > 6 ? 2 : 0;
-                  return (
-                    <g key={item.key} fill={item.color}>
-                      {item.days.map((day, index) => {
-                        const value = item.values[index];
-                        if (value == null || !Number.isFinite(value)) return null;
-                        const top = Math.min(y(value), baseline);
-                        const tall = Math.max(1, Math.abs(y(value) - baseline));
-                        return (
-                          <rect
-                            key={day}
-                            x={x(day) - group / 2 + position * each}
-                            y={top}
-                            width={Math.max(1, each - gapPx)}
-                            height={tall}
-                            rx={each > 6 ? 2 : 0}
-                          />
-                        );
-                      })}
-                    </g>
-                  );
-                })
-              : thin.map((item) => {
-                  const { line, area, lonely } = paths(item.segments, x, y, baseline);
-                  const dots = item.days.length <= 28;
-                  return (
-                    <g key={item.key}>
-                      {drawArea ? <path d={area} fill={item.color} opacity={0.14} /> : null}
-                      <path d={line} fill="none" stroke={item.color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
-                      {(dots ? item.days.map((day, index) => [day, item.values[index] ?? Number.NaN] as const) : lonely).map(([day, value]) =>
-                        Number.isFinite(value) ? (
-                          <circle key={day} cx={x(day)} cy={y(value)} r={dots ? 2.5 : 2} fill={item.color} stroke="var(--panel)" strokeWidth={1} />
-                        ) : null,
-                      )}
-                    </g>
-                  );
-                })}
+            {shownEvents.map((event) => (
+              <line
+                key={event.id}
+                x1={x(event.day)}
+                x2={x(event.day)}
+                y1={margin.top}
+                y2={margin.top + plotHeight}
+                stroke="var(--muted)"
+                strokeWidth={1}
+                strokeDasharray="2 3"
+              />
+            ))}
+            {thin.map((item, position) => {
+              if (item.drawn !== "bars") return null;
+              const order = bars.indexOf(item);
+              const slot = (STEP_DAYS[item.frequency] / span) * plotWidth;
+              const group = Math.max(1, Math.min(44, slot * 0.72));
+              const each = stacked ? group : group / bars.length;
+              const gapPx = each > 6 ? 2 : 0;
+              return (
+                <g key={item.key} fill={item.color}>
+                  {item.days.map((day, index) => {
+                    const value = item.values[index];
+                    if (value == null || !Number.isFinite(value)) return null;
+                    const from = bases ? (bases[position]?.[index] ?? 0) : 0;
+                    const start = bases ? y(from) : baseline;
+                    const end = y(from + value);
+                    // A stacked segment gives up 2px to the surface so its neighbours stay apart.
+                    const tall = Math.max(1, Math.abs(end - start) - (stacked && Math.abs(end - start) > 4 ? 2 : 0));
+                    return (
+                      <rect
+                        key={day}
+                        x={x(day) - group / 2 + (stacked ? 0 : order * each)}
+                        y={Math.min(start, end)}
+                        width={Math.max(1, each - gapPx)}
+                        height={tall}
+                        rx={!stacked && each > 6 ? 2 : 0}
+                      />
+                    );
+                  })}
+                </g>
+              );
+            })}
+            {thin.map((item) => {
+              if (item.drawn === "bars") return null;
+              const { line, area, lonely } = paths(item.segments, x, y, baseline);
+              const dots = item.days.length <= 28;
+              return (
+                <g key={item.key}>
+                  {item.drawn === "area" ? <path d={area} fill={item.color} opacity={thin.length === 1 ? 0.14 : 0.1} /> : null}
+                  <path d={line} fill="none" stroke={item.color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+                  {(dots ? item.days.map((day, index) => [day, item.values[index] ?? Number.NaN] as const) : lonely).map(([day, value]) =>
+                    Number.isFinite(value) ? (
+                      <circle key={day} cx={x(day)} cy={y(value)} r={dots ? 2.5 : 2} fill={item.color} stroke="var(--panel)" strokeWidth={1} />
+                    ) : null,
+                  )}
+                </g>
+              );
+            })}
+            {projections.map((item) => (
+              <g key={`trend-${item.key}`} fill="none" stroke={item.color} strokeLinecap="round" pointerEvents="none" aria-hidden="true">
+                <path d={straight(item.fitted, x, y)} strokeWidth={1} strokeDasharray="3 3" opacity={0.5} />
+                <path d={straight(item.ahead, x, y)} strokeWidth={1.5} strokeDasharray="5 4" opacity={0.85} />
+              </g>
+            ))}
           </g>
+
+          {shownEvents.map((event) => (
+            <path
+              key={event.id}
+              d={`M${x(event.day) - 4},${margin.top - 6}h8l-4,6z`}
+              fill="var(--muted-strong)"
+              stroke="var(--panel)"
+              strokeWidth={1}
+            />
+          ))}
 
           {compare
             ? ([["A", compare.aDay], ["B", compare.bDay]] as const).map(([name, day]) =>
@@ -240,11 +357,13 @@ export function TimeChart({ series, fromDay, toDay, mark, height = 200, compare 
           {reading ? (
             <g pointerEvents="none">
               <line x1={x(reading.day)} x2={x(reading.day)} y1={margin.top} y2={margin.top + plotHeight} stroke="var(--muted)" strokeWidth={1} />
-              {reading.rows.map((row) =>
-                row.value != null && row.day != null ? (
-                  <circle key={row.key} cx={x(row.day)} cy={y(row.value)} r={4} fill={row.color} stroke="var(--panel)" strokeWidth={2} />
-                ) : null,
-              )}
+              {stacked
+                ? null
+                : reading.rows.map((row) =>
+                    row.value != null && row.day != null ? (
+                      <circle key={row.key} cx={x(row.day)} cy={y(row.value)} r={4} fill={row.color} stroke="var(--panel)" strokeWidth={2} />
+                    ) : null,
+                  )}
             </g>
           ) : null}
 
@@ -263,9 +382,9 @@ export function TimeChart({ series, fromDay, toDay, mark, height = 200, compare 
 
       {reading && width > 0 ? (
         <div
-          className="pointer-events-none absolute z-10 min-w-[9rem] max-w-[16rem] rounded border border-[var(--border-strong)] bg-[var(--panel)] px-2.5 py-2 text-xs shadow-md"
+          className="pointer-events-none absolute z-10 min-w-[9rem] max-w-[min(16rem,80%)] rounded border border-[var(--border-strong)] bg-[var(--panel)] px-2.5 py-2 text-xs shadow-md"
           style={
-            x(reading.day) > width * 0.6
+            x(reading.day) > width * 0.55
               ? { right: width - x(reading.day) + 10, top: margin.top }
               : { left: x(reading.day) + 10, top: margin.top }
           }
@@ -281,11 +400,43 @@ export function TimeChart({ series, fromDay, toDay, mark, height = 200, compare 
                 </span>
               </li>
             ))}
+            {stacked && reading.rows.length > 1 ? (
+              <li className="flex items-baseline gap-1.5 border-t border-[var(--border)] pt-0.5 text-[var(--muted-strong)]">
+                <span className="min-w-0 flex-1 truncate">{totalLabel}</span>
+                <span className="ml-auto font-semibold tabular-nums text-[var(--ink)]">
+                  {formatNumber(
+                    reading.rows.reduce((sum, row) => sum + (row.value ?? 0), 0),
+                    locale,
+                  )}
+                  {suffix}
+                </span>
+              </li>
+            ) : null}
           </ul>
+          {reading.events.length > 0 ? (
+            <ul className="mt-1 space-y-0.5 border-t border-[var(--border)] pt-1 text-[11px] leading-snug text-[var(--muted-strong)]">
+              {reading.events.map((event) => (
+                <li key={event.id}>
+                  <span className="tabular-nums text-[var(--muted)]">{formatDay(event.day, locale)}</span> {event.label}
+                </li>
+              ))}
+            </ul>
+          ) : null}
         </div>
       ) : null}
     </div>
   );
+}
+
+/** One unbroken stroke through points that are computed, not published. */
+function straight(points: { days: number[]; values: number[] }, x: (day: number) => number, y: (value: number) => number): string {
+  let stroke = "";
+  points.days.forEach((day, index) => {
+    const value = points.values[index];
+    if (value == null || !Number.isFinite(value)) return;
+    stroke += `${stroke ? "L" : "M"}${x(day).toFixed(1)},${y(value).toFixed(1)}`;
+  });
+  return stroke;
 }
 
 /** One stroke per run of published points. The pen lifts between runs, so a hole in the source stays a hole. */

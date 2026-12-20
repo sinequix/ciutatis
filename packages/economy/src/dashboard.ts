@@ -1,3 +1,4 @@
+import { parseFormula } from "./formula.js";
 import { DEFINITION_GROUPS, type DefinitionGroup } from "./types.js";
 import { isSeriesId } from "./validate.js";
 
@@ -7,19 +8,76 @@ import { isSeriesId } from "./validate.js";
  * has a private way to edit it. A dashboard is a view: it never writes series.
  */
 
-export type WidgetKind = "chart" | "stat" | "table" | "bridge" | "flows" | "definitions" | "simulation" | "sources";
+export type WidgetKind =
+  | "chart"
+  | "stat"
+  | "table"
+  | "scatter"
+  | "correlation"
+  | "regression"
+  | "event"
+  | "heatmap"
+  | "sankey"
+  | "auctions"
+  | "maturities"
+  | "bridge"
+  | "flows"
+  | "definitions"
+  | "simulation"
+  | "sources";
 export type Transform = "level" | "pct" | "yoy" | "index" | "diff" | "cumsum";
-export type Mark = "line" | "area" | "bars";
+/** `stack` piles the series of one unit on top of each other as bars. */
+export type Mark = "line" | "area" | "bars" | "stack";
 export type CombineOp = "ratio" | "diff" | "sum" | "product";
 export type WidgetSpan = 1 | 2 | 3 | 4;
 
-export const WIDGET_KINDS: WidgetKind[] = ["chart", "stat", "table", "bridge", "flows", "definitions", "simulation", "sources"];
+export const WIDGET_KINDS: WidgetKind[] = [
+  "chart",
+  "stat",
+  "table",
+  "scatter",
+  "correlation",
+  "regression",
+  "event",
+  "heatmap",
+  "sankey",
+  "auctions",
+  "maturities",
+  "bridge",
+  "flows",
+  "definitions",
+  "simulation",
+  "sources",
+];
 export const TRANSFORMS: Transform[] = ["level", "pct", "yoy", "index", "diff", "cumsum"];
-export const MARKS: Mark[] = ["line", "area", "bars"];
+export const MARKS: Mark[] = ["line", "area", "bars", "stack"];
+/** The marks one series can take inside a chart that mixes them. */
+export const SERIES_MARKS: Mark[] = ["line", "area", "bars"];
 export const COMBINE_OPS: CombineOp[] = ["ratio", "diff", "sum", "product"];
+/** Kinds that draw the series a reader picks. */
+export const SERIES_KINDS: WidgetKind[] = ["chart", "stat", "table", "scatter", "correlation", "regression", "event", "heatmap"];
+/** A regression explains its first series with at most this many others. */
+export const MAX_REGRESSORS = 4;
+/** Periods a chart may draw past its last datum, as the line fitted to the range. */
+export const MAX_PROJECTION = 60;
+/** The money-flow graphs the panel can draw. Each one is defined in `flows.ts`. `circuit` is the map that joins the other four by account. */
+export const FLOW_IDS = ["reserves", "monetary-base", "fiscal", "debt", "circuit"] as const;
+export type FlowId = (typeof FLOW_IDS)[number];
+/**
+ * The readings of the Treasury placements: what was placed, at which rates, what was rolled over,
+ * the swaps between instruments, and each placement with whether it was a new issue.
+ */
+export const AUCTION_VIEWS = ["placed", "rates", "rollover", "routes", "table"] as const;
+export type AuctionView = (typeof AUCTION_VIEWS)[number];
 
 export const MAX_WIDGETS = 24;
 export const MAX_WIDGET_SERIES = 8;
+/** A lag, in periods of the calendar the two series share. */
+export const MAX_LAG = 24;
+/** Dates one event widget reads a series around. */
+export const MAX_ANCHORS = 6;
+/** Periods an event widget shows on each side of its date. */
+export const MAX_WINDOW = 400;
 const MAX_TITLE = 120;
 /** Upper limit for a peso stock or an exchange rate a reader types into a simulation. */
 const SIMULATION_MAX = 1e18;
@@ -28,8 +86,12 @@ export const SHARE_KEY = "panel=";
 /** A longer share fragment is not opened, so one is not made either. */
 export const MAX_SHARE_CHARS = 24_000;
 
-/** A published series, or two published series combined point by point. */
-export type SeriesRef = { id: string } | { op: CombineOp; a: string; b: string; label?: string };
+/**
+ * A published series, two published series combined point by point, or a
+ * formula over published series (`formula.ts`): `([a] - [b]) / [c] * 100`.
+ * A formula is stored in the one spelling `formatFormula` gives it.
+ */
+export type SeriesRef = { id: string } | { op: CombineOp; a: string; b: string; label?: string } | { expr: string; label?: string };
 
 export type SimulationSpec =
   | { kind: "fx-rebase"; baseYear: number }
@@ -48,6 +110,34 @@ export interface WidgetSpec {
   group?: DefinitionGroup;
   /** For `simulation`. */
   simulation?: SimulationSpec;
+  /**
+   * For `chart`: one mark per series, in the order of `series`, when the chart
+   * mixes them (bars for one series and a line for another). Absent when every
+   * series takes `mark`. Series of different units still get a panel each.
+   */
+  marks?: Mark[];
+  /** For `chart`: draw the dated reference points (changes of president, of exchange regime) over it. */
+  events?: boolean;
+  /**
+   * For `chart`: periods drawn past the last datum of each series, continuing
+   * the straight line fitted to the range shown. It is arithmetic on the past,
+   * not a forecast of anything, and it is never data: the table view and the
+   * download leave it out.
+   */
+  projection?: number;
+  /**
+   * For `scatter` and `correlation` with two series: the second series is
+   * read this many periods after the first. Zero reads both in the same period.
+   */
+  lag?: number;
+  /** For `event`: the dates the series are read around. Each is a milestone id or an ISO date. */
+  anchors?: string[];
+  /** For `event`: periods shown before and after each date. */
+  window?: { before: number; after: number };
+  /** For `sankey`. */
+  flow?: FlowId;
+  /** For `auctions`: the reading it opens on. Absent opens on what was placed. */
+  view?: AuctionView;
 }
 
 export type WidgetDraft = { kind: WidgetKind } & Partial<Omit<WidgetSpec, "id" | "kind">>;
@@ -80,11 +170,17 @@ function isDate(value: unknown): value is string {
 }
 
 export function seriesRefKey(ref: SeriesRef): string {
-  return "id" in ref ? ref.id : `${ref.op}(${ref.a},${ref.b})`;
+  if ("id" in ref) return ref.id;
+  return "expr" in ref ? `expr(${ref.expr})` : `${ref.op}(${ref.a},${ref.b})`;
 }
 
 export function seriesRefIds(ref: SeriesRef): string[] {
-  return "id" in ref ? [ref.id] : [ref.a, ref.b];
+  if ("id" in ref) return [ref.id];
+  if ("expr" in ref) {
+    const parsed = parseFormula(ref.expr);
+    return parsed.ok ? parsed.ids : [];
+  }
+  return [ref.a, ref.b];
 }
 
 function cleanRef(value: unknown, known?: (id: string) => boolean): SeriesRef | null {
@@ -95,6 +191,13 @@ function cleanRef(value: unknown, known?: (id: string) => boolean): SeriesRef | 
   if (typeof record.op === "string" && COMBINE_OPS.includes(record.op as CombineOp) && ok(record.a) && ok(record.b)) {
     const label = typeof record.label === "string" && record.label.trim() ? record.label.trim().slice(0, MAX_TITLE) : undefined;
     return { op: record.op as CombineOp, a: record.a, b: record.b, ...(label ? { label } : {}) };
+  }
+  if (typeof record.expr === "string") {
+    // A formula is kept only if it parses and every series it names is known. It is stored as the parser writes it back.
+    const parsed = parseFormula(record.expr);
+    if (!parsed.ok || !parsed.ids.every(ok)) return null;
+    const label = typeof record.label === "string" && record.label.trim() ? record.label.trim().slice(0, MAX_TITLE) : undefined;
+    return { expr: parsed.text, ...(label ? { label } : {}) };
   }
   return null;
 }
@@ -122,10 +225,25 @@ function cleanSimulation(value: unknown): SimulationSpec | undefined {
   return undefined;
 }
 
+const ANCHOR_ID = /^[a-z0-9][a-z0-9.-]{1,60}$/;
+
+/** A date an event widget can read around: an ISO date, or the id of a milestone. */
+export function isAnchor(value: unknown): value is string {
+  return isDate(value) || (typeof value === "string" && ANCHOR_ID.test(value));
+}
+
 const DEFAULT_SPAN: Record<WidgetKind, WidgetSpan> = {
   chart: 2,
   stat: 1,
   table: 2,
+  scatter: 2,
+  correlation: 2,
+  regression: 2,
+  event: 2,
+  heatmap: 2,
+  sankey: 4,
+  auctions: 4,
+  maturities: 2,
   bridge: 2,
   flows: 2,
   definitions: 4,
@@ -144,19 +262,51 @@ export function normalizeWidget(draft: unknown, id: string, known?: (id: string)
   const kind = record.kind as WidgetKind;
   if (!WIDGET_KINDS.includes(kind)) return null;
 
+  const widgetMark = MARKS.includes(record.mark as Mark) ? (record.mark as Mark) : "line";
+  const rawMarks = Array.isArray(record.marks) ? record.marks : [];
   const seen = new Set<string>();
   const series: SeriesRef[] = [];
-  for (const item of Array.isArray(record.series) ? record.series : []) {
-    const ref = cleanRef(item, known);
+  // A mark stays with its series when another series of the list is dropped.
+  const keptMarks: Mark[] = [];
+  const rawSeries = Array.isArray(record.series) ? record.series : [];
+  for (let position = 0; position < rawSeries.length; position += 1) {
+    const ref = cleanRef(rawSeries[position], known);
     if (!ref) continue;
     const key = seriesRefKey(ref);
     if (seen.has(key)) continue;
     seen.add(key);
     series.push(ref);
+    const own = rawMarks[position];
+    keptMarks.push(SERIES_MARKS.includes(own as Mark) ? (own as Mark) : widgetMark === "stack" ? "bars" : widgetMark);
     if (series.length >= MAX_WIDGET_SERIES) break;
   }
-  const needsSeries = kind === "chart" || kind === "stat" || kind === "table";
+  const needsSeries = SERIES_KINDS.includes(kind);
   if (needsSeries && series.length === 0) return null;
+  // Two series make a pair, and a matrix needs at least two.
+  // A regression needs a series to explain and at least one to explain it with.
+  if ((kind === "scatter" || kind === "correlation" || kind === "regression") && series.length < 2) return null;
+  const limit = kind === "stat" || kind === "heatmap" ? 1 : kind === "scatter" ? 2 : kind === "regression" ? MAX_REGRESSORS + 1 : MAX_WIDGET_SERIES;
+  const kept = series.slice(0, limit);
+  const marks = kind === "chart" && widgetMark !== "stack" && keptMarks.slice(0, limit).some((item) => item !== widgetMark) ? keptMarks.slice(0, limit) : undefined;
+
+  const flow = FLOW_IDS.includes(record.flow as FlowId) ? (record.flow as FlowId) : undefined;
+  if (kind === "sankey" && !flow) return null;
+
+  const anchors: string[] = [];
+  for (const item of Array.isArray(record.anchors) ? record.anchors : []) {
+    if (isAnchor(item) && !anchors.includes(item)) anchors.push(item);
+    if (anchors.length >= MAX_ANCHORS) break;
+  }
+  if (kind === "event" && anchors.length === 0) return null;
+  const rawWindow = record.window as { before?: unknown; after?: unknown } | undefined;
+  const side = (value: unknown, fallback: number) =>
+    typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= MAX_WINDOW ? value : fallback;
+  const window = kind === "event" ? { before: side(rawWindow?.before, 12), after: side(rawWindow?.after, 12) } : undefined;
+  const pair = kind === "scatter" || (kind === "correlation" && kept.length === 2);
+  const lag =
+    pair && typeof record.lag === "number" && Number.isInteger(record.lag) && Math.abs(record.lag) <= MAX_LAG && record.lag !== 0
+      ? record.lag
+      : undefined;
 
   const simulation = kind === "simulation" ? cleanSimulation(record.simulation) : undefined;
   if (kind === "simulation" && !simulation) return null;
@@ -174,13 +324,29 @@ export function normalizeWidget(draft: unknown, id: string, known?: (id: string)
     kind,
     ...(title ? { title } : {}),
     span,
-    series: needsSeries ? (kind === "stat" ? series.slice(0, 1) : series) : [],
-    transform: TRANSFORMS.includes(record.transform as Transform) ? (record.transform as Transform) : "level",
-    mark: MARKS.includes(record.mark as Mark) ? (record.mark as Mark) : "line",
+    series: needsSeries ? kept : [],
+    transform: TRANSFORMS.includes(record.transform as Transform) ? (record.transform as Transform) : DEFAULT_TRANSFORM[kind] ?? "level",
+    mark: widgetMark,
     ...(group ? { group } : {}),
     ...(simulation ? { simulation } : {}),
+    ...(marks ? { marks } : {}),
+    ...(kind === "chart" && record.events === true ? { events: true } : {}),
+    ...(kind === "chart" && typeof record.projection === "number" && Number.isInteger(record.projection) && record.projection >= 1 && record.projection <= MAX_PROJECTION
+      ? { projection: record.projection }
+      : {}),
+    ...(lag != null ? { lag } : {}),
+    ...(kind === "event" ? { anchors, window } : {}),
+    ...(kind === "sankey" && flow ? { flow } : {}),
+    ...(kind === "auctions" && AUCTION_VIEWS.includes(record.view as AuctionView) && record.view !== "placed" ? { view: record.view as AuctionView } : {}),
   };
 }
+
+/**
+ * The calculation a kind starts with when none is given. Two peso series
+ * both rise with prices, so their levels correlate whatever else they do: a
+ * pair is read on its year-over-year changes unless the reader asks otherwise.
+ */
+const DEFAULT_TRANSFORM: Partial<Record<WidgetKind, Transform>> = { scatter: "yoy", correlation: "yoy", regression: "yoy", event: "index" };
 
 function nextId(widgets: WidgetSpec[], offset = 0): string {
   let max = 0;
@@ -263,15 +429,19 @@ export function reduceDashboard(
       const source = state.widgets.find((item) => item.id === action.sourceId);
       const target = state.widgets.find((item) => item.id === action.targetId);
       if (!source || !target || source.id === target.id) return state;
-      if (source.series.length === 0 || !["chart", "stat", "table"].includes(target.kind)) return state;
+      if (source.series.length === 0 || !SERIES_KINDS.includes(target.kind)) return state;
+      const single = target.kind === "stat" || target.kind === "heatmap";
+      const marksOf = (widget: WidgetSpec) => widget.series.map((_, position) => widget.marks?.[position] ?? widget.mark);
       const merged = normalizeWidget(
         {
           ...target,
           // One number cannot show two series, so a merged tile becomes a chart.
-          kind: target.kind === "stat" ? "chart" : target.kind,
+          kind: single ? "chart" : target.kind,
           span: target.kind === "stat" ? 2 : target.span,
           title: undefined,
           series: [...target.series, ...source.series],
+          // Each series keeps the mark it had, so bars merged into a line chart stay bars.
+          marks: [...marksOf(target), ...marksOf(source)],
         },
         target.id,
         known,
@@ -400,7 +570,9 @@ export type PresetId =
   | "activity"
   | "external"
   | "social"
-  | "debt";
+  | "debt"
+  | "markets"
+  | "analysis";
 
 export const PRESET_IDS: PresetId[] = [
   "overview",
@@ -413,6 +585,8 @@ export const PRESET_IDS: PresetId[] = [
   "external",
   "social",
   "debt",
+  "markets",
+  "analysis",
 ];
 
 const S = {
@@ -423,6 +597,8 @@ const S = {
   blue: "ad.dolar.blue",
   mep: "ad.dolar.mep",
   ccl: "ad.dolar.ccl",
+  card: "ad.dolar.tarjeta",
+  crypto: "ad.dolar.cripto",
   risk: "ad.riesgo-pais",
   reer: "sspm.116.4_TCRZE_2015_D_36_4",
   base: "bcra.monetarias.15",
@@ -467,7 +643,74 @@ const S = {
   ripte: "sspm.158.1_REPTE_0_0_5",
   wages: "sspm.149.1_TL_INDIIOS_OCTU_0_21",
   gini: "wb.SI.POV.GINI.ARG",
+  privateJobs: "sspm.151.1_AARIADOTAC_2012_M_26",
+  publicJobs: "sspm.151.1_AARIADOTAC_2012_M_25",
+  vat: "sspm.142.3_IVA_2001_M_3",
+  incomeTax: "sspm.142.3_GANAN_2001_M_9",
+  exportDuties: "sspm.142.3_DEREC_2001_M_20",
+  chequeTax: "sspm.142.3_CREDI_2001_M_24",
+  fuelTax: "sspm.142.3_TOTAL_COMBLES_0_M_18_80",
+  borrowingLocal: "sspm.373.9_FTES_FIN_E017__47_91",
+  borrowingForeign: "sspm.373.9_FTES_FIN_E017__49_69",
+  repaymentLocal: "sspm.373.9_AP_FIN_AMO017__50_63",
+  repaymentForeign: "sspm.373.9_AP_FIN_AMO017__52_56",
+  netInterest: "sspm.373.9_GTOS_CORR_017__40_43",
+  externalDebt: "wb.DT.DOD.DECT.CD.ARG",
+  debtService: "wb.DT.TDS.DECT.CD.ARG",
+  imfCredit: "wb.DT.DOD.DIMF.CD.ARG",
+  advances: "bcra.monetarias.1268",
+  // The monthly debt bulletin: gross debt of the central administration, in millions of US dollars.
+  debtGross: "sfin.debt.gross",
+  debtPesos: "sfin.debt.pesos-nominal",
+  debtPesosCer: "sfin.debt.pesos-cer",
+  debtDollars: "sfin.debt.dollars",
+  debtEuros: "sfin.debt.euros",
+  debtYen: "sfin.debt.yen",
+  debtSdr: "sfin.debt.sdr",
+  debtOtherCurrencies: "sfin.debt.other-currencies",
+  debtBonds: "sfin.debt.bonds",
+  debtLoans: "sfin.debt.loans",
+  debtBillsLong: "sfin.debt.bills-long",
+  debtShort: "sfin.debt.short",
+  debtAdvancesExtra: "sfin.debt.advances-extra",
+  debtDeferred: "sfin.debt.deferred",
+  debtPending: "sfin.debt.pending",
+  debtBills: "sfin.debt.bills",
+  debtMultilateral: "sfin.debt.multilateral",
+  debtImf: "sfin.debt.imf",
+  debtLawLocal: "sfin.debt.law-local",
+  debtLawForeign: "sfin.debt.law-foreign",
+  debtFinancing: "sfin.debt.flow.financing",
+  debtRepayments: "sfin.debt.flow.repayments",
+  debtNetOperations: "sfin.debt.flow.net",
+  debtCapitalization: "sfin.debt.flow.capitalization",
+  debtCerAdjustment: "sfin.debt.flow.cer",
+  debtFxAdjustment: "sfin.debt.flow.fx",
+  debtOtherAdjustments: "sfin.debt.flow.other",
+  debtGuarantees: "sfin.debt.flow.guarantees",
+  debtConsolidation: "sfin.debt.flow.consolidation",
+  debtUntendered: "sfin.debt.flow.untendered",
+  debtChange: "sfin.debt.flow.total",
+  debtPaidPrincipal: "sfin.debt.paid.principal",
+  debtPaidInterest: "sfin.debt.paid.interest",
+  agroDollars: "sspm.349.2_ACUM_MENSUAL__13",
+  primaryExports: "sspm.74.3_IEPP_0_M_35",
+  soybeans: "wbc.soybeans",
+  maize: "wbc.maize",
+  wheat: "wbc.wheat",
+  brent: "wbc.brent",
+  wti: "wbc.wti",
+  gold: "wbc.gold",
+  copper: "wbc.copper",
+  ggal: "d912.ggal",
+  ypf: "d912.ypfd",
+  stockIndex: "wbgem.DSTKMKTXD.ARG",
+  al30: "d912.al30",
+  gd30: "d912.gd30",
 } as const;
+
+/** The day the 2025 lifting of exchange controls for individuals was announced. */
+const CEPO_LIFTED = "fx-controls.2025-04-11";
 
 /** Stable ids the presets and the chat vocabulary point at. */
 export const SERIES = S;
@@ -485,10 +728,11 @@ function stat(id: string, extra: Partial<WidgetDraft> = {}): WidgetDraft {
 }
 
 /**
- * The widgets a named view starts with. `debtSeries` is the list of bond
- * series in the snapshot, because those ids come from the file's header.
+ * The widgets a named view starts with. The second argument, the bond series of
+ * SSPM dataset 179, is no longer read: those series end in 2020 and the debt
+ * view shows the calculated 2030 bond yields instead. It stays so callers need no change.
  */
-export function presetWidgets(preset: PresetId, debtSeries: string[] = []): WidgetDraft[] {
+export function presetWidgets(preset: PresetId, _debtSeries: string[] = []): WidgetDraft[] {
   switch (preset) {
     case "overview":
       return [
@@ -509,6 +753,7 @@ export function presetWidgets(preset: PresetId, debtSeries: string[] = []): Widg
         stat(S.purchases, { transform: "cumsum" }),
         chart([S.reserves], { mark: "area" }),
         chart([S.purchases], { mark: "bars" }),
+        { kind: "sankey", flow: "reserves" },
         { kind: "bridge" },
         { kind: "flows" },
         { kind: "simulation", simulation: { kind: "reserve-purchases-off", from: "2025-04-14" } },
@@ -551,6 +796,7 @@ export function presetWidgets(preset: PresetId, debtSeries: string[] = []): Widg
         stat(S.badlar),
         chart([S.base, S.m2]),
         chart([S.badlar, S.tamar, S.policy]),
+        { kind: "sankey", flow: "monetary-base" },
         chart([{ op: "ratio", a: S.base, b: S.wholesale, label: "Base monetaria en dólares al mayorista" }]),
         chart([{ op: "sum", a: S.pases, b: S.leliq, label: "Pases pasivos + LELIQ" }], { mark: "area" }),
         chart([S.deposits, S.loans]),
@@ -563,6 +809,8 @@ export function presetWidgets(preset: PresetId, debtSeries: string[] = []): Widg
         stat(S.financial),
         chart([S.primary, S.financial], { mark: "bars" }),
         chart([S.interest], { mark: "bars" }),
+        { kind: "sankey", flow: "fiscal" },
+        chart([S.vat, S.incomeTax, S.exportDuties, S.chequeTax, S.fuelTax], { mark: "stack" }),
         chart([S.revenue], { transform: "yoy" }),
         chart([S.primary], { transform: "cumsum", mark: "area" }),
         { kind: "definitions", group: "fiscal" },
@@ -601,9 +849,69 @@ export function presetWidgets(preset: PresetId, debtSeries: string[] = []): Widg
       ];
     case "debt":
       return [
-        ...(debtSeries.length > 0 ? [chart(debtSeries.filter((id) => id.endsWith(".yield")).slice(0, 6), { span: 4 })] : []),
-        ...(debtSeries.length > 0 ? [chart(debtSeries.filter((id) => id.endsWith(".cotizacion")).slice(0, 6), { span: 4 })] : []),
+        stat(S.debtGross),
+        // Monthly flows read as the sum over the range: how much the stock grew, how much interest was added to it, how much was paid.
+        stat(S.debtChange, { transform: "cumsum" }),
+        stat(S.debtCapitalization, { transform: "cumsum" }),
+        stat(S.debtPaidInterest, { transform: "cumsum" }),
+        chart([S.debtGross], { mark: "area" }),
+        // What the stock is made of, by the currency it is owed in. The seven rows add up to the debt in normal payment situation.
+        chart([S.debtPesos, S.debtPesosCer, S.debtDollars, S.debtSdr, S.debtEuros, S.debtYen, S.debtOtherCurrencies], { mark: "stack" }),
+        // Why the stock moved each month: net new debt, interest added to principal, and the two valuation effects.
+        // Why the stock moved. The eight rows add up to the month's total change.
+        chart(
+          [S.debtNetOperations, S.debtCapitalization, S.debtCerAdjustment, S.debtFxAdjustment, S.debtOtherAdjustments, S.debtGuarantees, S.debtConsolidation, S.debtUntendered],
+          { mark: "stack", span: 4 },
+        ),
+        chart([S.debtFinancing, S.debtRepayments], { mark: "bars" }),
+        chart([S.debtPaidPrincipal, S.debtPaidInterest], { mark: "stack" }),
+        { kind: "auctions" },
+        // What falls due each year, capital and interest, by currency.
+        { kind: "maturities" },
+        { kind: "sankey", flow: "debt" },
+        chart([S.borrowingLocal, S.repaymentLocal], { mark: "bars" }),
+        chart([S.netInterest], { mark: "bars" }),
+        chart([S.externalDebt, S.imfCredit], { mark: "bars" }),
+        chart([S.advances], { mark: "area" }),
+        // The dollar yield of the two 2030 bonds, which the panel calculates. The yields of SSPM dataset 179 end in 2020,
+        // so they are not part of the view; they can still be added by name.
+        chart(["calc.tir.al30", "calc.tir.gd30"], { span: 4 }),
         { kind: "definitions", group: "debt" },
+      ];
+    case "markets":
+      return [
+        stat(S.soybeans),
+        stat(S.brent),
+        stat(S.ggal),
+        stat(S.risk),
+        chart([S.soybeans, S.maize, S.wheat]),
+        chart([S.brent, S.wti]),
+        chart([S.ggal, S.ypf], { transform: "index" }),
+        chart([
+          { op: "ratio", a: S.ggal, b: S.ccl, label: "GGAL en dólares al CCL" },
+          { op: "ratio", a: S.ypf, b: S.ccl, label: "YPF en dólares al CCL" },
+        ]),
+        chart([S.al30, S.gd30]),
+        // The open index that goes on after the official Merval series stops, as published and in dollars at the CCL.
+        chart([S.stockIndex], { mark: "area" }),
+        chart([{ op: "ratio", a: S.stockIndex, b: S.ccl, label: "Índice bursátil en dólares al CCL" }]),
+        chart([S.gold, S.copper], { transform: "index" }),
+        { kind: "correlation", series: [{ id: S.soybeans }, { id: S.agroDollars }, { id: S.primaryExports }, { id: S.exports }] },
+        { kind: "heatmap", series: [{ id: S.soybeans }], transform: "yoy" },
+      ];
+    case "analysis":
+      return [
+        { kind: "scatter", series: [{ id: S.emaeSa }, { id: S.privateJobs }] },
+        { kind: "correlation", series: [{ id: S.emaeSa }, { id: S.privateJobs }] },
+        {
+          kind: "event",
+          series: [{ op: "ratio", a: S.revenue, b: S.cpi, label: "Recaudación tributaria / IPC" }],
+          anchors: [CEPO_LIFTED],
+        },
+        { kind: "event", series: [{ id: S.wholesale }, { id: S.blue }], anchors: [CEPO_LIFTED], window: { before: 6, after: 12 } },
+        chart([S.exports, S.imports], { marks: ["bars", "line"], events: true, span: 4 }),
+        { kind: "correlation", series: [{ id: S.cpiMonthly }, { id: S.wholesale }, { id: S.base }, { id: S.wages }, { id: S.emaeSa }], span: 2 },
+        { kind: "heatmap", series: [{ id: S.cpiMonthly }], transform: "level" },
       ];
     default:
       return [];

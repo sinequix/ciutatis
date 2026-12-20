@@ -2,10 +2,24 @@ import { useEffect, useMemo, useState } from "react";
 import { Plus, X } from "lucide-react";
 import {
   DEFINITION_GROUPS,
+  EVENT_CATEGORIES,
+  FLOW_IDS,
   MARKS,
+  MAX_ANCHORS,
+  MAX_LAG,
+  MAX_PROJECTION,
+  MAX_REGRESSORS,
   MAX_WIDGET_SERIES,
+  MAX_WINDOW,
+  POLICY_EVENTS,
+  SERIES_KINDS,
+  SERIES_MARKS,
   TRANSFORMS,
   WIDGET_KINDS,
+  eventById,
+  formulaFromText,
+  isAnchor,
+  isRestrictedSeries,
   isUnofficialSeries,
   normalizeText,
   normalizeWidget,
@@ -13,6 +27,7 @@ import {
   seriesRefKey,
   type CombineOp,
   type DefinitionGroup,
+  type FlowId,
   type Mark,
   type SeriesRef,
   type SimulationSpec,
@@ -46,9 +61,42 @@ export function Builder({ context, initial, onClose }: { context: PanelContext; 
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<DefinitionGroup | "all">("all");
   const [combine, setCombine] = useState<{ a: string; op: CombineOp; b: string }>({ a: "", op: "ratio", b: "" });
+  const [formula, setFormula] = useState<{ text: string; failed: boolean }>({ text: "", failed: false });
+  // The mark of each series, by series, so removing one leaves the others as they were.
+  const [ownMarks, setOwnMarks] = useState<Record<string, Mark>>(() =>
+    Object.fromEntries((initial?.marks ?? []).flatMap((item, position) => (initial?.series[position] ? [[seriesRefKey(initial.series[position]), item]] : []))),
+  );
+  const [events, setEvents] = useState(initial?.events ?? false);
+  // Periods of trend past the last datum, as typed. Empty is none.
+  const [projection, setProjection] = useState(initial?.projection ? String(initial.projection) : "");
+  const [lag, setLag] = useState(initial?.lag ?? 0);
+  const [anchors, setAnchors] = useState<string[]>(initial?.anchors ?? []);
+  const [windowBefore, setWindowBefore] = useState(initial?.window?.before ?? 12);
+  const [windowAfter, setWindowAfter] = useState(initial?.window?.after ?? 12);
+  const [flow, setFlow] = useState<FlowId>(initial?.flow ?? "fiscal");
+  const [customDate, setCustomDate] = useState("");
 
-  const needsSeries = kind === "chart" || kind === "stat" || kind === "table";
-  const limit = kind === "stat" ? 1 : MAX_WIDGET_SERIES;
+  const needsSeries = SERIES_KINDS.includes(kind);
+  const limit = kind === "stat" || kind === "heatmap" ? 1 : kind === "scatter" ? 2 : kind === "regression" ? MAX_REGRESSORS + 1 : MAX_WIDGET_SERIES;
+  const minimum = kind === "scatter" || kind === "correlation" || kind === "regression" ? 2 : 1;
+  const trendPeriods = Number(projection);
+  const trend = kind === "chart" && Number.isInteger(trendPeriods) && trendPeriods >= 1 ? Math.min(MAX_PROJECTION, trendPeriods) : undefined;
+  const mixes = kind === "chart" && mark !== "stack" && series.length > 1;
+  const paired = kind === "scatter" || (kind === "correlation" && series.length === 2);
+
+  // A calculation chosen for one kind rarely suits the next: each kind starts with its own.
+  function pickKind(next: WidgetKind) {
+    if (next === kind) return;
+    setKind(next);
+    if (next === "scatter" || next === "correlation" || next === "regression") setTransform("yoy");
+    else if (next === "event") setTransform("index");
+    else if (kind === "scatter" || kind === "correlation" || kind === "regression" || kind === "event") setTransform("level");
+  }
+
+  function addAnchor(value: string) {
+    if (!isAnchor(value)) return;
+    setAnchors((current) => (current.includes(value) || current.length >= MAX_ANCHORS ? current : [...current, value]));
+  }
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -75,6 +123,16 @@ export function Builder({ context, initial, onClose }: { context: PanelContext; 
   }, [catalog, query, filter]);
   const groups = useMemo(() => DEFINITION_GROUPS.filter((item) => catalog.some((meta) => meta.group === item)), [catalog]);
 
+  const fallbackMark: Mark = mark === "stack" ? "bars" : mark;
+  const extras = {
+    marks: mixes ? series.slice(0, limit).map((ref) => ownMarks[seriesRefKey(ref)] ?? fallbackMark) : undefined,
+    events: kind === "chart" && events ? true : undefined,
+    projection: trend,
+    lag: paired && lag !== 0 ? lag : undefined,
+    anchors: kind === "event" ? anchors : undefined,
+    window: kind === "event" ? { before: windowBefore, after: windowAfter } : undefined,
+    flow: kind === "sankey" ? flow : undefined,
+  };
   const draft: WidgetDraft = {
     kind,
     series: needsSeries ? series.slice(0, limit) : [],
@@ -84,6 +142,7 @@ export function Builder({ context, initial, onClose }: { context: PanelContext; 
     ...(title.trim() ? { title: title.trim() } : {}),
     ...(kind === "definitions" ? { group } : {}),
     ...(kind === "simulation" ? { simulation } : {}),
+    ...Object.fromEntries(Object.entries(extras).filter(([, value]) => value !== undefined)),
   };
   const preview = normalizeWidget(draft, initial?.id ?? "preview", (id) => index.has(id));
   const selectedKeys = new Set(series.map(seriesRefKey));
@@ -108,6 +167,8 @@ export function Builder({ context, initial, onClose }: { context: PanelContext; 
           title: title.trim() || undefined,
           group: kind === "definitions" ? group : undefined,
           simulation: kind === "simulation" ? simulation : undefined,
+          // Every one is sent, so a field of the kind the widget had before does not linger.
+          ...extras,
         },
       });
     } else {
@@ -143,7 +204,7 @@ export function Builder({ context, initial, onClose }: { context: PanelContext; 
                     key={item}
                     type="button"
                     aria-pressed={kind === item}
-                    onClick={() => setKind(item)}
+                    onClick={() => pickKind(item)}
                     className={`rounded border px-2.5 py-2 text-left transition-colors ${
                       kind === item ? "border-[var(--ink)] bg-[var(--panel)]" : "border-[var(--border)] bg-[var(--panel)] hover:border-[var(--border-strong)]"
                     }`}
@@ -186,9 +247,12 @@ export function Builder({ context, initial, onClose }: { context: PanelContext; 
                             <span className="block truncate text-xs font-medium text-[var(--ink)]">{item.title}</span>
                             <span className="block truncate text-[11px] text-[var(--muted)]">
                               {isUnofficialSeries(item) ? `${t.unofficial} · ` : ""}
+                              {isRestrictedSeries(item) ? `${t.restricted} · ` : ""}
                               {t.groups[item.group]} · {item.unit} · {t.frequencies[item.frequency]}
                               {bounds ? ` · ${t.coverage(formatDay(bounds.from, locale, item.frequency), formatDay(bounds.to, locale, item.frequency))}` : ""}
                             </span>
+                            {/* The id is what a formula names the series by. */}
+                            <span className="block truncate font-mono text-[10px] text-[var(--muted)]">[{item.id}]</span>
                           </span>
                           <Plus className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
                         </button>
@@ -200,7 +264,8 @@ export function Builder({ context, initial, onClose }: { context: PanelContext; 
                 <p className="mt-3 text-xs font-medium text-[var(--ink)]">
                   {t.selected} <span className="font-normal text-[var(--muted)]">· {t.maxSeries(limit)}</span>
                 </p>
-                {series.length === 0 ? <p className="mt-1 text-xs text-[var(--muted)]">{t.noneSelected}</p> : null}
+                {series.length < minimum ? <p className="mt-1 text-xs text-[var(--muted)]">{minimum > 1 ? t.analysis.noPairs : t.noneSelected}</p> : null}
+                {kind === "regression" ? <p className="mt-1 text-xs text-[var(--muted)]">{t.analysis.regression.firstHint}</p> : null}
                 <ul className="mt-1 flex flex-wrap gap-1.5">
                   {series.slice(0, limit).map((ref, position) => (
                     <li key={seriesRefKey(ref)} className="flex max-w-full items-center gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--panel)] py-1 pl-2 pr-1 text-xs text-[var(--ink)]">
@@ -255,6 +320,38 @@ export function Builder({ context, initial, onClose }: { context: PanelContext; 
                       {t.combineAdd}
                     </button>
                   </div>
+                  <form
+                    className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      const ref = formulaFromText(formula.text, index);
+                      if (!ref) {
+                        setFormula((current) => ({ ...current, failed: true }));
+                        return;
+                      }
+                      add(ref);
+                      setFormula({ text: "", failed: false });
+                    }}
+                  >
+                    <label className="grid min-w-0 gap-1 text-xs text-[var(--muted)]">
+                      {t.formulaLabel}
+                      <input
+                        className={field}
+                        value={formula.text}
+                        maxLength={400}
+                        placeholder={t.formulaPlaceholder}
+                        aria-invalid={formula.failed}
+                        aria-describedby="builder-formula-help"
+                        onChange={(event) => setFormula({ text: event.target.value, failed: false })}
+                      />
+                    </label>
+                    <button type="submit" disabled={!formula.text.trim()} className="hero-button h-9 self-end !px-3 !py-0 text-xs disabled:opacity-45">
+                      {t.formulaAdd}
+                    </button>
+                    <p id="builder-formula-help" role={formula.failed ? "alert" : undefined} className={`text-xs sm:col-span-2 ${formula.failed ? "font-medium text-[var(--ink)]" : "text-[var(--muted)]"}`}>
+                      {formula.failed ? t.formulaFailed : t.formulaHint}
+                    </p>
+                  </form>
                 </details>
               </section>
             ) : null}
@@ -269,6 +366,84 @@ export function Builder({ context, initial, onClose }: { context: PanelContext; 
                     </button>
                   ))}
                 </div>
+              </section>
+            ) : null}
+
+            {kind === "sankey" ? (
+              <section>
+                <h3 className={heading}>2 · {t.flow.pick}</h3>
+                <div className="mt-2 flex flex-wrap gap-1">
+                  {FLOW_IDS.map((item) => (
+                    <button key={item} type="button" aria-pressed={flow === item} className={chip(flow === item)} onClick={() => setFlow(item)}>
+                      {t.flow.names[item]}
+                    </button>
+                  ))}
+                </div>
+              </section>
+            ) : null}
+
+            {kind === "event" ? (
+              <section>
+                <h3 className={heading}>{t.event.pick}</h3>
+                <p className="mt-1 text-xs text-[var(--muted)]">{t.event.pickHint}</p>
+                <div className="mt-2 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+                  <select
+                    aria-label={t.event.pick}
+                    className={field}
+                    value=""
+                    onChange={(event) => addAnchor(event.target.value)}
+                    disabled={anchors.length >= MAX_ANCHORS}
+                  >
+                    <option value="">{t.event.pick}…</option>
+                    {EVENT_CATEGORIES.map((category) => (
+                      <optgroup key={category} label={t.event.categories[category]}>
+                        {POLICY_EVENTS.filter((item) => item.category === category)
+                          .slice()
+                          .reverse()
+                          .map((item) => (
+                            <option key={item.id} value={item.id} disabled={anchors.includes(item.id)}>
+                              {item.date} · {item[locale]}
+                            </option>
+                          ))}
+                      </optgroup>
+                    ))}
+                  </select>
+                  <div className="flex gap-2">
+                    <input type="date" aria-label={t.event.customDate} className={`${field} sm:w-40`} value={customDate} onChange={(event) => setCustomDate(event.target.value)} />
+                    <button
+                      type="button"
+                      disabled={!isAnchor(customDate) || anchors.length >= MAX_ANCHORS}
+                      onClick={() => {
+                        addAnchor(customDate);
+                        setCustomDate("");
+                      }}
+                      className="hero-button h-9 shrink-0 !px-3 !py-0 text-xs disabled:opacity-45"
+                    >
+                      {t.event.addDate}
+                    </button>
+                  </div>
+                </div>
+                {anchors.length === 0 ? <p className="mt-2 text-xs text-[var(--muted)]">{t.event.none}</p> : null}
+                <ul className="mt-2 flex flex-wrap gap-1.5">
+                  {anchors.map((anchor, position) => {
+                    const known = eventById(anchor);
+                    const name = known ? `${known.date} · ${known[locale]}` : anchor;
+                    return (
+                      <li key={anchor} className="flex max-w-full items-center gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--panel)] py-1 pl-2 pr-1 text-xs text-[var(--ink)]">
+                        <span className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: seriesColor(position) }} />
+                        <span className="truncate">{name}</span>
+                        <button
+                          type="button"
+                          aria-label={`${t.remove}: ${name}`}
+                          onClick={() => setAnchors((current) => current.filter((item) => item !== anchor))}
+                          className="grid h-5 w-5 shrink-0 place-items-center rounded text-[var(--muted)] hover:bg-[var(--panel-strong)] hover:text-[var(--ink)]"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
               </section>
             ) : null}
 
@@ -317,6 +492,102 @@ export function Builder({ context, initial, onClose }: { context: PanelContext; 
                       ))}
                     </div>
                   </div>
+                ) : null}
+                {mixes ? (
+                  <div className="flex flex-col gap-1 text-xs text-[var(--muted-strong)] sm:col-span-2">
+                    {t.seriesMark}
+                    <ul className="space-y-1">
+                      {series.slice(0, limit).map((ref, position) => {
+                        const key = seriesRefKey(ref);
+                        const own = ownMarks[key] ?? fallbackMark;
+                        return (
+                          <li key={key} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <span className="flex min-w-0 flex-1 basis-40 items-center gap-1.5 text-[var(--ink)]">
+                              <span className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: seriesColor(position) }} />
+                              <span className="truncate">{refTitle(index, ref)}</span>
+                            </span>
+                            <span className="flex gap-1">
+                              {SERIES_MARKS.map((item) => (
+                                <button
+                                  key={item}
+                                  type="button"
+                                  aria-pressed={own === item}
+                                  className={chip(own === item)}
+                                  onClick={() => setOwnMarks((current) => ({ ...current, [key]: item }))}
+                                >
+                                  {t.marks[item]}
+                                </button>
+                              ))}
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                ) : null}
+                {kind === "chart" ? (
+                  <label className="flex items-center gap-2 text-xs text-[var(--muted-strong)] sm:col-span-2">
+                    <input type="checkbox" checked={events} onChange={(event) => setEvents(event.target.checked)} className="h-4 w-4 accent-[var(--ink)]" />
+                    {t.event.onChart}
+                  </label>
+                ) : null}
+                {kind === "chart" ? (
+                  <label className="flex flex-col gap-1 text-xs text-[var(--muted-strong)] sm:col-span-2">
+                    {t.analysis.trend.field}
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      className={`${field} sm:max-w-40`}
+                      min={1}
+                      max={MAX_PROJECTION}
+                      step={1}
+                      value={projection}
+                      placeholder="—"
+                      onChange={(event) => setProjection(event.target.value)}
+                    />
+                    <span className="text-[11px] text-[var(--muted)]">{t.analysis.trend.hint}</span>
+                  </label>
+                ) : null}
+                {paired ? (
+                  <label className="flex flex-col gap-1 text-xs text-[var(--muted-strong)]">
+                    {t.analysis.lagField}
+                    <input
+                      type="number"
+                      className={field}
+                      min={-MAX_LAG}
+                      max={MAX_LAG}
+                      step={1}
+                      value={lag}
+                      onChange={(event) => setLag(Math.max(-MAX_LAG, Math.min(MAX_LAG, Math.round(Number(event.target.value) || 0))))}
+                    />
+                    <span className="text-[11px] text-[var(--muted)]">{t.analysis.lagHint}</span>
+                  </label>
+                ) : null}
+                {kind === "event" ? (
+                  <>
+                    <label className="flex flex-col gap-1 text-xs text-[var(--muted-strong)]">
+                      {t.event.windowBefore}
+                      <input
+                        type="number"
+                        className={field}
+                        min={1}
+                        max={MAX_WINDOW}
+                        value={windowBefore}
+                        onChange={(event) => setWindowBefore(Math.max(1, Math.min(MAX_WINDOW, Math.round(Number(event.target.value) || 1))))}
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1 text-xs text-[var(--muted-strong)]">
+                      {t.event.windowAfter}
+                      <input
+                        type="number"
+                        className={field}
+                        min={1}
+                        max={MAX_WINDOW}
+                        value={windowAfter}
+                        onChange={(event) => setWindowAfter(Math.max(1, Math.min(MAX_WINDOW, Math.round(Number(event.target.value) || 1))))}
+                      />
+                    </label>
+                  </>
                 ) : null}
                 <div className="flex flex-col gap-1 text-xs text-[var(--muted-strong)]">
                   {t.size}

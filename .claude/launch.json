@@ -43,6 +43,33 @@
       "port": 3210
     },
     {
+      "name": "landing-economy",
+      "runtimeExecutable": "/bin/sh",
+      "runtimeArgs": [
+        "-c",
+        "cd apps/landing && LANDING_PORT=3210 ECONOMY_API_BASE=http://127.0.0.1:8791 NEXT_PUBLIC_ECONOMY_API=/api/economy pnpm dev"
+      ],
+      "port": 3210
+    },
+    {
+      "name": "economy-worker",
+      "runtimeExecutable": "/bin/sh",
+      "runtimeArgs": [
+        "-c",
+        "cd workers/economy && pnpm exec wrangler dev --port 8791 --var ECONOMY_DECIDE_LIMIT:100000"
+      ],
+      "port": 8791
+    },
+    {
+      "name": "economy-worker-private",
+      "runtimeExecutable": "/bin/sh",
+      "runtimeArgs": [
+        "-c",
+        "cd workers/economy && pnpm exec wrangler dev --port 8791 --var ECONOMY_DECIDE_LIMIT:100000 --var ECONOMY_PRIVATE_SERIES:true"
+      ],
+      "port": 8791
+    },
+    {
       "name": "artifact-directions",
       "runtimeExecutable": "/bin/sh",
       "runtimeArgs": [
