@@ -70,6 +70,7 @@ function sspm(
 const INDEC = "INDEC";
 const HACIENDA = "Secretaría de Hacienda";
 
+/** `title` is the indicator's name as the World Bank publishes it in Spanish (`api.worldbank.org/v2/es/indicator/<code>`). */
 function worldBank(code: string, title: string, unit: string, group: SeriesMeta["group"]): SeriesMeta {
   return {
     id: `wb.${code}.ARG`,
@@ -481,7 +482,7 @@ export const PUBLISHED_SERIES: SeriesMeta[] = [
     id: "wb.NY.GDP.MKTP.KD.ZG.ARG",
     sourceId: "world-bank",
     sourceKey: "NY.GDP.MKTP.KD.ZG",
-    title: "GDP growth (annual %)",
+    title: "Crecimiento del PIB (% anual)",
     unit: "porcentaje",
     frequency: "A",
     formula: "World Bank indicator NY.GDP.MKTP.KD.ZG for ARG.",
@@ -536,14 +537,14 @@ export const PUBLISHED_SERIES: SeriesMeta[] = [
   sspm("453.1_SERIE_DESEADA_0_0_24_58", "IPI manufacturero, desestacionalizado", "índice 2004=100", "M", "activity", INDEC),
   sspm("33.2_ISAC_SIN_EDAD_0_M_23_56", "ISAC construcción, sin estacionalidad", "índice 2004=100", "M", "activity", INDEC),
   sspm("4.2_OGP_2004_T_17", "PIB a precios de comprador", "millones de pesos de 2004", "Q", "activity", INDEC),
-  worldBank("NY.GDP.MKTP.CD", "GDP (current US$)", "USD corrientes", "activity"),
-  worldBank("NY.GDP.PCAP.CD", "GDP per capita (current US$)", "USD corrientes", "activity"),
+  worldBank("NY.GDP.MKTP.CD", "PIB (US$ a precios actuales)", "USD corrientes", "activity"),
+  worldBank("NY.GDP.PCAP.CD", "PIB per cápita (US$ a precios actuales)", "USD corrientes", "activity"),
 
   // External sector.
   sspm("74.3_IET_0_M_16", "Exportaciones totales", "millones de USD", "M", "external", INDEC),
   sspm("74.3_IIT_0_M_25", "Importaciones totales", "millones de USD", "M", "external", INDEC),
-  worldBank("NE.IMP.GNFS.ZS", "Imports of goods and services (% of GDP)", "porcentaje del PIB", "external"),
-  worldBank("BN.CAB.XOKA.GD.ZS", "Current account balance (% of GDP)", "porcentaje del PIB", "external"),
+  worldBank("NE.IMP.GNFS.ZS", "Importaciones de bienes y servicios (% del PIB)", "porcentaje del PIB", "external"),
+  worldBank("BN.CAB.XOKA.GD.ZS", "Saldo en cuenta corriente (% del PIB)", "porcentaje del PIB", "external"),
 
   // Labour, wages and poverty.
   sspm("42.3_EPH_PUNTUATAL_0_M_30", "Tasa de desocupación", "proporción de la PEA", "Q", "social", INDEC),
@@ -552,9 +553,9 @@ export const PUBLISHED_SERIES: SeriesMeta[] = [
   sspm("150.1_LA_POBREZA_0_D_13", "Línea de pobreza de un hogar tipo", "pesos corrientes", "M", "social", INDEC),
   sspm("158.1_REPTE_0_0_5", "RIPTE", "pesos corrientes", "M", "social", "Secretaría de Trabajo, Empleo y Seguridad Social"),
   sspm("149.1_TL_INDIIOS_OCTU_0_21", "Índice de salarios", "índice oct-2016=100", "M", "social", INDEC),
-  worldBank("SL.UEM.TOTL.ZS", "Unemployment, total (% of total labor force, modeled ILO estimate)", "porcentaje", "social"),
-  worldBank("SI.POV.GINI", "Gini index", "índice 0-100", "social"),
-  worldBank("SP.POP.TOTL", "Population, total", "personas", "social"),
+  worldBank("SL.UEM.TOTL.ZS", "Desempleo, total (% de la fuerza laboral total) (estimación modelada de la OIT)", "porcentaje", "social"),
+  worldBank("SI.POV.GINI", "Índice de Gini", "índice 0-100", "social"),
+  worldBank("SP.POP.TOTL", "Población, total", "personas", "social"),
 
   // Phase 3. Ids read on 2026-12-19 from the BCRA v4 catalog, the Series de
   // Tiempo metadata file, or `metadata=full` on the series endpoint.
@@ -586,9 +587,9 @@ export const PUBLISHED_SERIES: SeriesMeta[] = [
   sspm("373.9_AP_FIN_AMO017__50_63", "Tesoro. Amortización de deuda en moneda local", "millones de pesos", "M", "debt", HACIENDA),
   sspm("373.9_AP_FIN_AMO017__52_56", "Tesoro. Amortización de deuda en moneda extranjera", "millones de pesos", "M", "debt", HACIENDA),
   sspm("373.9_GTOS_CORR_017__40_43", "Tesoro. Intereses netos", "millones de pesos", "M", "debt", HACIENDA),
-  worldBank("DT.DOD.DECT.CD", "External debt stocks, total (DOD, current US$)", "USD corrientes", "debt"),
-  worldBank("DT.TDS.DECT.CD", "Debt service on external debt, total (TDS, current US$)", "USD corrientes", "debt"),
-  worldBank("DT.DOD.DIMF.CD", "Use of IMF credit (DOD, current US$)", "USD corrientes", "debt"),
+  worldBank("DT.DOD.DECT.CD", "Deuda externa acumulada, total (DOD, US$ a precios actuales)", "USD corrientes", "debt"),
+  worldBank("DT.TDS.DECT.CD", "Servicio de la deuda externa, total (TSD, US$ a precios corrientes)", "USD corrientes", "debt"),
+  worldBank("DT.DOD.DIMF.CD", "Uso de créditos del FMI (DOD, US$ a precios actuales)", "USD corrientes", "debt"),
 
   // Tax revenue by tax (Hacienda). Collection before the provinces' share, so it is larger than national revenue.
   sspm("142.3_IVA_2001_M_3", "Recaudación. IVA", "millones de pesos", "M", "fiscal", HACIENDA),
