@@ -120,6 +120,11 @@ export async function purchaseVersusStock(
   };
 }
 
+/** A number in the notes of a simulation, written the Argentine way: "109,35", "1.622,9". */
+function spanishNumber(value: number): string {
+  return new Intl.NumberFormat("es-AR", { maximumFractionDigits: 2 }).format(value);
+}
+
 export async function rebaseRealExchangeRate(store: EconomyStore, baseYear: number): Promise<SimulationResult> {
   if (!Number.isInteger(baseYear) || baseYear < 1997 || baseYear > 2100) {
     throw new EconomyInputError("baseYear must be an integer from 1997 onward");
@@ -133,7 +138,7 @@ export async function rebaseRealExchangeRate(store: EconomyStore, baseYear: numb
   return {
     kind: "fx-rebase",
     label: `Tipo de cambio real multilateral, año base ${baseYear}`,
-    formula: `index(t) / average(index in ${baseYear}) × 100. Average uses ${inYear.length} published days and is ${average}.`,
+    formula: `índice(t) / promedio(índice en ${baseYear}) × 100. El promedio usa ${inYear.length} días publicados y es ${spanishNumber(average)}.`,
     series: [
       {
         id: "derived.fx.reer.rebased",
@@ -142,8 +147,8 @@ export async function rebaseRealExchangeRate(store: EconomyStore, baseYear: numb
       },
     ],
     notes: [
-      "The stored SSPM index stays on its published base (17 Dec 2015 = 100).",
-      "This line is a view. It is not a new official index.",
+      "El índice de la SSPM guardado sigue en su base publicada (17 dic 2015 = 100).",
+      "Esta línea es una vista. No es un índice oficial nuevo.",
     ],
   };
 }
@@ -157,7 +162,7 @@ export function fxShockOnPesoStock(pesoStock: number, fx: number, shockPct: numb
   return {
     kind: "fx-shock-debt",
     label: "Stock en pesos medido en dólares",
-    formula: "USD = peso stock / exchange rate. Shocked USD = peso stock / (exchange rate × (1 + shock/100)).",
+    formula: "USD = stock en pesos / tipo de cambio. USD con shock = stock en pesos / (tipo de cambio × (1 + shock/100)).",
     series: [
       {
         id: "derived.fx.shock",
@@ -169,9 +174,9 @@ export function fxShockOnPesoStock(pesoStock: number, fx: number, shockPct: numb
       },
     ],
     notes: [
-      `Published FX ${fx}. Shock ${shockPct}%. Shocked FX ${shockedFx}.`,
-      "The peso stock is an input. It is not a published debt series.",
-      "This is arithmetic. It is not a causal model of the debt stock.",
+      `Tipo de cambio publicado ${spanishNumber(fx)}. Shock ${spanishNumber(shockPct)}%. Tipo de cambio con shock ${spanishNumber(shockedFx)}.`,
+      "El stock en pesos es un dato que se ingresa. No es una serie de deuda publicada.",
+      "Es aritmética. No es un modelo causal del stock de deuda.",
     ],
   };
 }
@@ -193,15 +198,15 @@ export async function purchasesOff(store: EconomyStore, from: string): Promise<S
   return {
     kind: "reserve-purchases-off",
     label: `Reservas si la compra de divisas (variable 78) es cero después de ${start}`,
-    formula: "simulated stock(t) = published stock(t) − sum of variable 78 on days after the start date and up to t.",
+    formula: "stock simulado(t) = stock publicado(t) − suma de la variable 78 en los días posteriores a la fecha de inicio y hasta t.",
     series: [
       { id: GROSS_ID, title: "Reservas publicadas", points: actual },
       { id: "derived.reserves.purchases-off", title: "Reservas sin esas compras", points: simulated },
     ],
     notes: [
-      "Other flows and valuation stay in the published stock.",
-      "The gap between the lines is only the cumulated published purchase flow.",
-      "This does not say what the exchange rate or the fiscal accounts would have done.",
+      "Los demás flujos y la valuación siguen en el stock publicado.",
+      "La brecha entre las líneas es solo el flujo publicado de compras, acumulado.",
+      "Esto no dice qué habrían hecho el tipo de cambio ni las cuentas fiscales.",
     ],
   };
 }
