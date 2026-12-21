@@ -983,7 +983,7 @@ export function EventBody({ widget, context, table = false }: { widget: WidgetSp
 
   const summary = (
     <div className="mt-2 overflow-x-auto rounded border border-[var(--border)]">
-      <table className="w-full min-w-[19rem] text-left text-[11px]">
+      <table className="w-full text-left text-[11px]">
         <thead className="bg-[var(--panel-strong)] text-[var(--muted-strong)]">
           <tr>
             <th className="px-2 py-1 font-medium" />
@@ -1004,7 +1004,7 @@ export function EventBody({ widget, context, table = false }: { widget: WidgetSp
             const percent = a && b && a.mean !== 0 && line.suffix !== "%" ? (b.mean / a.mean - 1) * 100 : null;
             return (
               <tr key={line.key} className="border-t border-[var(--border)] align-top">
-                <th scope="row" className="max-w-[11rem] px-2 py-1 font-normal text-[var(--muted-strong)]">
+                <th scope="row" className="max-w-[6.5rem] px-2 py-1 font-normal text-[var(--muted-strong)] @md:max-w-[11rem]">
                   <span className="flex items-center gap-1.5">
                     <span className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: line.color }} />
                     <span className="truncate" title={line.panel ? `${line.panel} · ${line.label}` : line.label}>

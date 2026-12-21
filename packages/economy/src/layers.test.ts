@@ -591,6 +591,26 @@ describe("kinds of request that writers who never saw the guide kept sending", (
     assert.deepEqual(ask("blue y ccl aparte").map((draft) => draft.series?.length), [2]);
   });
 
+  it("reads the auctions before 2021 from the communiqués with the model's reading too", () => {
+    const views = (drafts: ReturnType<typeof withModel>) => drafts.map((draft) => [draft.kind, draft.view]);
+    const auctions = { kind: { auctions: 0.95 } };
+    // The whole history goes back to 2017: the rates are the communiqués' cut rates.
+    assert.deepEqual(views(withModel("quiero ver todas las licitaciones historicas, cuanto rollearon de deuda y a que tasas", auctions, {}, {})), [
+      ["auctions", undefined],
+      ["auctions", "rollover"],
+      ["auctions", "cuts"],
+    ]);
+    // A year before the placements opens on the demand.
+    assert.deepEqual(views(withModel("mostrame las licitaciones del tesoro de 2018", auctions, {}, {})), [["auctions", "demand"]]);
+    // An account read by the model keeps the other grouping on offer.
+    const trade = assist(context, "las exportaciones menos las importaciones dividido por las reservas", {
+      steps: ["las exportaciones menos las importaciones dividido por las reservas"],
+      answers: [answers({ kind: { chart: 0.9 } })],
+      shapes: [shaped({}, {})],
+    });
+    assert.deepEqual(trade.suggestions, [`([${EXPORTS}] - [${IMPORTS}]) / [${RESERVES}]`]);
+  });
+
   it("puts the placements before the model's reading, and draws the members of a group once", () => {
     // The model reads "tasas … deuda" as a chart of the average rate of the stock.
     const asChart = withModel("a qué tasas se colocó la deuda?", { kind: { chart: 0.9 } }, {}, {});

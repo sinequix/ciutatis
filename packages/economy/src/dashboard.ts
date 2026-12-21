@@ -64,10 +64,11 @@ export const MAX_PROJECTION = 60;
 export const FLOW_IDS = ["reserves", "monetary-base", "fiscal", "debt", "circuit"] as const;
 export type FlowId = (typeof FLOW_IDS)[number];
 /**
- * The readings of the Treasury placements: what was placed, at which rates, what was rolled over,
- * the swaps between instruments, and each placement with whether it was a new issue.
+ * The readings of the Treasury placements: what was placed, how much was bid for it, at which rates (estimated from
+ * the placements, and as cut in each auction), what was rolled over, the swaps between instruments, and each
+ * placement with whether it was a new issue.
  */
-export const AUCTION_VIEWS = ["placed", "rates", "rollover", "routes", "table"] as const;
+export const AUCTION_VIEWS = ["placed", "demand", "rates", "cuts", "rollover", "routes", "table"] as const;
 export type AuctionView = (typeof AUCTION_VIEWS)[number];
 
 export const MAX_WIDGETS = 24;

@@ -206,7 +206,22 @@ export type {
   ViewState,
 } from "./types.js";
 export { DEFINITION_TEXT_ES } from "./definitions-es.js";
-export { parseAuctionResult, type AuctionResult, type AuctionResultRow } from "./auction-results.js";
+export {
+  AUCTION_RESULT_KINDS,
+  AUCTION_RESULTS_FROM,
+  AUCTION_RESULTS_SOURCE,
+  auctionDemand,
+  cutAnnualRate,
+  cutDays,
+  parseAuctionResult,
+  readAuctionResults,
+  type AuctionCut,
+  type AuctionDemand,
+  type AuctionResult,
+  type AuctionResultKind,
+  type AuctionResultRow,
+  type AuctionResultsDataset,
+} from "./auction-results.js";
 export { BOND_TERMS, BOND_YIELD_SERIES, BOND_YIELD_SOURCE_ID, bondYield, cashFlows, settlementDay, type BondTerms, type CashFlow } from "./bonds.js";
 export { DEFINITION_GROUPS, MAX_GUIDE_CHARS, MAX_OBSERVATIONS, MAX_SERIES_IDS, RATE_LIMIT, RATE_WINDOW_MS } from "./types.js";
 export { EconomyInputError, addDays, isSeriesId, parseGroup, parseIsoDate, parseLimit, parseOptionalDate, parseSeriesIds, tokensMatch } from "./validate.js";

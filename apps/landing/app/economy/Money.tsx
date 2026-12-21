@@ -34,6 +34,7 @@ import {
 } from "@ciutatis/economy";
 import type { Locale } from "../../lib/routes";
 import { Note, Sources, Stat } from "./Analytics";
+import { AuctionResultsView } from "./AuctionResults";
 import { TimeChart, useWidth, type PlotSeries } from "./Chart";
 import { PALETTE, dayNumber, formatCompact, formatDay, formatNumber, niceTicks, seriesColor, timeTicks, type PanelContext } from "./lib";
 
@@ -54,7 +55,8 @@ function nodeColor(node: Pick<PlacedNode, "role" | "layer">, hubLayer: number | 
 }
 
 function clip(text: string, room: number): string {
-  const max = Math.max(4, Math.floor(room / 5.8));
+  // 11 px text with capitals and brackets runs near 6.4 px a character: a smaller guess lets the end run past its room.
+  const max = Math.max(4, Math.floor(room / 6.4));
   return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
 }
 
@@ -71,16 +73,16 @@ interface FlowLabel {
 }
 
 /** A node's label before it is given a height: the last layer reads to the left of its node, the others to the right. */
-function flowLabel(node: PlacedNode, layers: number, step: number, locale: Locale, withValue: boolean): Omit<FlowLabel, "y"> {
+function flowLabel(node: PlacedNode, layers: number, step: number, locale: Locale, withValue: boolean, total: number): Omit<FlowLabel, "y"> {
   const onLeft = node.layer === layers - 1 && layers > 1;
-  // The text must end before the next layer of nodes. The amount goes first when both do not fit.
-  const room = Math.max(40, step - node.width - 12);
+  const x = onLeft ? node.x - 5 : node.x + node.width + 5;
+  // The text must end before the next layer of nodes and inside the graph. The amount goes first when both do not fit.
+  const room = Math.max(40, Math.min(step - node.width - 12, onLeft ? x - 2 : total - x - 2));
   const amount = withValue || node.height >= 22 ? formatCompact(node.value, locale) : null;
-  const amountWidth = amount ? (amount.length + 1) * 6 : 0;
+  const amountWidth = amount ? (amount.length + 1) * 6.4 : 0;
   const value = amount && room - amountWidth >= 54 ? amount : null;
   const name = clip(node.label, value ? room - amountWidth : room);
-  const width = (name.length + (value ? value.length + 1 : 0)) * 6;
-  const x = onLeft ? node.x - 5 : node.x + node.width + 5;
+  const width = (name.length + (value ? value.length + 1 : 0)) * 6.4;
   return { node, x, onLeft, name, value, x0: onLeft ? x - width : x, x1: onLeft ? x : x + width };
 }
 
@@ -129,7 +131,7 @@ export function FlowChart({ nodes, links, unit, context, label, list = false, ta
     const taken: Array<{ x0: number; x1: number; y0: number; y1: number }> = [];
     const placed: FlowLabel[] = [];
     for (const node of [...layout.nodes].sort((a, b) => b.value - a.value)) {
-      const label = flowLabel(node, layout.layers, step, locale, false);
+      const label = flowLabel(node, layout.layers, step, locale, false, layout.width);
       const middle = node.y + node.height / 2;
       const reach = Math.max(0, node.height / 2 - 7);
       const tries = [0];
@@ -152,7 +154,7 @@ export function FlowChart({ nodes, links, unit, context, label, list = false, ta
     if (!layout || !node) return null;
     const step = layout.layers > 1 ? (layout.width - 12) / (layout.layers - 1) : layout.width;
     const shown = labels.find((item) => item.node.id === node.id);
-    return { ...flowLabel(node, layout.layers, step, locale, true), y: shown?.y ?? Math.min(layout.height - 5, Math.max(7, node.y + node.height / 2)) };
+    return { ...flowLabel(node, layout.layers, step, locale, true, layout.width), y: shown?.y ?? Math.min(layout.height - 5, Math.max(7, node.y + node.height / 2)) };
   }, [layout, labels, active, locale]);
   const byId = useMemo(() => new Map((layout?.nodes ?? []).map((node) => [node.id, node])), [layout]);
   const hubLayer = layout?.nodes.find((node) => node.role === "hub")?.layer ?? null;
@@ -943,6 +945,13 @@ export function AuctionsBody({ widget, context, tall = false }: { widget: Widget
   const last = records.reduce<string | null>((high, record) => (high == null || record.settled > high ? record.settled : high), null);
   const rows = [...scoped.filtered].sort((x, y) => (x.settled < y.settled ? 1 : x.settled > y.settled ? -1 : 0)).slice(0, 80);
   const ratio = treasury.totals.repaid > 0 ? treasury.totals.borrowed / treasury.totals.repaid : null;
+  // Demand and cut rates come from the result communiqués, not from the placements file: the placements'
+  // channel filter, figures and notes do not apply to them.
+  const results = view === "demand" || view === "cuts";
+  // A range that ends before the first placement has no placements to sum: say so rather than show zeros.
+  const before = first != null && range.to < first;
+  // The placements' own charts start at the first placement: a range back to 2017 (the communiqués) would leave years blank.
+  const placedFrom = first ? Math.min(toDay, Math.max(fromDay, dayNumber(first))) : fromDay;
 
   return (
     <div>
@@ -956,36 +965,43 @@ export function AuctionsBody({ widget, context, tall = false }: { widget: Widget
             { id: "USD", name: a.dollars },
           ]}
         />
-        <label className="flex items-center gap-1.5 text-[11px] text-[var(--muted-strong)]">
-          {a.channel}
-          <select
-            value={channel}
-            onChange={(event) => setChannel(event.target.value as AuctionChannel | "all")}
-            className="rounded border border-[var(--border-strong)] bg-[var(--panel)] px-1.5 py-1 text-[11px] text-[var(--ink)]"
-          >
-            {(["all", ...AUCTION_CHANNELS] as const).map((item) => (
-              <option key={item} value={item}>
-                {a.channels[item]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <span className="text-[11px] tabular-nums text-[var(--muted)]">{scoped.filtered.length}</span>
+        {results ? null : (
+          <label className="flex items-center gap-1.5 text-[11px] text-[var(--muted-strong)]">
+            {a.channel}
+            <select
+              value={channel}
+              onChange={(event) => setChannel(event.target.value as AuctionChannel | "all")}
+              className="rounded border border-[var(--border-strong)] bg-[var(--panel)] px-1.5 py-1 text-[11px] text-[var(--ink)]"
+            >
+              {(["all", ...AUCTION_CHANNELS] as const).map((item) => (
+                <option key={item} value={item}>
+                  {a.channels[item]}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {results ? null : <span className="text-[11px] tabular-nums text-[var(--muted)]">{scoped.filtered.length}</span>}
       </div>
 
-      <dl className="mt-2 flex flex-wrap gap-1.5">
-        <Stat label={a.raised} value={formatCompact(summary.effective, locale)} hint={a.millions(money)} />
-        <Stat label={a.firstIssue} value={share(summary.firstIssue)} hint={`${a.reopened}: ${share(summary.reopened)}`} />
-        <Stat label={a.term} value={summary.termDays == null ? "—" : `${formatNumber(summary.termDays, locale, 0)} ${a.days}`} />
-        <Stat label={a.rate} value={pct(summary.rate)} hint={realRate != null ? `${a.rateReal}: ${pct(realRate)}` : undefined} />
-        <Stat label={a.interest} value={summary.impliedInterest > 0 ? formatCompact(summary.impliedInterest, locale) : "—"} hint={a.millions(money)} />
-      </dl>
+      {results || !before ? null : <p className="mt-2 text-[11px] text-[var(--muted)]">{a.before(formatDay(dayNumber(first!), locale))}</p>}
+      {results || before ? null : (
+        <dl className="mt-2 flex flex-wrap gap-1.5">
+          <Stat label={a.raised} value={formatCompact(summary.effective, locale)} hint={a.millions(money)} />
+          <Stat label={a.firstIssue} value={share(summary.firstIssue)} hint={`${a.reopened}: ${share(summary.reopened)}`} />
+          <Stat label={a.term} value={summary.termDays == null ? "—" : `${formatNumber(summary.termDays, locale, 0)} ${a.days}`} />
+          <Stat label={a.rate} value={pct(summary.rate)} hint={realRate != null ? `${a.rateReal}: ${pct(realRate)}` : undefined} />
+          <Stat label={a.interest} value={summary.impliedInterest > 0 ? formatCompact(summary.impliedInterest, locale) : "—"} hint={a.millions(money)} />
+        </dl>
+      )}
 
       <div className="mt-3">
         <Chips label={t.kinds.auctions} value={view} onChange={setView} options={AUCTION_VIEWS.map((id) => ({ id, name: a.views[id] ?? id }))} />
       </div>
 
       <div className="mt-2">
+        {results ? <AuctionResultsView view={view} currency={currency} context={context} tall={tall} /> : null}
+
         {view === "placed" ? (
           placed.series.length === 0 ? (
             <Note>{t.noData}</Note>
@@ -1002,7 +1018,7 @@ export function AuctionsBody({ widget, context, tall = false }: { widget: Widget
                   </li>
                 ))}
               </ul>
-              <TimeChart series={placed.series} fromDay={fromDay} toDay={toDay} mark="stack" height={tall ? 380 : 230} locale={locale} label={a.monthly} totalLabel={t.total} />
+              <TimeChart series={placed.series} fromDay={placedFrom} toDay={toDay} mark="stack" height={tall ? 380 : 230} locale={locale} label={a.monthly} totalLabel={t.total} />
             </>
           )
         ) : null}
@@ -1025,7 +1041,7 @@ export function AuctionsBody({ widget, context, tall = false }: { widget: Widget
                   </li>
                 </ul>
               ) : null}
-              <RateDots dots={dots} fromDay={fromDay} toDay={toDay} locale={locale} label={a.ratesTitle} onRead={setRead} />
+              <RateDots dots={dots} fromDay={placedFrom} toDay={toDay} locale={locale} label={a.ratesTitle} onRead={setRead} />
               <p className="min-h-4 text-[11px] tabular-nums text-[var(--ink)]">
                 {read
                   ? `${read.record.instrument} · ${formatDay(read.day, locale)} · TEA ${formatNumber(read.rate, locale, 1)}% · TEM ${formatNumber(read.monthly, locale, 2)}% · ${read.days} ${a.days}`
@@ -1106,9 +1122,33 @@ export function AuctionsBody({ widget, context, tall = false }: { widget: Widget
         ) : null}
 
         {view === "table" ? (
-          <>
-            <div className={`${tall ? "max-h-[32rem]" : "max-h-80"} overflow-auto rounded border border-[var(--border)]`}>
-              <table className="w-full min-w-[40rem] text-left text-[11px]">
+          // Eight columns do not fit a phone: a narrow widget lists each placement as a card instead.
+          <div className="@container">
+            <ul className={`${tall ? "max-h-[32rem]" : "max-h-80"} divide-y divide-[var(--border)] overflow-y-auto rounded border border-[var(--border)] text-[11px] @xl:hidden`}>
+              {rows.map((record, position) => {
+                const rate = impliedRate(record);
+                const term = termDays(record);
+                return (
+                  <li key={`${record.settled}${record.instrument}${position}`} className="px-2 py-1.5">
+                    <div className="flex items-baseline gap-2">
+                      <span className="min-w-0 flex-1 font-medium text-[var(--ink)]">{record.instrument}</span>
+                      <span className="shrink-0 tabular-nums text-[var(--ink)]">{rate ? `${formatNumber(rate.annual * 100, locale, 1)}%${rate.real ? " + CER" : ""}` : "—"}</span>
+                    </div>
+                    <p className="text-[var(--muted-strong)]">
+                      <span className="tabular-nums">{record.settled}</span> · {a.channels[auctionChannel(record)]} · {record.reopening ? a.isReopening : a.isNew}
+                      {record.retired ? ` · ${a.replaces} ${record.retired}` : ""}
+                    </p>
+                    <p className="tabular-nums text-[var(--muted)]">
+                      {a.nominal} {formatNumber(record.nominal, locale, 0)} · {a.raised} {record.effective == null ? "—" : formatNumber(record.effective, locale, 0)}
+                      {record.price == null ? "" : ` · ${a.price} ${formatNumber(record.price, locale, 1)}`}
+                      {record.matures ? ` · ${a.matures} ${record.matures}${term != null ? ` (${term} ${a.days})` : ""}` : ""}
+                    </p>
+                  </li>
+                );
+              })}
+            </ul>
+            <div className={`${tall ? "max-h-[32rem]" : "max-h-80"} hidden overflow-auto rounded border border-[var(--border)] @xl:block`}>
+              <table className="w-full text-left text-[11px]">
                 <thead className="sticky top-0 bg-[var(--panel-strong)] text-[var(--muted-strong)]">
                   <tr>
                     <th className="px-2 py-1 font-medium">{a.settled}</th>
@@ -1128,7 +1168,7 @@ export function AuctionsBody({ widget, context, tall = false }: { widget: Widget
                     return (
                       <tr key={`${record.settled}${record.instrument}${position}`} className="border-t border-[var(--border)] align-top">
                         <td className="whitespace-nowrap px-2 py-1 tabular-nums text-[var(--muted-strong)]">{record.settled}</td>
-                        <td className="px-2 py-1 text-[var(--ink)]">
+                        <td className="px-2 py-1 text-[var(--ink)] [overflow-wrap:anywhere]">
                           {record.instrument}
                           {record.retired ? (
                             <span className="block text-[10px] text-[var(--muted)]">
@@ -1157,27 +1197,31 @@ export function AuctionsBody({ widget, context, tall = false }: { widget: Widget
               </table>
             </div>
             <p className="mt-1 text-[11px] text-[var(--muted)]">{a.more(rows.length, scoped.filtered.length)}</p>
-          </>
+          </div>
         ) : null}
       </div>
 
-      <div className="mt-2 space-y-0.5 text-[11px] leading-snug text-[var(--muted)]">
-        {view === "placed" && placed.skipped > 0 ? <p>{locale === "es" ? `${placed.skipped} colocaciones sin columna de efectivo no entran en la suma.` : `${placed.skipped} placements with no cash column are left out of the sum.`}</p> : null}
-        {summary.rate != null ? <p>{a.rateNote(formatNumber(summary.rateCoverage * 100, locale, 0))}</p> : null}
-        {summary.impliedInterest > 0 ? <p>{a.interestNote}</p> : null}
-        {currency === "USD" ? <p>{a.dlk}</p> : null}
-        <p>
-          {a.source} {first && last ? a.coverage(first, last, records.length) : ""}.
-        </p>
-      </div>
-      <details className="mt-1 text-[11px] text-[var(--muted-strong)]">
-        <summary className="cursor-pointer select-none text-[var(--muted)] hover:text-[var(--ink)]">{a.notPublished}</summary>
-        <ul className="mt-1 list-disc space-y-0.5 pl-4">
-          {a.notPublishedList.map((item) => (
-            <li key={item}>{item}</li>
-          ))}
-        </ul>
-      </details>
+      {results ? null : (
+        <>
+          <div className="mt-2 space-y-0.5 text-[11px] leading-snug text-[var(--muted)]">
+            {view === "placed" && placed.skipped > 0 ? <p>{locale === "es" ? `${placed.skipped} colocaciones sin columna de efectivo no entran en la suma.` : `${placed.skipped} placements with no cash column are left out of the sum.`}</p> : null}
+            {summary.rate != null ? <p>{a.rateNote(formatNumber(summary.rateCoverage * 100, locale, 0))}</p> : null}
+            {summary.impliedInterest > 0 ? <p>{a.interestNote}</p> : null}
+            {currency === "USD" ? <p>{a.dlk}</p> : null}
+            <p>
+              {a.source} {first && last ? a.coverage(first, last, records.length) : ""}.
+            </p>
+          </div>
+          <details className="mt-1 text-[11px] text-[var(--muted-strong)]">
+            <summary className="cursor-pointer select-none text-[var(--muted)] hover:text-[var(--ink)]">{a.notPublished}</summary>
+            <ul className="mt-1 list-disc space-y-0.5 pl-4">
+              {a.notPublishedList.map((item) => (
+                <li key={item}>{item}</li>
+              ))}
+            </ul>
+          </details>
+        </>
+      )}
     </div>
   );
 }

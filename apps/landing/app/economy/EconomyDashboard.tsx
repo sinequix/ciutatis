@@ -403,7 +403,8 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
             )}
           </p>
         </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+        {/* On a phone the tools take their own line and wrap inside it; from md they sit beside the title, whole. */}
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 md:shrink-0">
           <button type="button" className={`${tool} !border-[var(--ink)] !bg-[var(--ink)] !text-white hover:!bg-black`} onClick={() => setBuilder({ widget: null })}>
             <Plus className="h-3.5 w-3.5" />
             {t.addWidget}
