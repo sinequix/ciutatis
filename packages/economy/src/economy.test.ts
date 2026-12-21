@@ -294,6 +294,12 @@ describe("definitions", () => {
     assert.ok(Math.abs((result.series[0]?.points[1]?.value ?? 0) - 1_000_000 / 1100) < 1e-9);
     assert.throws(() => fxShockOnPesoStock(0, 1000, 10), EconomyInputError);
   });
+
+  it("writes the notes of a simulation in Spanish, with Argentine numbers", () => {
+    const result = fxShockOnPesoStock(1_000_000, 1622.9, 12.5);
+    assert.match(result.formula, /^USD = stock en pesos \/ tipo de cambio\./);
+    assert.equal(result.notes[0], "Tipo de cambio publicado 1.622,9. Shock 12,5%. Tipo de cambio con shock 1.825,76.");
+  });
 });
 
 describe("guide", () => {
