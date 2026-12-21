@@ -347,6 +347,8 @@ describe("readings corrected by their cause", () => {
     assert.deepEqual(exprOf(ask("PIB: crecimiento interanual, con media móvil de cuatro trimestres")[0]), [`ma(yoy([${GDP}]), 4)`]);
     // With no other series named, the growth is still the series of that name.
     assert.deepEqual(seriesOf("crecimiento del pib"), [[{ id: "imf.NGDP_RPCH.ARG" }]]);
+    // The World Bank publishes the same figure as "Crecimiento del PIB (% anual)": the reply offers it.
+    assert.match(assist(context, "crecimiento del pib").text, /Crecimiento del PIB \(% anual\)/);
     // "Reservas del BCRA" is the daily series, and "acumulala" adds up what was just said.
     assert.deepEqual(exprOf(ask("reservas del BCRA: la diferencia diaria y después acumulala")[0]), [`cumsum(diff([${RESERVES}]))`]);
     assert.deepEqual(seriesOf("agregá Reservas internacionales BCRA, saldos"), [[{ id: "sspm.174.1_RRVAS_IDOS_0_0_36" }]]);

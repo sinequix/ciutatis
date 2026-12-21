@@ -1158,6 +1158,20 @@ function findNames(text: string, index: SeriesIndex): { hits: TopicHit[]; choice
     hits = hits.filter((hit) => !covered.includes(hit));
     hits.push({ index: name.index, end: name.end, topic: { keys: [], refs: [{ id: name.id }] }, ...(twin ? { near: twin } : {}) });
   }
+  // "Crecimiento del PIB": the words fit two titles equally (the IMF's "Crecimiento del PIB real" and the World Bank's
+  // "Crecimiento del PIB (% anual)"), and the listed name they are in holds those two series and no other. When the two
+  // hold the same figure from two sources, the text names one figure: the first series of the list is drawn, and the
+  // other is kept, so the reply can offer it. Two different figures under one name (capital and interest) are both drawn.
+  for (const choice of names.choices) {
+    const covering = over(choice);
+    const hit = covering[0];
+    if (covering.length !== 1 || !hit || hit.topic.keys.length === 0 || choice.total !== choice.ids.length) continue;
+    const ids = (hit.topic.refs ?? []).map((item) => ("id" in item ? item.id : null));
+    if (ids.length !== 2 || ids.some((id) => id == null || !choice.ids.includes(id)) || choice.ids.length !== 2) continue;
+    const [first, second] = ids as [string, string];
+    if (!sameFigure(index, first, second)) continue;
+    hits[hits.indexOf(hit)] = { ...hit, topic: { ...hit.topic, refs: [ref(first)] }, near: second };
+  }
   const choices = names.choices.filter((choice) => over(choice).length === 0);
   // A series named twice, once by a listed name and once by its title, is one series.
   const signature = (hit: TopicHit) => (hit.topic.refs ?? []).map(seriesRefKey).join("|");
