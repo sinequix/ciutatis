@@ -99,7 +99,7 @@ export function TimeChart({
   const stacked = mark === "stack";
 
   const margin = { left: width < 300 ? 38 : 46, right: 12, top: 12, bottom: 22 };
-  const plotWidth = Math.max(10, width - margin.left - margin.right);
+  let plotWidth = Math.max(10, width - margin.left - margin.right);
   const plotHeight = Math.max(10, height - margin.top - margin.bottom);
   // The axis ends at the range, or at the last date of a trend line when one goes past it.
   const endDay = useMemo(
@@ -187,6 +187,13 @@ export function TimeChart({
     const ticks = niceTicks(low, high, height < 150 ? 3 : 4);
     return { ticks, low: ticks[0] ?? low, high: ticks[ticks.length - 1] ?? high };
   }, [thin, bases, height, projections]);
+
+  // A long tick ("800 mil M") needs more room than the margin gives: the plot moves right so the label is not cut.
+  const room = scale ? Math.max(...scale.ticks.map((tick) => `${formatCompact(tick, locale)}${suffix}`.length)) * 6 + 10 : 0;
+  if (room > margin.left) {
+    margin.left = room;
+    plotWidth = Math.max(10, width - margin.left - margin.right);
+  }
 
   const x = (day: number) => margin.left + ((day - fromDay) / span) * plotWidth;
   const y = (value: number) =>

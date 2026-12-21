@@ -32,6 +32,7 @@ import {
   paymentCurrency,
   termDays,
 } from "./auction-analysis.js";
+import { AUCTION_RESULTS_FROM } from "./auction-results.js";
 import { AUCTION_COVERAGE_FROM, readAuctions, type AuctionRecord } from "./auctions.js";
 import { COMMODITY_SOURCE_ID, MARKET_RELAY_SOURCE_ID, PUBLISHED_SERIES, SOURCES, isUnofficialSeries } from "./catalog.js";
 import {
@@ -813,10 +814,13 @@ describe("chat grammar for crosses, events, auctions and routes", () => {
   it("opens the Treasury auctions with their limits stated, once", () => {
     const reply = ask("quiero ver todas las licitaciones historicas del ministerio de economia, cuanto rollearon de deuda y a que tasas");
     assert.equal(reply.understood, true);
-    // A widget for each reading the request names: every placement, what was rolled over, and the rates.
-    assert.deepEqual(added(reply.actions), [{ kind: "auctions" }, { kind: "auctions", view: "rollover" }, { kind: "auctions", view: "rates" }]);
-    assert.deepEqual(reply.actions.find((action) => action.type === "setRange"), { type: "setRange", from: AUCTION_COVERAGE_FROM, to: TODAY });
-    assert.match(reply.text, /No se publica por licitación/);
+    // A widget for each reading the request names: every placement, what was rolled over, and the rates. The range goes
+    // back to 2017, before the placements, so the rates are the communiqués' cut rates.
+    assert.deepEqual(added(reply.actions), [{ kind: "auctions" }, { kind: "auctions", view: "rollover" }, { kind: "auctions", view: "cuts" }]);
+    // From the first result communiqué (2017), not the first placement (2021).
+    assert.deepEqual(reply.actions.find((action) => action.type === "setRange"), { type: "setRange", from: AUCTION_RESULTS_FROM, to: TODAY });
+    assert.match(reply.text, /No se publica por licitación qué vencimiento cubre/);
+    assert.match(reply.text, /comunicados de resultado/);
     assert.doesNotMatch(reply.text, /no hay una serie abierta/);
     const state = applyActions(blank, reply.actions, known);
     assert.equal(state.widgets[0]?.kind, "auctions");
@@ -827,6 +831,16 @@ describe("chat grammar for crosses, events, auctions and routes", () => {
     // "De dónde venía" is a view of the placements (what was handed in for the new instruments) and the route graph of the debt.
     assert.deepEqual(added(routes.actions), [{ kind: "auctions", view: "routes" }, { kind: "sankey", flow: "debt" }]);
     assert.deepEqual(added(ask("Show all the Treasury auctions", blank, "en").actions), [{ kind: "auctions" }]);
+    // Before the placements start, the widget opens on the demand, which the communiqués cover from 2017.
+    const early = ask("mostrame las licitaciones del tesoro de 2018");
+    assert.deepEqual(added(early.actions), [{ kind: "auctions", view: "demand" }]);
+    // "All of them" moves the timeline to today in the same request, so it asks for the placements too.
+    const all = ask("quiero ver todas las licitaciones historicas", applyActions(blank, early.actions, known));
+    assert.deepEqual(added(all.actions), [{ kind: "auctions" }]);
+    const rolled = ask("mostrame el rollover y las tasas de las licitaciones de 2018");
+    assert.deepEqual(rolled.actions.filter((action) => action.type === "setRange"), [{ type: "setRange", from: "2018-01-01", to: "2018-12-31" }]);
+    assert.deepEqual(added(rolled.actions), [{ kind: "auctions", view: "rollover" }, { kind: "auctions", view: "cuts" }]);
+    assert.ok(AUCTION_COVERAGE_FROM > "2018-12-31");
   });
 
   it("draws a money-route graph for the account named", () => {
@@ -965,21 +979,27 @@ describe("chat grammar for crosses, events, auctions and routes", () => {
       "quiero ver todas las licitaciones historicas del ministerio de economia, quiero ver cuanto rollearon de deuda, a que tasas de donde venia esa deuda, si fue deuda neuva, cuantos intereses devenga, etc.",
     );
     // Each question has its widget, in the order asked: every placement, what was rolled over, at which rates,
-    // where the debt came from, whether it was new debt, and the interest it accrues.
+    // where the debt came from, whether it was new debt, and the interest it accrues. "Históricas" goes back to 2017, so the
+    // rates are the communiqués' cut rates.
     assert.deepEqual(added(auctions.actions).map((draft) => `${draft.kind}:${draft.view ?? draft.flow ?? draft.mark ?? ""}`), [
       "auctions:",
       "auctions:rollover",
-      "auctions:rates",
+      "auctions:cuts",
       "auctions:routes",
       "sankey:debt",
       "auctions:table",
       "chart:stack",
     ]);
     assert.deepEqual(added(auctions.actions).at(-1)?.series, [{ id: SERIES.debtPaidInterest }, { id: SERIES.debtCapitalization }]);
-    assert.deepEqual(auctions.actions[0], { type: "setRange", from: AUCTION_COVERAGE_FROM, to: TODAY });
+    assert.deepEqual(auctions.actions[0], { type: "setRange", from: AUCTION_RESULTS_FROM, to: TODAY });
     // One question opens the widget on its reading, and moves the widget that is already there.
     assert.deepEqual(added(ask("cuánto rollearon de deuda").actions).map((draft) => draft.view), ["rollover"]);
     assert.deepEqual(added(ask("a qué tasas colocó deuda el Tesoro en las licitaciones").actions).map((draft) => draft.view), ["rates"]);
+    // What the communiqués add: how much was bid, and the rate each auction cut at. "Tasa de corte" is not "tasas".
+    assert.deepEqual(added(ask("cuánto se ofertó en las licitaciones del tesoro").actions).map((draft) => draft.view), ["demand"]);
+    assert.deepEqual(added(ask("las tasas de corte de las licitaciones").actions).map((draft) => draft.view), ["cuts"]);
+    assert.deepEqual(added(ask("la demanda y la curva de las licitaciones").actions).map((draft) => draft.view), ["demand", "cuts"]);
+    assert.deepEqual(added(ask("Treasury auctions: bid to cover and cut-off rates", blank, "en").actions).map((draft) => draft.view), ["demand", "cuts"]);
     assert.deepEqual(added(ask("licitaciones del tesoro").actions).map((draft) => [draft.kind, draft.view]), [["auctions", undefined]]);
     const open = applyActions(blank, ask("licitaciones del tesoro").actions, known);
     const widget = open.widgets.find((item) => item.kind === "auctions");

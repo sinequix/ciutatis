@@ -838,9 +838,10 @@ function DefinitionsBody({ widget, context, readOnly }: { widget: WidgetSpec; co
   const items = definitionsFor(widget.group);
   const day = dayNumber(range.to);
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full min-w-[34rem] text-left text-xs">
-        <tbody>
+    // A narrow widget stacks each definition (name, text, figure) instead of scrolling a table sideways.
+    <div className="@container">
+      <table className="block w-full text-left text-xs @lg:table">
+        <tbody className="block @lg:table-row-group">
           {items.map((item) => {
             const meta = item.seriesId ? index.get(item.seriesId) : undefined;
             const found = item.seriesId ? index.at(item.seriesId, day) : null;
@@ -848,8 +849,8 @@ function DefinitionsBody({ widget, context, readOnly }: { widget: WidgetSpec; co
             // The catalog's formula and gap are written in English; the Spanish page reads them translated.
             const text = (locale === "es" ? DEFINITION_TEXT_ES[item.id] : undefined) ?? item;
             return (
-              <tr key={item.id} className="border-t border-[var(--border)] align-top first:border-t-0">
-                <th scope="row" className="w-[30%] py-2 pr-3 font-medium text-[var(--ink)]">
+              <tr key={item.id} className="block border-t border-[var(--border)] py-2 align-top first:border-t-0 @lg:table-row @lg:py-0">
+                <th scope="row" className="block pb-1 pr-3 font-medium text-[var(--ink)] @lg:table-cell @lg:w-[30%] @lg:py-2">
                   {item.title}
                   {item.role !== "published" ? (
                     <span className="mt-1 block w-fit rounded-sm bg-[var(--panel-strong)] px-1 py-0.5 text-[10px] font-normal uppercase tracking-wide text-[var(--muted)]">
@@ -859,11 +860,11 @@ function DefinitionsBody({ widget, context, readOnly }: { widget: WidgetSpec; co
                   {meta && isUnofficialSeries(meta) ? <UnofficialBadge context={context} /> : null}
                   {meta && isRestrictedSeries(meta) ? <UnofficialBadge context={context} label={t.restricted} note={t.restrictedNote} /> : null}
                 </th>
-                <td className="py-2 pr-3 text-[var(--muted-strong)]">
+                <td className="block pb-1 pr-3 text-[var(--muted-strong)] @lg:table-cell @lg:py-2">
                   {text.formula}
                   {text.gap ? <span className="mt-1 block text-[var(--muted)]">{text.gap}</span> : null}
                 </td>
-                <td className="w-[26%] whitespace-nowrap py-2 text-right">
+                <td className="block whitespace-nowrap text-left @lg:table-cell @lg:w-[26%] @lg:py-2 @lg:text-right">
                   {found && meta ? (
                     <>
                       <span className="block font-semibold tabular-nums text-[var(--ink)]">

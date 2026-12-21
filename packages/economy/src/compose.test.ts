@@ -96,6 +96,22 @@ describe("a request read as operations stacked to any depth", () => {
     assert.deepEqual(lines(added(reply.actions)[0]), [`sqrt([${BLUE}] * [${CCL}])`]);
     assert.deepEqual(reply.suggestions, [`sqrt([${BLUE}]) * sqrt([${CCL}])`]);
     assert.match(reply.text, /también se puede leer así/);
+    // "A menos B dividido por C" with no comma divides B only, as written. The whole difference over C is offered.
+    const trade = assist(context, "las exportaciones menos las importaciones dividido por las reservas");
+    assert.deepEqual(lines(added(trade.actions)[0]), [`[${EXPORTS}] - [${IMPORTS}] / [${RESERVES}]`]);
+    assert.deepEqual(trade.suggestions, [`([${EXPORTS}] - [${IMPORTS}]) / [${RESERVES}]`]);
+    assert.match(trade.text, /también se puede leer así/);
+    // A share, a number and a window say how they group: no other reading is offered for them.
+    for (const message of [
+      "las exportaciones menos las importaciones como porcentaje de las reservas",
+      "las reservas menos la base monetaria por 2",
+      "la suma movil de 12 meses de las exportaciones menos la de las importaciones",
+      "el blue menos el ccl, todo dividido por el mayorista",
+    ]) {
+      const reply = assist(context, message);
+      assert.equal(lines(added(reply.actions)[0]).length > 0, true, message);
+      assert.deepEqual({ message, drawn: lines(added(reply.actions)[0]), suggestions: reply.suggestions }, { message, drawn: lines(added(reply.actions)[0]), suggestions: [] });
+    }
     // "Por favor" is not a product.
     assert.deepEqual(composition(context, "mostrame por favor el blue menos el ccl")?.series.map((item) => item.expr), [`[${BLUE}] - [${CCL}]`]);
   });
