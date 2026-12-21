@@ -27,6 +27,7 @@ import {
   type WidgetSpec,
 } from "./dashboard.js";
 import { coarsest } from "./analysis.js";
+import { AUCTION_RESULTS_FROM } from "./auction-results.js";
 import { AUCTION_COVERAGE_FROM } from "./auctions.js";
 import { BOND_TERMS, BOND_YIELD_SOURCE_ID } from "./bonds.js";
 import { carriesNothing, operationsSaid, readComposition, saysOnlyOperations, type ComposeName, type Composition } from "./compose.js";
@@ -137,7 +138,12 @@ const ACCRUED_INTEREST: SeriesRef[] = [ref(SERIES.debtPaidInterest), ref(SERIES.
  */
 const AUCTION_VIEW_WORDS: Array<[Exclude<AuctionView, "placed">, string]> = [
   ["rollover", "roll.?over\\w*|rolle\\w*|refinanci\\w*|renov\\w+(?: de)?(?: la| los)? (?:deuda|vencimientos)"],
-  ["rates", "tasas?|rates?|rendimientos?|yields?|costo"],
+  // How much was bid: what the market offered against what the Treasury took.
+  // Only read once the request is about the auctions, so "ofert…" cannot be the money supply here.
+  ["demand", "demanda|ofert\\w*|cobertura|bid.to.cover|bids?|demand|oversubscri\\w+"],
+  // The rate each auction cut at, as the communiqué printed it, and the curve of one auction.
+  ["cuts", "tasas? de corte|cortes?|curvas?(?: de (?:tasas|rendimientos?))?|cut.?off rates?|cut rates?|yield curves?|curves?"],
+  ["rates", "tasas?(?! de corte)|(?<!cut.?off |cut )rates?|rendimientos?|yields?(?! curves?)|costo"],
   // "De dónde venía esa deuda": the instruments that were handed in for the new ones.
   ["routes", "canjes?|conversion(?:es)?|swaps?|de donde (?:venia|venian|vino|vinieron|viene|vienen|provenia|provino|salio|salieron)|where (?:it|that debt|the debt) came from"],
   ["table", "deuda n\\w{4}|new debt|emision(?:es)? nuevas?|reapertura\\w*|new issues?|reopening\\w*|una por una|cada (?:licitacion|colocacion)|one by one|each (?:auction|placement)"],
@@ -1152,6 +1158,20 @@ function findNames(text: string, index: SeriesIndex): { hits: TopicHit[]; choice
     hits = hits.filter((hit) => !covered.includes(hit));
     hits.push({ index: name.index, end: name.end, topic: { keys: [], refs: [{ id: name.id }] }, ...(twin ? { near: twin } : {}) });
   }
+  // "Crecimiento del PIB": the words fit two titles equally (the IMF's "Crecimiento del PIB real" and the World Bank's
+  // "Crecimiento del PIB (% anual)"), and the listed name they are in holds those two series and no other. When the two
+  // hold the same figure from two sources, the text names one figure: the first series of the list is drawn, and the
+  // other is kept, so the reply can offer it. Two different figures under one name (capital and interest) are both drawn.
+  for (const choice of names.choices) {
+    const covering = over(choice);
+    const hit = covering[0];
+    if (covering.length !== 1 || !hit || hit.topic.keys.length === 0 || choice.total !== choice.ids.length) continue;
+    const ids = (hit.topic.refs ?? []).map((item) => ("id" in item ? item.id : null));
+    if (ids.length !== 2 || ids.some((id) => id == null || !choice.ids.includes(id)) || choice.ids.length !== 2) continue;
+    const [first, second] = ids as [string, string];
+    if (!sameFigure(index, first, second)) continue;
+    hits[hits.indexOf(hit)] = { ...hit, topic: { ...hit.topic, refs: [ref(first)] }, near: second };
+  }
   const choices = names.choices.filter((choice) => over(choice).length === 0);
   // A series named twice, once by a listed name and once by its title, is one series.
   const signature = (hit: TopicHit) => (hit.topic.refs ?? []).map(seriesRefKey).join("|");
@@ -1300,14 +1320,22 @@ const T = {
     eventAround: (title: string, date: string) => `${title} antes y después del ${date}`,
     eventNeedsDate: "Decime alrededor de qué hecho o fecha, por ejemplo: cuando se abrió el cepo, o el 12/12/2023.",
     auctions:
-      "Agregué las licitaciones y colocaciones del Tesoro. Tiene cinco vistas: monto colocado por mes y por instrumento, tasas estimadas, rollover mensual (lo que el Tesoro tomó contra lo que amortizó, y los intereses netos), canjes y conversiones entre instrumentos, y la tabla de cada colocación con si fue emisión nueva o reapertura.",
+      "Agregué las licitaciones y colocaciones del Tesoro. Tiene siete vistas: monto colocado por mes y por instrumento, demanda de cada licitación (ofertado contra adjudicado), tasas estimadas, tasas de corte con la curva de cada licitación, rollover mensual (lo que el Tesoro tomó contra lo que amortizó, y los intereses netos), canjes y conversiones entre instrumentos, y la tabla de cada colocación con si fue emisión nueva o reapertura.",
     maturities:
       "Agregué el perfil de vencimientos de la deuda de la Administración Central: lo que vence cada año en capital y en intereses, por moneda y por instrumento, en millones de USD. Sale del libro trimestral de la Secretaría de Finanzas y es una foto a la fecha de ese libro: no incluye deuda que se tome después.",
     maturitiesYear: (year: number, capital: number, interest: number, asOf: string, from: string | null) =>
       `En ${year} vencen USD ${capital.toLocaleString("es-AR")} millones de capital y USD ${interest.toLocaleString("es-AR")} millones de intereses, según el perfil al ${asOf}${from ? ` (solo lo que vence desde el ${from})` : ""}.`,
     maturitiesNoYear: (year: number, asOf: string) => `El perfil al ${asOf} no abre ${year} como un año aparte.`,
     // The names of the views as the widget writes them on its buttons.
-    auctionViews: { placed: "Colocado", rates: "Tasas", rollover: "Refinanciación", routes: "De dónde venía", table: "Detalle" } as Record<AuctionView, string>,
+    auctionViews: {
+      placed: "Colocado",
+      demand: "Demanda",
+      rates: "Tasas",
+      cuts: "Tasas de corte",
+      rollover: "Refinanciación",
+      routes: "De dónde venía",
+      table: "Detalle",
+    } as Record<AuctionView, string>,
     auctionsOpened: (views: string[]) => `Hay un widget por cada lectura que pediste, abierto en la vista: ${views.map((view) => `«${view}»`).join(", ")}. En cualquiera podés pasar a las otras.`,
     auctionsMoved: (view: string) => `Las licitaciones del Tesoro quedan en la vista «${view}».`,
     // The widget says it itself: the line in the chat does not travel with a shared link.
@@ -1316,7 +1344,7 @@ const T = {
     accruedNote:
       "Los intereses de la deuda se pagan en efectivo o se capitalizan (se suman al capital). El boletín mensual publica las dos partes y no una cifra única de lo devengado: el gráfico las apila.",
     auctionsGaps:
-      "No se publica por licitación la fecha en que se licitó, el monto ofertado, la tasa de corte ni qué vencimiento cubre cada una. Por eso la tasa es una estimación con el precio y el plazo, y el rollover se lee por mes. Los datos van de enero de 2021 en adelante.",
+      "No se publica por licitación qué vencimiento cubre cada una: el rollover se lee por mes. El archivo de colocaciones no trae el monto ofertado ni la tasa de corte, así que su tasa es una estimación con el precio y el plazo; la demanda y la tasa de corte salen de los comunicados de resultado, desde enero de 2017 (hasta marzo de 2020 son texto corrido y no siempre dan la oferta o la tasa de cada título). Las colocaciones van de enero de 2021 en adelante.",
     flow: (name: string) => `${`Agregué el grafo de ${name}`.replace(" de el ", " del ")}. Tocá un nodo para seguir su ruta: qué lo alimenta y adónde va. Cada enlace es una serie publicada o un resto rotulado como resto.`,
     panels: "Tienen unidades distintas, así que cada unidad va en su propio panel sobre el mismo eje de tiempo. No hay un segundo eje.",
     markersOn: "eventos de política marcados",
@@ -1460,20 +1488,28 @@ const T = {
     eventAround: (title: string, date: string) => `${title} before and after ${date}`,
     eventNeedsDate: "Say around which event or date, for example: when the exchange controls were lifted, or 12/12/2023.",
     auctions:
-      "Added the Treasury's auctions and placements. It has five views: amount placed by month and instrument, estimated rates, monthly rollover (what the Treasury borrowed against what it repaid, and net interest), swaps and conversions between instruments, and the table of every placement with whether it was a new issue or a reopening.",
+      "Added the Treasury's auctions and placements. It has seven views: amount placed by month and instrument, demand at each auction (bid against awarded), estimated rates, cut-off rates with the curve of each auction, monthly rollover (what the Treasury borrowed against what it repaid, and net interest), swaps and conversions between instruments, and the table of every placement with whether it was a new issue or a reopening.",
     maturities:
       "Added the maturity schedule of the Central Administration's debt: what falls due each year in capital and in interest, by currency and by instrument, in USD millions. It comes from the Finance Secretariat's quarterly workbook and is a picture as of that workbook's date: debt taken on later is not in it.",
     maturitiesYear: (year: number, capital: number, interest: number, asOf: string, from: string | null) =>
       `In ${year}, USD ${capital.toLocaleString("en-US")} million of capital and USD ${interest.toLocaleString("en-US")} million of interest fall due, by the schedule as of ${asOf}${from ? ` (only what falls due from ${from})` : ""}.`,
     maturitiesNoYear: (year: number, asOf: string) => `The schedule as of ${asOf} does not break out ${year} as a year of its own.`,
-    auctionViews: { placed: "Placed", rates: "Rates", rollover: "Refinancing", routes: "Where it came from", table: "Detail" } as Record<AuctionView, string>,
+    auctionViews: {
+      placed: "Placed",
+      demand: "Demand",
+      rates: "Rates",
+      cuts: "Cut rates",
+      rollover: "Refinancing",
+      routes: "Where it came from",
+      table: "Detail",
+    } as Record<AuctionView, string>,
     auctionsOpened: (views: string[]) => `There is a widget for each reading you asked for, opened on the view: ${views.map((view) => `“${view}”`).join(", ")}. Any of them can move to the others.`,
     auctionsMoved: (view: string) => `The Treasury auctions are now on the “${view}” view.`,
     accruedTitle: "Our own sum, not published: interest on the debt, paid + capitalized",
     accruedNote:
       "The interest on the debt is paid in cash or capitalized (added to the principal). The monthly bulletin publishes the two parts and no single accrued figure: the chart stacks them.",
     auctionsGaps:
-      "The auction date, the amount bid, the cut-off rate and the maturity each auction covers are not published per auction. So the rate is an estimate from the price and the term, and rollover is read by month. The data starts in January 2021.",
+      "Which maturity each auction covers is not published per auction: rollover is read by month. The placements file carries neither the amount bid nor the cut-off rate, so its rate is an estimate from the price and the term; demand and cut-off rates come from the result communiqués, from January 2017 (up to March 2020 they are running text and do not always give each security's bids or rate). The placements start in January 2021.",
     flow: (name: string) => `Added the graph of ${name}. Touch a node to follow its route: what feeds it and where it goes. Every link is a published series or a remainder labelled as one.`,
     panels: "Their units differ, so each unit gets its own panel over the same time axis. There is no second axis.",
     markersOn: "policy events marked",
@@ -1704,6 +1740,21 @@ type FormulaToken =
   | { kind: "operator"; symbol: string; typed: boolean }
   | { kind: "window"; name: "ma" | "sum"; periods: number; length: string | null }
   | { kind: "text"; text: string };
+
+/**
+ * "A menos B dividido por C", said with no comma and no parentheses, divides B only, as written; said aloud it often
+ * means the whole difference over C. That other reading, to offer beside the one drawn. Null when the words leave no doubt.
+ */
+function groupedReading(expr: string, raw: string): FormulaNode | null {
+  if (/[()*/]/.test(raw) || /,/.test(raw)) return null;
+  const parsed = parseFormula(expr);
+  if (!parsed.ok) return null;
+  const { node } = parsed;
+  if (node.type !== "binary" || (node.op !== "+" && node.op !== "-")) return null;
+  const right = node.right;
+  if (right.type !== "binary" || (right.op !== "*" && right.op !== "/")) return null;
+  return { type: "binary", op: right.op, left: { type: "binary", op: node.op, left: node.left, right: right.left }, right: right.right };
+}
 
 /**
  * Reads arithmetic over series out of a message: "(exportaciones − importaciones) / PIB",
@@ -4481,6 +4532,11 @@ function readRequest(context: AssistantContext, raw: string, given: Hint | null 
     const mark: Mark = has(text, "barras?|bars?|columnas?") ? "bars" : has(text, "area") ? "area" : "line";
     reply.actions.push({ type: "addWidget", widget: { kind: asksNumber ? "stat" : sure === "table" || (!sure && has(text, "tabla|table")) ? "table" : "chart", series: [account], mark } });
     lines.push(t.account(refTitle(index, account)));
+    const grouped = "expr" in account ? groupedReading(account.expr, raw) : null;
+    if (grouped) {
+      lines.push(t.otherReading(formatFormula(grouped, (id) => index.get(id)?.title ?? id)));
+      reply.suggestions.push(formatFormula(grouped));
+    }
     return finish(reply, lines, context);
   }
   // A lag only means something between two series, so naming one asks for a cross.
@@ -4670,10 +4726,15 @@ function readRequest(context: AssistantContext, raw: string, given: Hint | null 
     return finish(reply, lines, context);
   }
   if (wantsAuctions) {
-    // The placements only exist from 2021 on, so "all of them" is a range the timeline can show.
+    // "All of them" starts at the first result communiqué (2017); the placements' views start at their own first day (2021).
+    // Where the timeline ends once this request is read: the widget's first view depends on it.
+    let shownTo = range?.to ?? state.range.to;
+    let history = false;
     if (!range && has(text, "historic\\w*|todas|todos|completo|all|every|full")) {
-      const from = clamp(AUCTION_COVERAGE_FROM);
+      const from = clamp(AUCTION_RESULTS_FROM);
       const to = clamp(today);
+      shownTo = to;
+      history = true;
       if (from < to && (from !== state.range.from || to !== state.range.to)) {
         reply.actions.push({ type: "setRange", from, to });
         lines.push(t.range(from, to));
@@ -4682,10 +4743,17 @@ function readRequest(context: AssistantContext, raw: string, given: Hint | null 
     // Each question about the placements has its reading: how much was rolled over, at which rates, whether it was new debt.
     // The request gets a widget opened on each one it names, in the order it names them.
     const at = (pattern: string) => new RegExp(`(?<![a-z0-9])(?:${pattern})(?![a-z0-9])`).exec(bare)?.index ?? -1;
-    const named = AUCTION_VIEW_WORDS.map(([view, words]) => ({ view: view as AuctionView, at: at(words) })).filter((item) => item.at >= 0);
+    // The placements' implied rates start in 2021; the communiqués' cut rates in 2017. The whole history, or a range over
+    // before the placements, asks for the cut rates.
+    const early = history || shownTo < AUCTION_COVERAGE_FROM;
+    const named = AUCTION_VIEW_WORDS.map(([view, words]) => ({ view: (early && view === "rates" ? "cuts" : view) as AuctionView, at: at(words) }))
+      .filter((item) => item.at >= 0)
+      .filter((item, position, all) => all.findIndex((other) => other.view === item.view) === position);
     // "Todas las licitaciones históricas" and a request that names no reading open on what was placed.
     const overview = at("(?:todas|todos|all|every)(?: [a-z]+){0,2} (?:licitacion\\w*|colocacion\\w*|auctions?|placements?)|(?:licitacion\\w*|colocacion\\w*|auctions?|placements?)(?: [a-z]+){0,2} (?:historic\\w*|complet\\w*)");
-    const asked = (named.length === 0 ? [{ view: "placed" as AuctionView, at: 0 }] : overview >= 0 ? [{ view: "placed" as AuctionView, at: overview }, ...named] : named).sort((a, b) => a.at - b.at);
+    // The placements start in 2021 and the result communiqués in 2017: a range that ends before the placements opens on the demand.
+    const start = shownTo < AUCTION_COVERAGE_FROM ? ("demand" as AuctionView) : ("placed" as AuctionView);
+    const asked = (named.length === 0 ? [{ view: start, at: 0 }] : overview >= 0 ? [{ view: start, at: overview }, ...named] : named).sort((a, b) => a.at - b.at);
     const open = state.widgets.filter((widget) => widget.kind === "auctions");
     const shown = (view: AuctionView) => open.some((widget) => (widget.view ?? "placed") === view);
     const missing = asked.filter((item) => !shown(item.view));

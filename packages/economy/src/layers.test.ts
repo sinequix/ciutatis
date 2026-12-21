@@ -347,6 +347,8 @@ describe("readings corrected by their cause", () => {
     assert.deepEqual(exprOf(ask("PIB: crecimiento interanual, con media móvil de cuatro trimestres")[0]), [`ma(yoy([${GDP}]), 4)`]);
     // With no other series named, the growth is still the series of that name.
     assert.deepEqual(seriesOf("crecimiento del pib"), [[{ id: "imf.NGDP_RPCH.ARG" }]]);
+    // The World Bank publishes the same figure as "Crecimiento del PIB (% anual)": the reply offers it.
+    assert.match(assist(context, "crecimiento del pib").text, /Crecimiento del PIB \(% anual\)/);
     // "Reservas del BCRA" is the daily series, and "acumulala" adds up what was just said.
     assert.deepEqual(exprOf(ask("reservas del BCRA: la diferencia diaria y después acumulala")[0]), [`cumsum(diff([${RESERVES}]))`]);
     assert.deepEqual(seriesOf("agregá Reservas internacionales BCRA, saldos"), [[{ id: "sspm.174.1_RRVAS_IDOS_0_0_36" }]]);
@@ -589,6 +591,26 @@ describe("kinds of request that writers who never saw the guide kept sending", (
     ]);
     // "Aparte" at the end sets nothing apart: there is no series after it.
     assert.deepEqual(ask("blue y ccl aparte").map((draft) => draft.series?.length), [2]);
+  });
+
+  it("reads the auctions before 2021 from the communiqués with the model's reading too", () => {
+    const views = (drafts: ReturnType<typeof withModel>) => drafts.map((draft) => [draft.kind, draft.view]);
+    const auctions = { kind: { auctions: 0.95 } };
+    // The whole history goes back to 2017: the rates are the communiqués' cut rates.
+    assert.deepEqual(views(withModel("quiero ver todas las licitaciones historicas, cuanto rollearon de deuda y a que tasas", auctions, {}, {})), [
+      ["auctions", undefined],
+      ["auctions", "rollover"],
+      ["auctions", "cuts"],
+    ]);
+    // A year before the placements opens on the demand.
+    assert.deepEqual(views(withModel("mostrame las licitaciones del tesoro de 2018", auctions, {}, {})), [["auctions", "demand"]]);
+    // An account read by the model keeps the other grouping on offer.
+    const trade = assist(context, "las exportaciones menos las importaciones dividido por las reservas", {
+      steps: ["las exportaciones menos las importaciones dividido por las reservas"],
+      answers: [answers({ kind: { chart: 0.9 } })],
+      shapes: [shaped({}, {})],
+    });
+    assert.deepEqual(trade.suggestions, [`([${EXPORTS}] - [${IMPORTS}]) / [${RESERVES}]`]);
   });
 
   it("puts the placements before the model's reading, and draws the members of a group once", () => {

@@ -99,6 +99,7 @@ doc/SEED-CREDENTIALS.md
 # Local runtime / build artifacts
 .omo/
 .paperclip-local-dev/
+apps/landing/.next/
 apps/landing/.open-next/
 apps/landing/.wrangler/
 apps/landing/out/
