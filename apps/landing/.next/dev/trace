@@ -1,2 +1,0 @@
-[{"name":"hot-reloader","duration":48,"timestamp":2690477378,"id":3,"parentId":1,"tags":{"version":"16.5.0"},"startTime":1797369183640,"traceId":"b2b960d51c8f49ba"},{"name":"compile-path","duration":987712,"timestamp":2690550948,"id":4,"parentId":1,"tags":{"trigger":"instrumentation Node.js"},"startTime":1797369183714,"traceId":"b2b960d51c8f49ba"}]
-[{"name":"compile-path","duration":300854,"timestamp":2691539029,"id":5,"parentId":1,"tags":{"trigger":"instrumentation Edge"},"startTime":1797369184702,"traceId":"b2b960d51c8f49ba"}]
