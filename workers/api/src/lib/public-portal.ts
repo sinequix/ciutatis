@@ -74,13 +74,19 @@ export async function searchNominatim(query: string, countryCode?: string): Prom
   });
   if (countryCode) params.set("countrycodes", countryCode.toLowerCase());
 
-  const response = await fetchNominatimCached(
-    `https://nominatim.openstreetmap.org/search?${params.toString()}`,
-    60 * 60,
-  );
-
-  if (!response.ok) return [];
-  const data = await response.json();
+  // Nominatim is a best-effort enrichment (boundaries, OSM ids). A network
+  // failure or rate limit must not turn a public page into a 500.
+  let data: unknown;
+  try {
+    const response = await fetchNominatimCached(
+      `https://nominatim.openstreetmap.org/search?${params.toString()}`,
+      60 * 60,
+    );
+    if (!response.ok) return [];
+    data = await response.json();
+  } catch {
+    return [];
+  }
   if (!Array.isArray(data)) return [];
 
   return data
@@ -101,12 +107,17 @@ export async function searchNominatim(query: string, countryCode?: string): Prom
 }
 
 export async function lookupNominatim(osmType: string, osmId: string): Promise<NominatimResult | null> {
-  const response = await fetchNominatimCached(
-    `https://nominatim.openstreetmap.org/lookup?format=json&osm_ids=${osmType[0].toUpperCase()}${osmId}&addressdetails=1&extratags=1&polygon_geojson=1`,
-    24 * 60 * 60,
-  );
-  if (!response.ok) return null;
-  const data = await response.json();
+  let data: unknown;
+  try {
+    const response = await fetchNominatimCached(
+      `https://nominatim.openstreetmap.org/lookup?format=json&osm_ids=${osmType[0].toUpperCase()}${osmId}&addressdetails=1&extratags=1&polygon_geojson=1`,
+      24 * 60 * 60,
+    );
+    if (!response.ok) return null;
+    data = await response.json();
+  } catch {
+    return null;
+  }
   if (!Array.isArray(data) || data.length === 0) return null;
   const item = data[0];
   return {
