@@ -29,7 +29,7 @@ import { COPY, clampIso, formatDay, dayNumber, type PanelContext } from "./lib";
 import { holdStill } from "./modal";
 import { ECONOMY_SHELL, FOCUS_RING, revealCard } from "./shell";
 import { SHELL_COPY } from "./shell-copy";
-import { DRAFT_KEY } from "./saved";
+import { DRAFT_KEY, draftAtStart } from "./saved";
 import { SAVING } from "./saved-api";
 import { SaveTools, SavedDialogs, SavedMark, SavedNotice, SavedStrips } from "./SavedParts";
 import { readKey } from "./usePanelList";
@@ -156,9 +156,8 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
         // Read after the wait for the account: another tab can have changed the draft meanwhile.
         const stored = readKey(DRAFT_KEY);
         const opened = openPanel({ search, hash, stored }, rules, fallback);
-        // The draft when something else opens over it. When the draft is what opens, it is stored again as it is on screen.
-        const aside = opened.kept ?? (start.panel && stored ? { state: opened.state, view: opened.view } : null);
-        void arrive(start, { draft: start.panel || opened.kept ? aside : undefined, text: stored });
+        const { draft, disk, lost } = draftAtStart(opened, stored, start.panel != null, rules);
+        void arrive(start, disk, lost);
         setLoaded({
           index,
           store: new IndexedStore(index),
@@ -168,7 +167,7 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
           points: packed.data.reduce((total, item) => total + item.t.length, 0),
           rules,
         });
-        send({ type: "init", state: opened.state, view: opened.view, kept: opened.kept, panel: start.panel ?? undefined, draft: aside, rules });
+        send({ type: "init", state: opened.state, view: opened.view, kept: opened.kept, panel: start.panel ?? undefined, draft, rules });
       })
       .catch(() => {
         if (!cancelled) setLoadFailed(true);
@@ -709,12 +708,8 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
       ) : null}
 
       {builder ? <Builder context={context} initial={builder.widget} onClose={() => setBuilder(null)} /> : null}
-      {SAVING ? (
-        <>
-          <SavedDialogs saved={saved} locale={locale} today={loaded.today} name={view ? t.presets[view] : null} />
-          <SavedNotice saved={saved} />
-        </>
-      ) : null}
+      {SAVING ? <SavedDialogs saved={saved} locale={locale} today={loaded.today} name={view ? t.presets[view] : null} /> : null}
+      <SavedNotice saved={saved} />
     </div>
   );
 }

@@ -266,11 +266,12 @@ export function useSavedPanels({
     if (wanted) void open(wanted);
   }
 
-  /** Once, after the page opened. `text` is the stored draft it opened with. */
-  const arrive = useCallback(async (start: Opening, onDisk: DraftOnDisk) => {
+  /** Once, after the page opened. `onDisk` is the stored draft it opened with, and `lost` that it could not be read. */
+  const arrive = useCallback(async (start: Opening, onDisk: DraftOnDisk, lost: boolean) => {
     disk.current = onDisk;
     setNotOpened(start.notOpened);
-    if (start.dropped && lostSomething(start.dropped)) setNotice({ text: SAVED_COPY[locale].dropped(start.dropped), tone: "done", action: undefined });
+    if (lost) setNotice({ text: SAVED_COPY[locale].draftLost, tone: "error", action: undefined });
+    else if (start.dropped && lostSomething(start.dropped)) setNotice({ text: SAVED_COPY[locale].dropped(start.dropped), tone: "done", action: undefined });
     if (!SAVING) return;
     const session = await start.session;
     if (!session.known) return setWho("unknown");

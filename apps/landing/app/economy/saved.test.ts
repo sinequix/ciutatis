@@ -7,6 +7,7 @@ import { presetWidgets, type DashboardAction, type DashboardState, type PresetId
 import {
   asksAboutDraft,
   draftAfter,
+  draftAtStart,
   isUnsaved,
   leftBehind,
   onScreen,
@@ -26,6 +27,7 @@ import {
   unsavedIn,
   type SavedPanel,
 } from "./saved";
+import { readKey, writeKey } from "./usePanelList";
 import { hasOwnWork, openPanel, panelHistoryReducer, panelRules, readSaved, readView, storedPanel, viewSearch, type PanelHistory, type PanelHistoryAction } from "./views";
 
 const TODAY = "2026-12-18";
@@ -595,6 +597,74 @@ test("edits behind a draft the reader chose are offered after a reload, and the 
   assert.deepEqual(again.history.present.left, { id: "p1", title: "Panel p1", chosen: true });
   assert.deepEqual(copies(again), ["p1"]);
   assert.equal(leftBehind(again.shelf, "beto"), null);
+});
+
+/** What the page does with the stored draft when it opens, and what is stored after its first write, with nothing pressed. */
+function atStart(text: string | null, { search = "", panel }: { search?: string; panel?: SavedPanel } = {}) {
+  const opened = openPanel({ search, hash: "", stored: text }, rules, fallback);
+  const start = draftAtStart(opened, text, panel != null, rules);
+  const on = panel && settled(panel, null, rules, TODAY)!.panel;
+  const history = panelHistoryReducer(null, { type: "init", state: opened.state, view: opened.view, kept: opened.kept, panel: on, draft: start.draft, rules })!;
+  const write = (now: PanelHistory) => {
+    const next = draftAfter(text, start.disk, now.draft);
+    return next === undefined ? text : next;
+  };
+  return { start, history, stored: write(history), after: (...actions: Loose[]) => write(run({ history, draft: text, shelf: null, account: account(), tab: "one" }, ...actions).history) };
+}
+
+test("a stored draft that cannot be read is said, and stays as it was until the reader changes something", () => {
+  const gone = JSON.stringify({ ...fallback, view: null, widgets: [{ kind: "no-such-kind" }, 7] });
+  for (const bad of ["{", "null", "3", '{"version":99}', gone]) {
+    for (const search of ["", "?vista=fx"]) {
+      const page = atStart(bad, { search });
+      assert.equal(page.start.lost, true, bad);
+      assert.equal(page.stored, bad);
+      assert.notEqual(page.after(tab("debt")), bad);
+    }
+    // With a panel of the account on screen there is no draft to go to, and an edit of that panel does not touch it.
+    const over = atStart(bad, { panel: inAccount("p1", "fx") });
+    assert.deepEqual([over.start.lost, over.start.draft, over.history.draft], [true, null, null]);
+    assert.equal(over.stored, bad);
+    assert.equal(over.after(drop("w1")), bad);
+  }
+  // Nothing stored, a panel the reader emptied and one that reads well are no loss.
+  for (const fine of [null, storedPanel({ state: fallback, view: null }), storedPanel(reader().history.present)]) assert.equal(atStart(fine).start.lost, false);
+});
+
+test("a full or blocked storage is told apart from a write that went well, and what was there stays", () => {
+  const kept = new Map([["draft", "before"]]);
+  const full = () => {
+    throw new Error("QuotaExceededError");
+  };
+  const had = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const storage = (localStorage: unknown) => Object.defineProperty(globalThis, "window", { value: { localStorage }, configurable: true });
+  try {
+    storage({ getItem: (key: string) => kept.get(key) ?? null, setItem: full, removeItem: (key: string) => kept.delete(key) });
+    assert.equal(writeKey("draft", "after"), false);
+    assert.equal(readKey("draft"), "before");
+    assert.equal(writeKey("draft", null), true);
+    assert.equal(readKey("draft"), null);
+    storage({ getItem: full, setItem: full, removeItem: full });
+    assert.deepEqual([readKey("draft"), writeKey("draft", "x"), writeKey("draft", null)], [null, false, false]);
+  } finally {
+    if (had) Object.defineProperty(globalThis, "window", had);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
+});
+
+test("a reload with a panel of the account open gets the draft of the browser as the draft, whole and not rewritten", () => {
+  const { state: mine, view } = reader().history.present;
+  const text = storedPanel({ state: mine, view });
+  const page = atStart(text, { panel: inAccount("p1", "reserves") });
+  assert.ok(page.start.draft && sameContent(page.start.draft.state, mine));
+  assert.equal(page.start.draft.view, view);
+  assert.equal(page.history.present.panel, "p1");
+  assert.equal(page.history.draft?.state, page.start.draft.state);
+  assert.equal(page.stored, text);
+  assert.equal(page.after(drop("w1")), text);
+  // Without a stored draft there is none, and none is made up from the view that would have opened.
+  const none = atStart(null, { panel: inAccount("p1", "reserves") });
+  assert.deepEqual([none.start.draft, none.history.draft, none.stored], [null, null, null]);
 });
 
 test("a stored text that is not a shelf is an empty one", () => {

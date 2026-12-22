@@ -47,6 +47,7 @@ const es = {
   newestOpen: "Estás viendo la versión más nueva.",
   backToMine: "Volver a mis cambios",
   discarded: "Descartaste el borrador.",
+  draftLost: "No pudimos leer el borrador que había en este navegador. Si armás otro, lo reemplaza.",
 
   // The draft of this browser, on the first sign-in
   question: "Tenés un panel en este navegador. ¿Lo guardamos en tu cuenta?",
@@ -182,6 +183,7 @@ const en: SavedCopy = {
   newestOpen: "You are viewing the newest version.",
   backToMine: "Back to my changes",
   discarded: "You discarded the draft.",
+  draftLost: "We could not read the draft that was in this browser. If you make another one, it takes its place.",
 
   question: "You have a panel in this browser. Save it to your account?",
   questionDetail: (n) => `It has ${widgetsEn(n)}. Otherwise it stays here as a draft.`,

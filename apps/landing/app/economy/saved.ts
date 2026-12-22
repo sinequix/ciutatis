@@ -1,5 +1,5 @@
 import { NOTHING_DROPPED, canonicalJson, checkDashboard, endsAtLatest, followLatest, type DashboardState, type DroppedParts } from "@ciutatis/economy";
-import { hasOwnWork, withinLimits, type DraftPanel, type LeftPanel, type PanelHistory, type PanelRules } from "./views";
+import { hasOwnWork, withinLimits, type DraftPanel, type LeftPanel, type OpenedPanel, type PanelHistory, type PanelRules } from "./views";
 
 /**
  * Panels of the reader's account on this page: which edits are not saved yet, what this browser
@@ -224,6 +224,32 @@ export function draftAfter(stored: string | null, last: DraftOnDisk, draft: Draf
   if (last.draft !== undefined && (last.draft === draft || (last.draft && draft && last.draft.state === draft.state && last.draft.view === draft.view))) return undefined;
   if (draft) return JSON.stringify({ ...draft.state, view: draft.view });
   return stored != null && stored === last.text ? null : undefined;
+}
+
+/** Whether a stored draft has nothing in it this page can show: a damaged text, or widgets of which none is known here. */
+function cannotRead(stored: string | null, rules: PanelRules): boolean {
+  if (!stored) return false;
+  try {
+    const checked = checkDashboard(JSON.parse(stored), rules.known);
+    return !checked || (checked.state.widgets.length === 0 && checked.dropped.widgets > 0);
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * The draft the page starts with, and what this tab knows of the stored one. `opened` is what the address and the stored
+ * draft give, and `panel` says that a panel of the account is on screen in its place.
+ *
+ * A draft that cannot be read is `lost`: the page says so, and what opened in its place is not written over it until the
+ * reader changes something. When the draft is what opens, it is stored again as it is on screen.
+ */
+export function draftAtStart(opened: OpenedPanel, stored: string | null, panel: boolean, rules: PanelRules): { draft: DraftPanel | null; disk: DraftOnDisk; lost: boolean } {
+  const lost = cannotRead(stored, rules);
+  const shown: DraftPanel = { state: opened.state, view: opened.view };
+  const draft = opened.kept ?? (panel && stored && !lost ? shown : null);
+  const known = lost ? (panel ? null : shown) : panel || opened.kept ? draft : undefined;
+  return { draft, disk: { draft: known, text: stored }, lost };
 }
 
 export function shelfAsked(stored: string | null, owner: string): string {
