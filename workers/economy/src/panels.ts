@@ -27,6 +27,13 @@ export type PanelsEnv = SharesEnv;
 /** The state plus the title, the note and their escapes. More than that is not read. */
 const MAX_BODY_BYTES = MAX_PANEL_STATE_BYTES + 16 * 1024;
 
+/**
+ * How long a deleted panel can be taken back, and how many of them one person has at most. The page only offers to take back
+ * the last one, so nobody meets either limit: without them, saving and deleting in a loop would fill the database.
+ */
+export const DELETED_PANEL_DAYS = 30;
+export const MAX_DELETED_PANELS = 50;
+
 interface PanelRow {
   id: string;
   title: string;
@@ -124,6 +131,16 @@ export function panelRoutes(env: PanelsEnv): Hono<PersonVars> {
   const app = newRoutes("saved panels");
   app.use("*", writesFromHere(env), signedIn(env));
 
+  /**
+   * Takes the deleted panels of a person out of the database: the old ones, and all but the last ones. It goes in the same
+   * transaction as every save and every delete, so nothing has to run on a schedule. What was published from one stays.
+   */
+  const clean = (userId: string) =>
+    env.DB.prepare(
+      `DELETE FROM economy_panels WHERE user_id = ?1 AND deleted_at IS NOT NULL AND (deleted_at < ?2 OR id NOT IN (
+         SELECT id FROM economy_panels WHERE user_id = ?1 AND deleted_at IS NOT NULL ORDER BY deleted_at DESC LIMIT ${MAX_DELETED_PANELS}))`,
+    ).bind(userId, new Date(Date.now() - DELETED_PANEL_DAYS * 86_400_000).toISOString());
+
   // Publishes the panel as it is saved, with a link anybody can open (shares.ts).
   app.post("/:id/shares", (c) => publishShare(env, c, c.req.param("id")));
 
@@ -145,13 +162,15 @@ export function panelRoutes(env: PanelsEnv): Hono<PersonVars> {
     const { json, dropped } = await readState(body.state, env.RAW);
     const now = nextVersion();
     // The count and the write are one statement, so two tabs saving at once cannot both take the last place.
-    const row = await env.DB.prepare(
-      `INSERT INTO economy_panels (user_id, id, title, note, state_json, follow_latest, created_at, updated_at)
-       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7 WHERE (SELECT COUNT(*) FROM economy_panels WHERE ${LIVE}) < ${MAX_SAVED_PANELS}
-       RETURNING ${COLUMNS}`,
-    )
-      .bind(c.get("userId"), crypto.randomUUID(), title, note, json, follow ? 1 : 0, now)
-      .first<PanelRow>();
+    const [inserted] = await env.DB.batch<PanelRow>([
+      env.DB.prepare(
+        `INSERT INTO economy_panels (user_id, id, title, note, state_json, follow_latest, created_at, updated_at)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7 WHERE (SELECT COUNT(*) FROM economy_panels WHERE ${LIVE}) < ${MAX_SAVED_PANELS}
+         RETURNING ${COLUMNS}`,
+      ).bind(c.get("userId"), crypto.randomUUID(), title, note, json, follow ? 1 : 0, now),
+      clean(c.get("userId")),
+    ]);
+    const row = inserted!.results[0];
     if (!row) throw full();
     return c.json({ panel: opened(row, readStored(row).state), dropped }, 201);
   });
@@ -195,9 +214,11 @@ export function panelRoutes(env: PanelsEnv): Hono<PersonVars> {
   });
 
   app.delete("/:id", async (c) => {
-    const row = await env.DB.prepare(`UPDATE economy_panels SET deleted_at = ?3 WHERE ${LIVE} AND id = ?2 RETURNING id`)
-      .bind(c.get("userId"), c.req.param("id"), new Date().toISOString())
-      .first<{ id: string }>();
+    const [deleted] = await env.DB.batch<{ id: string }>([
+      env.DB.prepare(`UPDATE economy_panels SET deleted_at = ?3 WHERE ${LIVE} AND id = ?2 RETURNING id`).bind(c.get("userId"), c.req.param("id"), nextVersion()),
+      clean(c.get("userId")),
+    ]);
+    const row = deleted!.results[0];
     if (!row) throw notFound();
     return c.json({ id: row.id, deleted: true });
   });
