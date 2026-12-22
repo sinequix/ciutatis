@@ -512,6 +512,7 @@ Rutas agregadas el 2026-12-19:
 Qué responden las tres cuando no contestan (desde el 2026-12-21): 404 si están apagadas, 413 si el pedido declara más de 16 KB, 400 si no es un mensaje, 429 si se pasó un límite y 503 si el modelo falla. El 429 agrega `reason`: `"rate-limit"` es el límite de esa dirección y `"daily-cap"` el tope del día para todo el worker. `error` conserva los textos de antes, `"rate limit"` y `"daily limit"`.
 `GET /api/economy/panel`. El snapshot empaquetado que está en el bucket (`snapshots/panel.json`), con `cache-control: public, max-age=300`. Es el mismo archivo que el sitio ya publica dentro de la página.
 `GET` y `PUT /api/economy/store/<clave>`. Lee y escribe un objeto del bucket. Responde 404, como cualquier ruta que no existe, sin el token de ingesta y sin `ECONOMY_INGEST_ENABLED="true"`. La clave tiene que empezar con `raw/` o `snapshots/`, sin `..`, y el cuerpo no puede pasar de 64 MB. Es la puerta por la que el script de backfill guarda los crudos. No lista el bucket.
+`/api/economy/me/panels` y lo que cuelga de ahí (agregadas el 2026-12-22, sin desplegar). Los paneles que una persona guarda en su cuenta. Son las únicas rutas del worker que piden sesión (sección 6.4).
 
 ### 5.2 Seguridad
 
@@ -631,7 +632,7 @@ En pesos corrientes, una serie de un país con inflación alta sube sola. Por es
 
 Tamaño. La grilla usa consultas de contenedor, no el ancho de la ventana: dos columnas, y cuatro cuando la grilla misma pasa de 896 px. En un teléfono la grilla tiene dos columnas: una tarjeta de tamaño 1 ocupa la mitad del ancho (unos 170 px en una pantalla de 375) y las de tamaño 2 o más, el ancho entero. Cada gráfico mide su propio ancho y se redibuja. Las tablas anchas (el detalle de licitaciones, una matriz de más de cinco series) se desplazan dentro de su tarjeta, no la página. Cualquier tarjeta se puede ampliar a pantalla completa y se cierra con Escape. Los menús y el constructor entran en 375 px sin desborde horizontal.
 
-El estado del tablero es un objeto (`DashboardState`: rango, comparación y lista de widgets) que solo cambia con acciones tipadas (`DashboardAction`) a través de un reductor puro en `@ciutatis/economy`. La línea temporal, el constructor y la guía despachan las mismas acciones, así que deshacer y rehacer valen para las tres. El tablero se guarda en `localStorage` del navegador. "Copiar enlace" lo pone en el fragmento de la URL, que no viaja al servidor. Un tablero que no entra en un enlace que la página aceptaría abrir (24.000 caracteres) no se copia, y el botón lo dice. Abrir un enlace compartido no pisa el tablero guardado del lector: mientras el aviso está en pantalla no se guarda nada, y el lector elige entre quedarse con el tablero compartido o volver al suyo. **Cambiado el 2026-12-22:** pasar a otra vista desde un tablero con cambios propios tampoco lo pisa. Antes la vista se guardaba en su lugar a los 300 ms y el tablero del lector se perdía al cerrar la página. Ahora queda apartado, con el mismo aviso y los mismos dos botones, también si llega ahí con rehacer o con los botones del navegador. Una vista sin cambios o un tablero vacío no tienen nada que perder: no hay aviso y la vista nueva se guarda. La regla es una sola para la pestaña y para `?vista=` (`hasOwnWork`, en `apps/landing/app/economy/views.ts`). Lo apartado es parte de cada paso del historial: deshacer devuelve el tablero del lector sin aviso, y rehacer lo vuelve a apartar. Lo cubren `views.test.ts` y un guion que monta el tablero. Desplegado el 2026-12-22 con el PR 36, según lo anotado al desplegar. **Cambiado el 2026-12-22, después del PR 36:** una vista que carga la guía ("cargá la vista de deuda", "reiniciá") también deja apartado el tablero del lector, con el mismo aviso. Antes decía: "Una vista que carga la guía sigue entrando sin aviso y se guarda". La guía muestra la vista como se publica, aunque el lector tenga cambios en esa misma vista: ahí la pestaña devuelve su tablero y la guía no, porque su respuesta dice que cargó la vista. Si ya había un tablero apartado, sigue siendo ese. "Vaciá el panel" y un tablero que la guía arma entero se guardan como propios, igual que antes. Un pedido que carga una vista y además le cambia algo ("cargá la vista de deuda y agregá el dólar blue") también lo aparta, y el aviso nombra la vista cargada. Un pedido que carga una vista y después vacía el tablero o lo arma entero ("cargá la vista de deuda y vaciá el panel") no carga ninguna vista: lo que queda se guarda como propio, igual que "vaciá el panel" solo. Desplegado el 2026-12-22 con el PR 37 y visto en un navegador contra la página local. Un tablero leído de un enlace o del almacenamiento pasa por el mismo validador y pierde lo que el catálogo no tiene.
+El estado del tablero es un objeto (`DashboardState`: rango, comparación y lista de widgets) que solo cambia con acciones tipadas (`DashboardAction`) a través de un reductor puro en `@ciutatis/economy`. La línea temporal, el constructor y la guía despachan las mismas acciones, así que deshacer y rehacer valen para las tres. El tablero queda en `localStorage` del navegador: es el borrador del lector. (**Cambiado el 2026-12-22:** "guardado" quiere decir guardado en la cuenta, sección 6.4.) "Copiar enlace" lo pone en el fragmento de la URL, que no viaja al servidor. Un tablero que no entra en un enlace que la página aceptaría abrir (24.000 caracteres) no se copia, y el botón lo dice. Abrir un enlace compartido no pisa el borrador del lector: mientras el aviso está en pantalla el borrador no cambia, y el lector elige entre quedarse con el tablero compartido o volver al suyo. **Cambiado el 2026-12-22:** pasar a otra vista desde un tablero con cambios propios tampoco lo pisa. Antes la vista se guardaba en su lugar a los 300 ms y el tablero del lector se perdía al cerrar la página. Ahora queda apartado, con el mismo aviso y los mismos dos botones, también si llega ahí con rehacer o con los botones del navegador. Una vista sin cambios o un tablero vacío no tienen nada que perder: no hay aviso y la vista nueva se guarda. La regla es una sola para la pestaña y para `?vista=` (`hasOwnWork`, en `apps/landing/app/economy/views.ts`). Lo apartado es parte de cada paso del historial: deshacer devuelve el tablero del lector sin aviso, y rehacer lo vuelve a apartar. Lo cubren `views.test.ts` y un guion que monta el tablero. Desplegado el 2026-12-22 con el PR 36, según lo anotado al desplegar. **Cambiado el 2026-12-22, después del PR 36:** una vista que carga la guía ("cargá la vista de deuda", "reiniciá") también deja apartado el tablero del lector, con el mismo aviso. Antes decía: "Una vista que carga la guía sigue entrando sin aviso y se guarda". La guía muestra la vista como se publica, aunque el lector tenga cambios en esa misma vista: ahí la pestaña devuelve su tablero y la guía no, porque su respuesta dice que cargó la vista. Si ya había un tablero apartado, sigue siendo ese. "Vaciá el panel" y un tablero que la guía arma entero se guardan como propios, igual que antes. Un pedido que carga una vista y además le cambia algo ("cargá la vista de deuda y agregá el dólar blue") también lo aparta, y el aviso nombra la vista cargada. Un pedido que carga una vista y después vacía el tablero o lo arma entero ("cargá la vista de deuda y vaciá el panel") no carga ninguna vista: lo que queda se guarda como propio, igual que "vaciá el panel" solo. Desplegado el 2026-12-22 con el PR 37 y visto en un navegador contra la página local. Un tablero leído de un enlace o del almacenamiento pasa por el mismo validador y pierde lo que el catálogo no tiene.
 
 El snapshot del panel (`panel.json`, formato por columnas: 337 series, unas 547.000 observaciones y 4,9 MB desde el 2026-12-20; comprimido pesaba 1,34 MB con 323 series y no se volvió a medir) se carga solo en esa ruta con un import dinámico. No entra en el bundle inicial del resto de las páginas públicas. El snapshot `phase1.json` sigue siendo el que usa el worker. La pantalla funciona aunque el worker no esté desplegado. Cuando el worker exista, la misma UI puede leer `/api/economy`. (**Cambiado el 2026-12-20:** existe. La landing se construye con `NEXT_PUBLIC_ECONOMY_API=/api/economy`, lee el snapshot de `/api/economy/panel` y, si no responde, usa el que trae la página.)
 
@@ -710,6 +711,54 @@ El CSV es el de la serie en el rango, con comparación o sin ella. La vista prev
 Se agrega desde el menú de la tarjeta, el constructor o la guía.
 
 **Vista "Pronósticos"** (`forecasts`; `?vista=pronosticos` y `?view=forecasts`). Cinco gráficos con método automático e intervalo del 80 %. En tres el método le gana a repetir el último valor: exportaciones de manufacturas industriales, uso de la capacidad instalada y exportaciones de productos primarios, a 12 meses. En los otros dos ninguno le gana, y están para mostrar el caso común: reservas a 20 ruedas y la variación interanual de la recaudación a 12 meses.
+
+### 6.4 Paneles guardados en la cuenta
+
+Escrito el 2026-12-22 y sin desplegar. Es el paso 2 de `PROPUESTA-GUARDAR-COMPARTIR.md`. Los enlaces compartidos son el paso siguiente y no están: "Copiar enlace" hace lo mismo que antes.
+
+**Borrador y guardado.** Son dos cosas, y los avisos usan una palabra para cada una:
+
+| | Borrador | Panel guardado |
+|---|---|---|
+| Dónde vive | En este navegador, clave `ciutatis.economy.panel.v1` | En la cuenta, tabla `economy_panels` de `ciutatis-db` |
+| Quién lo tiene | Cualquiera, sin cuenta. Hay uno | Quien ingresó. Hasta 50 por persona |
+| Cuándo se escribe | Solo, 300 ms después de cada cambio | Cuando se aprieta "Guardar" |
+| Dirección | `/es/economia` | `/es/economia?guardado=<id>` y `/economy?saved=<id>`. Solo le abre a su dueño |
+
+**La regla.** Nada escribe en la cuenta sin un "Guardar" explícito, y ningún paso pierde el borrador ni los cambios sin guardar de un panel abierto sin un aviso que ofrezca volver. Una vista, la guía, deshacer, recargar, el botón Atrás, cerrar la sesión y otra pestaña son pasos. Las transiciones son funciones puras en `apps/landing/app/economy/views.ts` y `saved.ts`. `saved.test.ts` prueba cada una y además recorre secuencias al azar comprobando la regla después de cada paso.
+
+**Cambios sin guardar.** Lo que se edita en un panel guardado queda en el navegador, en `ciutatis.economy.account.v1`: qué panel está abierto, sobre qué versión se editó y una copia de cada panel con cambios. Va separado por persona, porque la computadora puede ser compartida: si ingresa otra cuenta, los paneles de la anterior salen de la pantalla y sus cambios la esperan. Al cerrar la sesión desde Cuenta con cambios sin guardar, la página pregunta antes.
+
+**Dos pestañas.** Guardar manda la versión sobre la que se editó. Si otra pestaña guardó antes, el servidor responde 409 y el diálogo ofrece ver la más nueva, guardar encima o guardar como copia. Ninguna de las tres pierde la otra versión sin decirlo.
+
+**Primer ingreso.** Con un borrador que tiene trabajo propio, la página pregunta "Tenés un panel en este navegador. ¿Lo guardamos en tu cuenta?". No sube nada sin esa respuesta. Pregunta una vez por persona y por navegador.
+
+**Seguir el último dato** (`follow_latest`). Si el rango terminaba en el último dato publicado al guardar, al abrirlo otro día el final se corre hasta el último dato de ese día. Es una opción del diálogo y es una función pura en `packages/economy/src/saved.ts`.
+
+**Rutas**, en `workers/economy/src/panels.ts`. Todas piden sesión y solo ven los paneles de quien pregunta: el de otra persona responde 404, igual que uno que no existe.
+
+| Ruta | Qué hace |
+|---|---|
+| `GET /api/economy/me/panels` | La lista, sin el contenido de cada panel, y el tope |
+| `POST /api/economy/me/panels` | Crea. `{ title, note?, followLatest?, state }` |
+| `GET /api/economy/me/panels/:id` | Abre uno |
+| `PUT /api/economy/me/panels/:id` | Guarda o cambia el nombre. `updatedAt` es obligatorio: es la versión que se editó |
+| `DELETE /api/economy/me/panels/:id` | Borra. La fila queda marcada |
+| `POST /api/economy/me/panels/:id/restore` | Deshace el borrado. No estaba en la propuesta: sin ella, "Deshacer" no podía volver con el mismo panel |
+
+Errores: `{ error, reason }` con 400, 401 (`signed-out`), 403 (`origin`, `panel-limit`), 404, 409 (`conflict`, con la versión nueva), 413, 415 y 503 si la cuenta o la lista de series publicadas no responden. La página tiene un texto para cada uno, en los dos idiomas.
+
+Qué controla el servidor antes de guardar:
+
+- El panel se vuelve a validar con el código de `@ciutatis/economy`. Lo que no entra en lo publicado se quita, y la respuesta dice cuánto se quitó.
+- Un panel que nombra una serie privada (`isRestrictedSeries`) se rechaza entero, aunque el snapshot del bucket la traiga.
+- Toda escritura exige JSON y el mismo origen. El cuerpo tiene un tope de 80 kB y el panel, de 64 kB.
+
+**Quién es.** El worker de economía no lee la sesión: le pasa la cookie a `GET /api/public/auth/session` de `ciutatis-admin-api` por un *service binding* (`ACCOUNTS`). Así hay una sola implementación de la sesión. Si esa llamada falla responde 503 y no 401, para que la página no diga que la sesión terminó cuando no lo sabe.
+
+**Orden para desplegar.** (1) La migración `0013_economy_panels.sql`, que solo agrega una tabla. (2) `workers/economy`, que suma el binding `ACCOUNTS`; `workers/api` no cambia. (3) La página. Si la página sale primero, "Guardar" responde que la cuenta no contesta y el borrador sigue. Para volver atrás, primero la página y después el worker. La tabla puede quedar. La dirección de prueba de la página no tiene estas rutas, así que ahí no se puede probar guardar.
+
+**Qué falta.** Los paneles borrados quedan marcados y nadie los purga: la propuesta dice 30 días. Las publicaciones, los perfiles y `draft_of` son del paso de compartir.
 
 ## 7. Agente
 
@@ -1304,4 +1353,6 @@ Qué quiere decir "verificado" acá: hay una prueba que corre, o una revisión a
 | Comprobar en ciutatis.com lo que se fusionó el 2026-12-21 | No | — | 5 |
 | Gráfico de bandas de desvío: **en curso** en esta rama | No | `packages/economy/src/bands.ts` | — |
 | Cobertura del agente: **en curso** en esta rama | No | `packages/economy/src/agent.test.ts` | — |
-| Paneles guardados y compartidos: **en curso** en esta rama | Sí | `docs/economy-dashboard/PROPUESTA-GUARDAR-COMPARTIR.md` | — |
+| Paneles guardados en la cuenta: escritos y probados sin navegador el 2026-12-22. Falta verlos en un navegador y desplegarlos | No | `apps/landing/app/economy/saved.ts`, `workers/economy/src/panels.ts` | 6.4 |
+| Borrar para siempre los paneles que llevan 30 días en la papelera | No | `workers/economy/src/panels.ts` | 6.4 |
+| Enlaces compartidos | Sí | `docs/economy-dashboard/PROPUESTA-GUARDAR-COMPARTIR.md` | — |

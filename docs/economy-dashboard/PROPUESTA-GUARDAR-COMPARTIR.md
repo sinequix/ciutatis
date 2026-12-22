@@ -1,8 +1,12 @@
 # Guardar y compartir en el panel de economía: propuestas
 
-Fecha: 2026-12-21. Es una propuesta para elegir. No hay nada implementado, desplegado ni cambiado.
+Fecha: 2026-12-21. Es la propuesta que se presentó para elegir, y el texto de abajo quedó como estaba ese día. Lo que está hecho lo dice la actualización.
 
-Actualización del 2026-12-22: se eligió la opción "Recomendada" y se escribió su paso 1, las cuentas (configuración en `workers/api/README.md`). La baja de cuenta está para decidir en [BAJA-DE-CUENTA.md](BAJA-DE-CUENTA.md).
+Actualización del 2026-12-22: se eligió la opción "Recomendada".
+
+- **Paso 1, las cuentas:** escrito y desplegado (configuración en `workers/api/README.md`). La baja de cuenta está para decidir en [BAJA-DE-CUENTA.md](BAJA-DE-CUENTA.md).
+- **Paso 2, los paneles guardados (3.1 a 3.5):** escrito y sin desplegar. Cómo quedó está en [DESIGN.md](DESIGN.md), sección 6.4. La migración es `0013_economy_panels.sql` y no `0012`, que ya estaba usada. Trae una sola tabla, `economy_panels`, sin `draft_of`: perfiles y publicaciones llegan con el paso de compartir. Se sumó una ruta para deshacer el borrado.
+- **Enlaces compartidos (sección 4):** sin empezar.
 
 Las citas `archivo:línea` valen para el commit `9b13d7b4f1`. Ese día otras sesiones estaban editando `dashboard.ts`, `Widgets.tsx` y `lib.ts`, así que en la copia de trabajo esas líneas ya se corrieron.
 
@@ -148,7 +152,7 @@ Con eso "privado, no listado, público" deja de ser un estado confuso del panel.
 
 ### 3.2 Tablas nuevas
 
-En `ciutatis-db`, con una migración `0012_economy_panels.sql` (la última es la `0011`).
+En `ciutatis-db`, con una migración `0012_economy_panels.sql` (la última es la `0011`). (**Corregido el 2026-12-22:** es la `0013`, y solo crea `economy_panels`.)
 
 **`economy_profiles`**: lo que el usuario acepta mostrar.
 
