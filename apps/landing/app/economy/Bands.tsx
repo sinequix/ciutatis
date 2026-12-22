@@ -96,7 +96,7 @@ export function BandsBar({ widget, item, context, readOnly }: { widget: WidgetSp
   const name = pairName(index, item.ref);
   const label = "label" in item.ref ? item.ref.label : undefined;
   // On a card the title above usually names the pair already. The preview in the builder has no title.
-  const named = !readOnly && name != null && (widget.title ?? label ?? "").replaceAll(" ", "").includes(name);
+  const named = (!readOnly || context.published) && name != null && (widget.title ?? label ?? "").replaceAll(" ", "").includes(name);
   const update = (patch: Partial<Omit<WidgetSpec, "id">>) => dispatch({ type: "updateWidget", id: widget.id, patch });
   return (
     <div className="mb-2">

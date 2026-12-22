@@ -849,7 +849,7 @@ export function Builder({ context, initial, onClose }: { context: PanelContext; 
           <aside className="min-w-0 lg:sticky lg:top-4 lg:self-start">
             <h3 className={heading}>{t.preview}</h3>
             <div className="mt-2 min-h-40 rounded-md border border-[var(--border)] bg-[var(--panel)] p-3">
-              {preview ? <WidgetBody widget={preview} context={context} readOnly /> : <p className="py-10 text-center text-xs text-[var(--muted)]">{t.noneSelected}</p>}
+              {preview ? <WidgetBody widget={preview} context={context} preview /> : <p className="py-10 text-center text-xs text-[var(--muted)]">{t.noneSelected}</p>}
             </div>
           </aside>
         </div>

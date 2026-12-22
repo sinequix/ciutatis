@@ -14,8 +14,8 @@ import {
   type SeriesRef,
   type WrittenBy,
 } from "@ciutatis/economy";
+import { titleFor } from "./Card";
 import { loadDebtProfile } from "./Money";
-import { titleFor } from "./Widgets";
 import { panelChanges, type ChangeKind, type ChangedWidget } from "./changes";
 import { COMPARE_COPY } from "./compare-copy";
 import { dayNumber, formatDay, formatNumber, type Copy, type PanelContext } from "./lib";

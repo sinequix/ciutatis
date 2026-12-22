@@ -79,6 +79,8 @@ export interface PanelContext {
   askingId?: string | null;
   /** Opens the chat on one card. Without it the cards have no AI button. */
   onAskAbout?: (widgetId: string) => void;
+  /** A panel somebody published with a link. It is read and not changed, and it only has the numbers it was published with. */
+  published?: boolean;
 }
 
 // ── Copy ───────────────────────────────────────────────────────────────────

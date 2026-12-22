@@ -4,22 +4,10 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useReducer, useRef, 
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, rectSortingStrategy, sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { Check, Link2, MessageSquareText, Plus, Redo2, RotateCcw, Undo2 } from "lucide-react";
-import {
-  IndexedStore,
-  SeriesIndex,
-  compareOf,
-  isoDay,
-  shareFragment,
-  type CompareSpec,
-  type DashboardAction,
-  type DashboardState,
-  type PackedSnapshot,
-  type PresetId,
-  type SourceRun,
-  type WidgetSpec,
-} from "@ciutatis/economy";
+import { compareOf, shareFragment, type CompareSpec, type DashboardAction, type DashboardState, type PresetId, type WidgetSpec } from "@ciutatis/economy";
 import type { Locale } from "../../lib/routes";
 import { Builder } from "./Builder";
+import { CARD_GRID } from "./Card";
 import { ChatPanel } from "./Chat";
 import { Timeline } from "./Timeline";
 import { TimelineBar } from "./TimelineBar";
@@ -31,21 +19,13 @@ import { SHELL_COPY } from "./shell-copy";
 import { DRAFT_KEY } from "./saved";
 import { SAVING } from "./saved-api";
 import { SaveTools, SavedDialogs, SavedMark, SavedNotice, SavedStrips } from "./SavedParts";
+import { loadSnapshot, shiftMonths, type Snapshot } from "./snapshot";
 import { readKey } from "./usePanelList";
 import { openAtStart, useSavedPanels } from "./useSavedPanels";
 import { hasSharedPanel, isModified, openPanel, panelHistoryReducer, panelRules, readSaved, readView, shownInstead, viewSearch, type PanelRules } from "./views";
 
 type Range = { from: string; to: string };
-
-interface Loaded {
-  index: SeriesIndex;
-  store: IndexedStore;
-  runs: SourceRun[];
-  today: string;
-  extent: Range;
-  points: number;
-  rules: PanelRules;
-}
+type Loaded = Snapshot & { rules: PanelRules };
 
 /** Where the chat stops being a drawer and is a column beside the grid: Tailwind's `lg`. */
 const DOCKED = "(min-width: 64rem)";
@@ -62,46 +42,6 @@ const DOCK_GAP = 64;
 const DOCK_MIN = 256;
 /** How long a card stays marked after a chat link: longer than the ring's own animation. */
 const HIGHLIGHT_MS = 3000;
-
-function shiftMonths(iso: string, months: number): string {
-  const date = new Date(`${iso}T00:00:00Z`);
-  date.setUTCMonth(date.getUTCMonth() + months);
-  return date.toISOString().slice(0, 10);
-}
-
-function packedFile(mod: unknown): PackedSnapshot {
-  const record = mod as { default?: PackedSnapshot } & Partial<PackedSnapshot>;
-  if (record.format === "packed-1") return record as PackedSnapshot;
-  if (record.default?.format === "packed-1") return record.default;
-  throw new Error("snapshot");
-}
-
-/** The path of the economy worker's routes, in a build that has them. Empty otherwise. */
-const ECONOMY_API = (process.env.NEXT_PUBLIC_ECONOMY_API ?? "").replace(/\/$/, "");
-const SNAPSHOT_TIMEOUT_MS = 6000;
-
-/**
- * The snapshot the economy worker serves from the R2 bucket, in a build with that route.
- * The copy bundled with the page otherwise, and whenever the route does not answer with a snapshot.
- */
-async function loadSnapshot(): Promise<unknown> {
-  if (ECONOMY_API) {
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), SNAPSHOT_TIMEOUT_MS);
-    try {
-      const response = await fetch(`${ECONOMY_API}/panel`, { signal: controller.signal, credentials: "omit" });
-      if (response.ok) {
-        const body: unknown = await response.json();
-        if (body && typeof body === "object" && (body as { format?: unknown }).format === "packed-1") return body;
-      }
-    } catch {
-      // No route, a slow one or a body that is not a snapshot: the bundled copy below.
-    } finally {
-      window.clearTimeout(timer);
-    }
-  }
-  return import("@ciutatis/economy/panel.json");
-}
 
 export default function EconomyDashboard({ locale }: { locale: Locale }) {
   const t = COPY[locale];
@@ -140,13 +80,9 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
   useEffect(() => {
     let cancelled = false;
     void loadSnapshot()
-      .then(async (mod) => {
+      .then(async (snapshot) => {
         if (cancelled) return;
-        const packed = packedFile(mod);
-        const index = new SeriesIndex(packed);
-        const today = index.vintage;
-        const first = index.extent()?.from;
-        const extent = { from: first != null ? isoDay(first) : shiftMonths(today, -120), to: today };
+        const { index, today, extent } = snapshot;
         const rules = panelRules((id) => index.has(id), extent);
         const fallback: DashboardState = { version: 1, range: { from: clampIso(shiftMonths(today, -60), extent.from, today), to: today }, compare: null, widgets: [] };
         const { search, hash } = window.location;
@@ -158,15 +94,7 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
         // The draft when something else opens over it. When the draft is what opens, it is stored again as it is on screen.
         const aside = opened.kept ?? (start.panel && stored ? { state: opened.state, view: opened.view } : null);
         void arrive(start, { draft: start.panel || opened.kept ? aside : undefined, text: stored });
-        setLoaded({
-          index,
-          store: new IndexedStore(index),
-          runs: packed.runs,
-          today,
-          extent,
-          points: packed.data.reduce((total, item) => total + item.t.length, 0),
-          rules,
-        });
+        setLoaded({ ...snapshot, rules });
         send({ type: "init", state: opened.state, view: opened.view, kept: opened.kept, panel: start.panel ?? undefined, draft: aside, rules });
       })
       .catch(() => {
@@ -645,7 +573,7 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
           ) : (
             <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
               <SortableContext items={present.widgets.map((item) => item.id)} strategy={rectSortingStrategy}>
-                <div className="grid grid-cols-2 gap-3 @4xl:grid-cols-4">
+                <div className={CARD_GRID}>
                   {present.widgets.map((widget) => (
                     <WidgetCard key={widget.id} widget={widget} context={context} onEdit={(item) => setBuilder({ widget: item })} />
                   ))}

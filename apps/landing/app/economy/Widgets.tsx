@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ChartLine, Copy as CopyIcon, Download, GripVertical, Maximize2, Merge, Minimize2, MoreHorizontal, Pencil, Plus, Sparkles, Table2, Trash2, TrendingUp } from "lucide-react";
+import { Copy as CopyIcon, Download, GripVertical, Merge, MoreHorizontal, Pencil, Plus, Sparkles, Trash2, TrendingUp } from "lucide-react";
 import {
   DEFINITION_TEXT_ES,
   POLICY_EVENTS,
@@ -22,46 +22,36 @@ import {
   rebaseRealExchangeRate,
   reservesBridge,
   widgetRange,
-  widgetTitle,
   type SeriesRef,
   type SimulationResult,
-  type WidgetSpan,
   type WidgetSpec,
 } from "@ciutatis/economy";
 import { CorrelationBody, EventBody, HeatmapBody, RegressionBody, ScatterBody } from "./Analytics";
 import { BandsBar, BandsCaption, bandsPlot } from "./Bands";
-import { ChartScale, Sparkline, TimeChart, useChartScale, type PlotBand, type PlotEdge, type PlotEvent, type PlotFan, type PlotLine, type PlotNote, type PlotProjection, type PlotRule, type PlotSeries } from "./Chart";
+import { CARD_BUTTON, CardFrame, UnofficialBadge, titleFor } from "./Card";
+import { Sparkline, TimeChart, type PlotBand, type PlotEdge, type PlotEvent, type PlotFan, type PlotLine, type PlotNote, type PlotProjection, type PlotRule, type PlotSeries } from "./Chart";
 import { CompareBody, MaturitiesNotice, isCompared } from "./Compare";
 import { CommitInput, Legend, OwnRange, PeriodPills, type LegendItem } from "./Controls";
 import { FORECAST_KEY, ForecastBar, ForecastCaption, defaultForecast, forecastPeriod, forecastPlot, forecastZoom } from "./Forecast";
-import { InfoButton } from "./Info";
 import { AuctionsBody, MaturitiesBody, SankeyBody } from "./Money";
-import { CountUp, HighlightRing } from "./Motion";
+import { CountUp } from "./Motion";
+import { SHARED_COPY } from "./shared-copy";
 import {
   buildSeries,
   dayNumber,
   downloadText,
-  drawnRefs,
   formatDay,
   formatEdge,
   formatNumber,
   formatSigned,
   isoDay,
   refFrequency,
-  refUnofficial,
   seriesColor,
   seriesCsv,
   type BuiltSeries,
   type PanelContext,
   type UnitInfo,
 } from "./lib";
-
-const SPAN_CLASS: Record<WidgetSpan, string> = {
-  1: "col-span-1",
-  2: "col-span-2",
-  3: "col-span-2 @4xl:col-span-3",
-  4: "col-span-2 @4xl:col-span-4",
-};
 
 function useAsync<T>(run: () => Promise<T>, deps: unknown[]): { data: T | null; error: string } {
   const [state, setState] = useState<{ data: T | null; error: string }>({ data: null, error: "" });
@@ -84,45 +74,16 @@ function useAsync<T>(run: () => Promise<T>, deps: unknown[]): { data: T | null; 
   return state;
 }
 
-export function titleFor(widget: WidgetSpec, context: PanelContext): string {
-  const { t, index } = context;
-  if (widget.title) return widget.title;
-  if (widget.kind === "definitions") return `${t.kinds.definitions}: ${widget.group ? t.groups[widget.group] : ""}`;
-  if (widget.kind === "simulation") {
-    const kind = widget.simulation?.kind;
-    return kind === "fx-rebase" ? t.simRebase : kind === "reserve-purchases-off" ? t.simPurchases : t.simShock;
-  }
-  if (widget.series.length === 0) return t.kinds[widget.kind];
-  const names = widget.series.map((ref) => widgetTitle(index, { kind: widget.kind, series: [ref] }));
-  // A regression is named for what it explains: the first series, then what explains it.
-  if (widget.kind === "regression" && names.length >= 2) return names.length === 2 ? `${names[0]} ~ ${names[1]}` : `${names[0]} ~ ${names[1]} +${names.length - 2}`;
-  return names.length <= 2 ? names.join(" · ") : `${names[0]} +${names.length - 1}`;
-}
-
 // ── Card ───────────────────────────────────────────────────────────────────
 
-/** The title of a card and its buttons. On a card too narrow for both, the buttons go on a line of their own above the title. */
-function CardHeader({ heading, children }: { heading: ReactNode; children: ReactNode }) {
-  return (
-    <header className="flex flex-wrap-reverse items-end gap-x-1 px-2 pt-2">
-      <div className="flex min-w-0 flex-1 basis-40 items-start gap-1">{heading}</div>
-      <div className="ml-auto flex shrink-0 items-center gap-0.5">{children}</div>
-    </header>
-  );
-}
-
+/** The card of a panel that can be edited: `CardFrame` with the handle, the question to the chat and the menu. */
 export function WidgetCard({ widget, context, onEdit }: { widget: WidgetSpec; context: PanelContext; onEdit: (widget: WidgetSpec) => void }) {
   const { t, dispatch, state } = context;
   const sortable = useSortable({ id: widget.id });
   const [menu, setMenu] = useState(false);
   const [merging, setMerging] = useState(false);
-  const [table, setTable] = useState(false);
-  const [expanded, setExpanded] = useState(false);
-  const [body, scale] = useChartScale<HTMLDivElement>(expanded);
   const menuRef = useRef<HTMLDivElement>(null);
   const hasSeries = SERIES_KINDS.includes(widget.kind);
-  // The kinds that have a second reading as rows. With a comparison on, all but the chart have their figures in the card already.
-  const hasTable = widget.kind === "chart" || (!isCompared(widget, context.compare) && ["scatter", "regression", "event", "sankey"].includes(widget.kind));
 
   useEffect(() => {
     if (!menu) return;
@@ -140,15 +101,6 @@ export function WidgetCard({ widget, context, onEdit }: { widget: WidgetSpec; co
     };
   }, [menu]);
 
-  useEffect(() => {
-    if (!expanded) return;
-    function close(event: KeyboardEvent) {
-      if (event.key === "Escape") setExpanded(false);
-    }
-    document.addEventListener("keydown", close);
-    return () => document.removeEventListener("keydown", close);
-  }, [expanded]);
-
   const targets = state.widgets.filter((item) => item.id !== widget.id && SERIES_KINDS.includes(item.kind));
   const act = (run: () => void) => () => {
     run();
@@ -157,13 +109,15 @@ export function WidgetCard({ widget, context, onEdit }: { widget: WidgetSpec; co
   };
   const itemClass =
     "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-[var(--ink)] hover:bg-[var(--panel-strong)] focus:outline-none focus-visible:bg-[var(--panel-strong)]";
-  const iconClass =
-    "grid h-6 w-6 shrink-0 place-items-center rounded text-[var(--muted)] transition-colors hover:bg-[var(--panel-strong)] hover:text-[var(--ink)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]";
   const title = titleFor(widget, context);
   const asking = context.askingId === widget.id;
-  const heading = (
-    <>
-      {expanded ? null : (
+
+  return (
+    <CardFrame
+      widget={widget}
+      context={context}
+      move={{ setNodeRef: sortable.setNodeRef, style: { transform: CSS.Transform.toString(sortable.transform), transition: sortable.transition }, dragging: sortable.isDragging }}
+      handle={
         <button
           type="button"
           className="mt-0.5 grid h-6 w-5 shrink-0 cursor-grab touch-none place-items-center rounded text-[var(--muted)] hover:bg-[var(--panel-strong)] hover:text-[var(--ink)] active:cursor-grabbing"
@@ -174,32 +128,9 @@ export function WidgetCard({ widget, context, onEdit }: { widget: WidgetSpec; co
         >
           <GripVertical className="h-3.5 w-3.5" />
         </button>
-      )}
-      <h3 className={`min-w-0 flex-1 font-serif leading-snug text-[var(--ink)] ${expanded ? "pl-1 text-xl" : "py-0.5 text-[15px]"}`} title={title}>
-        <span className="line-clamp-2">{title}</span>
-        {drawnRefs(widget).some((item) => refUnofficial(context.index, item)) ? <UnofficialBadge context={context} /> : null}
-      </h3>
-    </>
-  );
-
-  return (
-    <article
-      ref={sortable.setNodeRef}
-      id={`economy-widget-${widget.id}`}
-      data-widget-id={widget.id}
-      style={expanded ? undefined : { transform: CSS.Transform.toString(sortable.transform), transition: sortable.transition }}
-      className={
-        expanded
-          ? "fixed inset-2 z-40 flex min-w-0 flex-col overflow-y-auto rounded-md border border-[var(--border-strong)] bg-[var(--panel)] shadow-2xl sm:inset-6"
-          : `${SPAN_CLASS[widget.span]} relative flex min-w-0 flex-col rounded-md border ${asking ? "border-[var(--accent)]" : "border-[var(--border)]"} bg-[var(--panel)] shadow-[0_1px_2px_rgba(28,25,23,0.04)] transition-colors ${
-              sortable.isDragging ? "z-20 opacity-80 shadow-lg" : ""
-            }`
       }
-    >
-      {!expanded && context.highlightId === widget.id ? <HighlightRing tick={context.highlightTick ?? 0} /> : null}
-      <CardHeader heading={heading}>
-        <InfoButton widget={widget} title={title} context={context} className={iconClass} />
-        {context.onAskAbout ? (
+      before={({ setExpanded }) =>
+        context.onAskAbout ? (
           <button
             type="button"
             onClick={() => {
@@ -217,36 +148,14 @@ export function WidgetCard({ widget, context, onEdit }: { widget: WidgetSpec; co
             <Sparkles className="h-3.5 w-3.5" />
             {t.info.askShort}
           </button>
-        ) : null}
-        {hasTable ? (
-          <button
-            type="button"
-            onClick={() => setTable((value) => !value)}
-            className={iconClass}
-            aria-label={table ? t.showChart : t.showTable}
-            title={table ? t.showChart : t.showTable}
-            aria-pressed={table}
-          >
-            {table ? <ChartLine className="h-3.5 w-3.5" /> : <Table2 className="h-3.5 w-3.5" />}
-          </button>
-        ) : null}
-        {widget.kind === "stat" ? null : (
-          <button
-            type="button"
-            onClick={() => setExpanded((value) => !value)}
-            className={iconClass}
-            aria-label={expanded ? t.collapse : t.expand}
-            title={expanded ? t.collapse : t.expand}
-            aria-pressed={expanded}
-          >
-            {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-          </button>
-        )}
+        ) : null
+      }
+      after={({ setTable }) => (
         <div ref={menuRef} className="shrink-0">
           <button
             type="button"
             onClick={() => setMenu((value) => !value)}
-            className={iconClass}
+            className={CARD_BUTTON}
             aria-label={t.menu}
             aria-haspopup="menu"
             aria-expanded={menu}
@@ -358,15 +267,10 @@ export function WidgetCard({ widget, context, onEdit }: { widget: WidgetSpec; co
             </div>
           ) : null}
         </div>
-      </CardHeader>
-      <div className="min-w-0 flex-1 px-3 pb-3 pt-1">
-        <div ref={body}>
-          <ChartScale value={scale}>
-            <WidgetBody widget={widget} context={context} table={table} tall={expanded} />
-          </ChartScale>
-        </div>
-      </div>
-    </article>
+      )}
+    >
+      {({ table, expanded }) => <WidgetBody widget={widget} context={context} table={table} tall={expanded} />}
+    </CardFrame>
   );
 }
 
@@ -376,18 +280,21 @@ export function WidgetBody({
   widget,
   context,
   table = false,
-  readOnly = false,
+  preview = false,
   tall = false,
 }: {
   widget: WidgetSpec;
   context: PanelContext;
   table?: boolean;
-  readOnly?: boolean;
+  /** The preview of the builder: the widget being made, without the controls that change it. */
+  preview?: boolean;
   /** The card fills the screen, so a chart can take more height. */
   tall?: boolean;
 }) {
-  // The preview of the builder shows the widget being made. Compared, it would leave out the bands and the forecast that are being chosen.
-  if (!readOnly && isCompared(widget, context.compare)) return <CompareBody widget={widget} context={context} table={table} />;
+  // Compared, the preview would leave out the bands and the forecast that are being chosen.
+  if (!preview && isCompared(widget, context.compare)) return <CompareBody widget={widget} context={context} table={table} />;
+  // Nobody edits a published panel either, but its comparison is part of what was published.
+  const readOnly = preview || context.published === true;
   switch (widget.kind) {
     case "chart":
       return table ? <TableBody widget={widget} context={context} readOnly={readOnly} /> : <ChartBody widget={widget} context={context} tall={tall} readOnly={readOnly} />;
@@ -459,18 +366,6 @@ function Empty({ built, context }: { built: BuiltSeries[]; context: PanelContext
         {bounds ? <span className="mt-1 block text-[var(--muted)]">{t.noDataHint(formatDay(bounds.from, locale, frequency), formatDay(bounds.to, locale, frequency))}</span> : null}
       </p>
     </div>
-  );
-}
-
-/** The mark a number carries when no public body publishes it, or, with its own words, when it may not be republished. */
-function UnofficialBadge({ context, label, note }: { context: PanelContext; label?: string; note?: string }) {
-  return (
-    <span
-      className="mt-1 block w-fit rounded-sm border border-[var(--border-strong)] px-1 py-0.5 font-sans text-[10px] font-normal uppercase leading-none tracking-wide text-[var(--muted-strong)]"
-      title={note ?? context.t.unofficialNote}
-    >
-      {label ?? context.t.unofficial}
-    </span>
   );
 }
 
@@ -1053,7 +948,8 @@ function DefinitionsBody({ widget, context, readOnly }: { widget: WidgetSpec; co
                       ) : null}
                     </>
                   ) : (
-                    <span className="text-[var(--muted)]">—</span>
+                    // A published panel leaves out the series that cannot be spread. The panel itself does have this number.
+                    <span className="whitespace-normal text-[var(--muted)]">{context.published && item.seriesId && !meta ? SHARED_COPY[locale].notInPhoto : "—"}</span>
                   )}
                 </td>
               </tr>
