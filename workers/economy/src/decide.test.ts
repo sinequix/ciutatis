@@ -73,6 +73,15 @@ describe("decide route", () => {
     assert.equal(calls.length, 0);
   });
 
+  it("offers the model every kind of widget the panel can add", async () => {
+    const calls: Asked[] = [];
+    const app = createEconomyApp(new MemoryStore(), { ...base, ECONOMY_DECIDE_ENABLED: "true", AI: fakeModel(calls) });
+    const response = await post(app, JSON.stringify({ message: "agregá el puente de reservas" }), "203.0.113.31");
+    assert.equal(response.status, 200);
+    const offered = calls.flatMap((call) => Object.keys(call.input.questions?.kind?.criteria ?? {}));
+    for (const kind of ["regression", "bridge", "flows", "definitions", "simulation", "sources"]) assert.ok(offered.includes(kind), kind);
+  });
+
   it("asks the worker's own questions and returns only what it asked", async () => {
     const calls: Asked[] = [];
     const app = createEconomyApp(new MemoryStore(), { ...base, ECONOMY_DECIDE_ENABLED: "true", AI: fakeModel(calls) });

@@ -1,0 +1,315 @@
+import {
+  PRESET_IDS,
+  SHARE_KEY,
+  applyActions,
+  compareOf,
+  openDashboard,
+  presetWidgets,
+  type DashboardAction,
+  type DashboardState,
+  type PresetId,
+  type WidgetSpec,
+} from "@ciutatis/economy";
+import type { Locale } from "../../lib/routes";
+import { clampIso } from "./lib";
+
+/**
+ * Which view the panel is on, its undo history and its address. Everything
+ * here is a pure function: the dashboard component calls them and does the
+ * reading and writing of the address and of the storage.
+ */
+
+type Range = { from: string; to: string };
+
+// ── The address ────────────────────────────────────────────────────────────
+
+const PARAM: Record<Locale, string> = { es: "vista", en: "view" };
+
+/** Typed by preset, so a preset without a slug does not compile. English takes the preset's own id. */
+const SLUG_ES: Record<PresetId, string> = {
+  overview: "panorama",
+  reserves: "reservas",
+  fx: "dolar",
+  prices: "precios",
+  money: "dinero",
+  fiscal: "fiscal",
+  activity: "actividad",
+  external: "externo",
+  social: "empleo",
+  debt: "deuda",
+  markets: "mercados",
+  analysis: "cruces",
+  forecasts: "pronosticos",
+};
+
+/** The view an address names. Either parameter and either language's slug is read, so a link works on both pages. */
+export function readView(search: string): PresetId | null {
+  const params = new URLSearchParams(search);
+  const slug = (params.get(PARAM.es) ?? params.get(PARAM.en))?.trim().toLowerCase();
+  if (!slug) return null;
+  return PRESET_IDS.find((id) => id === slug || SLUG_ES[id] === slug) ?? null;
+}
+
+/** The query of an address on this view. Any other parameter stays as it was. */
+export function viewSearch(search: string, view: PresetId | null, locale: Locale): string {
+  const params = new URLSearchParams(search);
+  params.delete(PARAM.es);
+  params.delete(PARAM.en);
+  if (view) params.set(PARAM[locale], locale === "es" ? SLUG_ES[view] : view);
+  const text = params.toString();
+  return text ? `?${text}` : "";
+}
+
+export function hasSharedPanel(hash: string): boolean {
+  return hash.replace(/^#/, "").startsWith(SHARE_KEY);
+}
+
+// ── What a view holds ──────────────────────────────────────────────────────
+
+export interface PanelRules {
+  known: (id: string) => boolean;
+  /** What the snapshot covers. */
+  limits: Range;
+  /** The view whose widgets are exactly these, in this order. */
+  viewOf: (widgets: WidgetSpec[]) => PresetId | null;
+  widgetsOf: (view: PresetId) => WidgetSpec[];
+}
+
+/** Two panels with the same widgets in the same order are the same panel, whatever ids the widgets have. */
+function widgetsKey(widgets: WidgetSpec[]): string {
+  return JSON.stringify(widgets.map((widget) => ({ ...widget, id: "" })));
+}
+
+export function panelRules(known: (id: string) => boolean, limits: Range): PanelRules {
+  const empty: DashboardState = { version: 1, range: limits, compare: null, widgets: [] };
+  const widgets = new Map<PresetId, WidgetSpec[]>();
+  const byKey = new Map<string, PresetId>();
+  for (const view of PRESET_IDS) {
+    // Through the reducer, so a series the snapshot does not have is dropped here as it is on the panel.
+    const list = applyActions(empty, [{ type: "replaceWidgets", widgets: presetWidgets(view) }], known).widgets;
+    widgets.set(view, list);
+    if (list.length > 0) byKey.set(widgetsKey(list), view);
+  }
+  return {
+    known,
+    limits,
+    viewOf: (list) => byKey.get(widgetsKey(list)) ?? null,
+    widgetsOf: (view) => widgets.get(view) ?? [],
+  };
+}
+
+/** Keeps every date inside what the snapshot covers. */
+function withinLimits(state: DashboardState, limits: Range): DashboardState {
+  const from = clampIso(state.range.from, limits.from, limits.to);
+  const to = clampIso(state.range.to, limits.from, limits.to);
+  const points = state.compare ? [state.compare.a, state.compare.b, ...(state.compare.more ?? [])] : [];
+  const kept = points.map((date) => clampIso(date, limits.from, limits.to));
+  const moved = kept.some((date, position) => date !== points[position]);
+  if (from === state.range.from && to === state.range.to && !moved) return state;
+  // Two points past the same end land on the same day: they are one point then.
+  return { ...state, range: { from, to }, compare: moved ? compareOf(kept) : state.compare };
+}
+
+// ── History ────────────────────────────────────────────────────────────────
+
+/**
+ * A number per widget, given when the widget comes to the panel. Widget ids
+ * are used again ("w11" is removed, the next one added is "w11", and every
+ * view starts at "w1"), so an id alone cannot tell whether a widget the chat
+ * drew ten messages ago is the one on the panel now.
+ */
+export type Serials = Readonly<Record<string, number>>;
+
+export interface PanelEntry {
+  state: DashboardState;
+  /** The view the panel started from. Null for a panel that is no view: an emptied one, or one the chat built whole. */
+  view: PresetId | null;
+  serials: Serials;
+}
+
+export interface PanelHistory {
+  past: PanelEntry[];
+  present: PanelEntry;
+  future: PanelEntry[];
+  nextSerial: number;
+}
+
+export type PanelHistoryAction =
+  /** Puts a whole panel on the page. It starts the history again, unless it is one more step of it (`step`). */
+  | { type: "init"; state: DashboardState; view: PresetId | null; step?: boolean; rules: PanelRules }
+  | { type: "apply"; actions: DashboardAction[]; rules: PanelRules }
+  /** Goes to a view: as the reader left it in this visit, or as it is published when `clean`. */
+  | { type: "view"; view: PresetId | null; clean?: boolean; rules: PanelRules }
+  | { type: "undo" }
+  | { type: "redo" };
+
+const MAX_HISTORY = 60;
+
+/** Widgets that stay keep their number and the others get a new one. */
+function numbered(widgets: WidgetSpec[], next: number, stays: (widget: WidgetSpec) => number | undefined): { serials: Serials; next: number } {
+  const serials: Record<string, number> = {};
+  let serial = next;
+  for (const widget of widgets) serials[widget.id] = stays(widget) ?? serial++;
+  return { serials, next: serial };
+}
+
+function pushed(history: PanelHistory, present: PanelEntry, nextSerial: number): PanelHistory {
+  return { past: [...history.past, history.present].slice(-MAX_HISTORY), present, future: [], nextSerial };
+}
+
+/** The panel of a view as the reader last had it in this visit. */
+function lastOf(history: PanelHistory, view: PresetId | null): PanelEntry | null {
+  for (let i = history.past.length - 1; i >= 0; i -= 1) {
+    const entry = history.past[i];
+    if (entry?.view === view) return entry;
+  }
+  return history.future.find((entry) => entry.view === view) ?? null;
+}
+
+function applied(history: PanelHistory, actions: DashboardAction[], rules: PanelRules): PanelHistory {
+  let entry = history.present;
+  let next = history.nextSerial;
+  for (const action of actions) {
+    const state = applyActions(entry.state, [action], rules.known);
+    if (state === entry.state) continue;
+    // Going back to a panel of this visit brings its view and its numbers back too.
+    const source = action.type === "load" ? [...history.past, history.present, ...history.future].find((item) => item.state === action.state) : undefined;
+    if (source) {
+      entry = source;
+      continue;
+    }
+    if (state.widgets === entry.state.widgets) {
+      entry = { ...entry, state };
+      continue;
+    }
+    const whole = action.type === "replaceWidgets" || action.type === "load";
+    const before = entry.serials;
+    const given = numbered(state.widgets, next, (widget) => (whole ? undefined : before[widget.id]));
+    next = given.next;
+    // A panel changed by hand still belongs to its view. An empty one, or one put together whole, belongs to none.
+    const kept = whole || state.widgets.length === 0 ? null : entry.view;
+    entry = { state, view: rules.viewOf(state.widgets) ?? kept, serials: given.serials };
+  }
+  const state = withinLimits(entry.state, rules.limits);
+  if (state !== entry.state) entry = { ...entry, state };
+  return entry === history.present || state === history.present.state ? history : pushed(history, entry, next);
+}
+
+function opened(history: PanelHistory, view: PresetId | null, clean: boolean, rules: PanelRules): PanelHistory {
+  const { present } = history;
+  if (present.view === view && !clean) return history;
+  const left = clean ? null : lastOf(history, view);
+  // The range and the comparison are the panel's, not the view's: they stay as they are.
+  if (left) return pushed(history, { state: { ...present.state, widgets: left.state.widgets }, view, serials: left.serials }, history.nextSerial);
+  if (!view || rules.viewOf(present.state.widgets) === view) return history;
+  const widgets = rules.widgetsOf(view);
+  const now = new Map(present.view === view ? present.state.widgets.map((widget) => [widget.id, JSON.stringify(widget)]) : []);
+  const given = numbered(widgets, history.nextSerial, (widget) => (now.get(widget.id) === JSON.stringify(widget) ? present.serials[widget.id] : undefined));
+  return pushed(history, { state: { ...present.state, widgets }, view, serials: given.serials }, given.next);
+}
+
+export function panelHistoryReducer(history: PanelHistory | null, action: PanelHistoryAction): PanelHistory | null {
+  if (action.type === "init") {
+    const state = withinLimits(action.state, action.rules.limits);
+    // The count goes on, so a widget the chat drew before does not match one of the new panel.
+    const given = numbered(state.widgets, history?.nextSerial ?? 1, () => undefined);
+    const present: PanelEntry = { state, view: action.view, serials: given.serials };
+    return action.step && history ? pushed(history, present, given.next) : { past: [], present, future: [], nextSerial: given.next };
+  }
+  if (!history) return history;
+  if (action.type === "apply") return applied(history, action.actions, action.rules);
+  if (action.type === "view") return opened(history, action.view, action.clean === true, action.rules);
+  if (action.type === "undo") {
+    const previous = history.past[history.past.length - 1];
+    if (!previous) return history;
+    return { ...history, past: history.past.slice(0, -1), present: previous, future: [history.present, ...history.future] };
+  }
+  const [next, ...rest] = history.future;
+  if (!next) return history;
+  return { ...history, past: [...history.past, history.present], present: next, future: rest };
+}
+
+/** The reader changed the widgets of the view the panel is on. */
+export function isModified(entry: PanelEntry, rules: PanelRules): boolean {
+  return entry.view != null && rules.viewOf(entry.state.widgets) !== entry.view;
+}
+
+// ── Opening the page ───────────────────────────────────────────────────────
+
+/** What goes to the storage: the panel, with the view it is on beside it. A reader of the panel alone ignores the view. */
+export function storedPanel(entry: PanelEntry): string {
+  return JSON.stringify({ ...entry.state, view: entry.view });
+}
+
+function storedView(stored: string | null): PresetId | null {
+  try {
+    const value = stored ? (JSON.parse(stored) as { view?: unknown } | null)?.view : null;
+    return PRESET_IDS.find((id) => id === value) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export interface KeptPanel {
+  state: DashboardState;
+  view: PresetId | null;
+  /** What opened in its place: a panel from a link, or the view the address names. */
+  over: "panel" | "view";
+  /** The view that opened with it. The reader can go on to another one before they choose. */
+  opened: PresetId | null;
+}
+
+/**
+ * What is on screen in place of the reader's own panel, for the notice that offers it back: the shared panel while the
+ * page is still on it, or the view the reader is on now. Null for a panel that is neither.
+ */
+export function shownInstead(kept: KeptPanel, view: PresetId | null): "panel" | PresetId | null {
+  return kept.over === "panel" && kept.opened === view ? "panel" : view;
+}
+
+export interface OpenedPanel {
+  state: DashboardState;
+  view: PresetId | null;
+  /** The reader's own panel, when the address shows another one over it. */
+  kept: KeptPanel | null;
+}
+
+/**
+ * What the page opens with. In this order:
+ * 1. A shared panel (`#panel=`) wins. `?vista=` beside it only says which view it started from.
+ * 2. A view in the address. The saved panel opens when it is that same view, with the reader's changes. When it is
+ *    another one with changes, the named view opens over it and the reader chooses; without changes there is nothing to lose.
+ * 3. The saved panel.
+ * 4. The overview.
+ */
+export function openPanel(
+  input: { search: string; hash: string; stored: string | null },
+  rules: PanelRules,
+  fallback: DashboardState,
+): OpenedPanel {
+  const { state, fromLink, kept } = openDashboard({ hash: input.hash, stored: input.stored }, rules.known);
+  const named = readView(input.search);
+  const saved = storedView(input.stored);
+
+  if (state && fromLink) {
+    const view = rules.viewOf(state.widgets) ?? (state.widgets.length > 0 ? named : null);
+    return {
+      state,
+      view,
+      kept: kept ? { state: kept, view: rules.viewOf(kept.widgets) ?? saved, over: "panel", opened: view } : null,
+    };
+  }
+  if (!state) {
+    const view = named ?? "overview";
+    return { state: { ...fallback, widgets: rules.widgetsOf(view) }, view, kept: null };
+  }
+  const exact = rules.viewOf(state.widgets);
+  const view = exact ?? saved;
+  if (!named || named === view) return { state, view, kept: null };
+  const nothingToLose = exact != null || state.widgets.length === 0;
+  return {
+    state: { ...state, widgets: rules.widgetsOf(named) },
+    view: named,
+    kept: nothingToLose ? null : { state, view, over: "view", opened: named },
+  };
+}

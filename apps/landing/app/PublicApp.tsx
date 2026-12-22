@@ -51,8 +51,16 @@ import {
 } from "../lib/public-search";
 import { lookupOsmBoundary, markersFromRegionResults, regionResultMarkerId } from "../lib/geo";
 import CivicMap from "./components/CivicMap";
+import { ECONOMY_SHELL } from "./economy/shell";
 
 const EconomyDashboard = dynamic(() => import("./economy/EconomyDashboard"));
+
+/** The site's container. The economy panel has a wider one, and the header and the footer take it there. */
+const SITE_SHELL = "mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-12";
+
+function shellFor(route: PublicRoute): string {
+  return route === "economy" ? ECONOMY_SHELL : SITE_SHELL;
+}
 
 const adminShellUrl = process.env.NEXT_PUBLIC_ADMIN_SHELL_URL ?? "https://admin.ciutatis.com";
 
@@ -760,7 +768,7 @@ export default function PublicApp({ initialRouteState }: { initialRouteState: Ro
         {route === "argentina" ? <GeoRegionRouter locale={locale} pathPrefix="/ar" /> : null}
         {route === "economy" ? <EconomyDashboard locale={locale} /> : null}
       </main>
-      <SiteFooter locale={locale} />
+      <SiteFooter locale={locale} route={route} />
     </div>
   );
 }
@@ -791,7 +799,7 @@ function Header({ locale, route, alternatePath }: { locale: Locale; route: Publi
 
   return (
     <header className="sticky top-0 z-40 border-b border-[var(--border)] bg-[var(--page)]/95 backdrop-blur-sm">
-      <div className="mx-auto flex w-full max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:px-12 lg:py-4">
+      <div className={`${shellFor(route)} flex items-center justify-between gap-4 py-3 lg:py-4`}>
         <a href={routePath(locale, "home")} className="flex shrink-0 items-center gap-2.5 text-sm uppercase tracking-[0.2em] text-[var(--ink)] font-serif">
           <Landmark className="h-5 w-5 text-[var(--accent)]" />
           <span className="font-semibold">Ciutatis</span>
@@ -847,7 +855,7 @@ function Header({ locale, route, alternatePath }: { locale: Locale; route: Publi
 
       {mobileOpen ? (
         <div id="mobile-nav" className="border-t border-[var(--border)] bg-[var(--page)] md:hidden">
-          <div className="mx-auto flex max-w-7xl flex-col gap-4 px-4 py-4 sm:px-6">
+          <div className={`${shellFor(route)} flex flex-col gap-4 py-4`}>
             {NAV_GROUPS.map((group) => (
               <div key={group.id} className="space-y-2">
                 <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--accent)]">{t.nav[group.labelKey]}</p>
@@ -947,7 +955,7 @@ function NavDropdown({
   );
 }
 
-function SiteFooter({ locale }: { locale: Locale }) {
+function SiteFooter({ locale, route }: { locale: Locale; route: PublicRoute }) {
   const t = copy[locale];
   const core: Array<Exclude<PublicRoute, "region" | "home" | "account">> = [
     "govops",
@@ -960,7 +968,7 @@ function SiteFooter({ locale }: { locale: Locale }) {
   ];
   return (
     <footer className="w-full border-t border-[var(--border)]">
-      <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 px-4 py-10 sm:px-6 lg:px-12">
+      <div className={`${shellFor(route)} flex flex-col gap-6 py-10`}>
         <nav className="flex flex-wrap items-center justify-center gap-x-6 gap-y-3 text-sm text-[var(--muted-strong)]" aria-label="Footer">
           {core.map((r) => (
             <a key={r} href={routePath(locale, r)} className="transition-colors hover:text-[var(--ink)]">

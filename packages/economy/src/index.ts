@@ -93,6 +93,8 @@ export {
 export type { AccountKind, DecisionAnswers, DecisionKind, DecisionRequest, DecisionSeries, ShapeAnswers, StepStart } from "./decision.js";
 export { assistWithModel, messageSteps, stepStarts } from "./assistant.js";
 export type { GuideModel, MessageReading } from "./assistant.js";
+export { FORECAST_MODELS, MIN_HISTORY, MIN_SEASONS, SEASON, forecastSeries } from "./forecast.js";
+export type { ForecastFailure, ForecastModel, ForecastOptions, ForecastResult, ForecastScore, ForecastWarning } from "./forecast.js";
 export { EVENT_CATEGORIES, POLICY_EVENTS, eventById } from "./events.js";
 export type { EventCategory, PolicyEvent } from "./events.js";
 export { CIRCUIT_ORDER, FLOW_SPECS, buildFlow, flowSeriesIds, layoutCircuit, layoutFlow, traceFlow } from "./flows.js";
@@ -111,11 +113,20 @@ export type {
 } from "./flows.js";
 export {
   AUCTION_VIEWS,
+  BAND_LEVELS,
+  BAND_MODES,
+  BAND_WINDOW,
   COMBINE_OPS,
   FLOW_IDS,
+  FORECAST_METHODS,
+  LINE_STYLES,
   MARKS,
   MAX_ANCHORS,
+  MAX_COMPARE_POINTS,
+  MAX_FORECAST,
   MAX_LAG,
+  MAX_LAYERS,
+  MAX_NOTE_CHARS,
   MAX_PROJECTION,
   MAX_REGRESSORS,
   MAX_SHARE_CHARS,
@@ -129,7 +140,10 @@ export {
   SHARE_KEY,
   TRANSFORMS,
   WIDGET_KINDS,
+  WIDGET_PERIODS,
   applyActions,
+  compareOf,
+  comparePoints,
   dashboardFromUnknown,
   isAnchor,
   normalizeWidget,
@@ -139,13 +153,20 @@ export {
   seriesRefIds,
   seriesRefKey,
   shareFragment,
+  widgetRange,
 } from "./dashboard.js";
 export type {
   AuctionView,
+  BandsSpec,
+  ChartLayer,
   CombineOp,
+  CompareSpec,
   DashboardAction,
   DashboardState,
   FlowId,
+  ForecastMethod,
+  ForecastSpec,
+  LineStyle,
   Mark,
   OpenedDashboard,
   PresetId,
@@ -154,9 +175,23 @@ export type {
   Transform,
   WidgetDraft,
   WidgetKind,
+  WidgetPeriod,
   WidgetSpan,
   WidgetSpec,
 } from "./dashboard.js";
+export {
+  changeBetween,
+  changeKind,
+  changesOf,
+  compareColumn,
+  compareFlow,
+  compareStretches,
+  cutStretch,
+  keepComparePoints,
+  nextComparePoint,
+  placeComparePoint,
+} from "./compare.js";
+export type { ChangeKind, CompareChange, CompareOptions, CompareReading, CompareStretch, ComparedSeries, FlowAmount, FlowRow, FlowSide, KeptPoint } from "./compare.js";
 export {
   fxShockOnPesoStock,
   purchaseVersusStock,
@@ -173,12 +208,16 @@ export { IndexedStore, SeriesIndex, assertPacked, carrySeries, dayNumber, isoDay
 export type { SeriesColumn } from "./pack.js";
 export { parseArgentinaDatos, parseBcraDetail, parseBcraFx, parseBondCsv, parseDatosGobAr, parseImfGrowth, parseWorldBank, parseWorldBankGrowth } from "./parse.js";
 export { MemoryStore, classifyObservation, loadSnapshot } from "./store.js";
+export { defaultPairForm, pairOf, pairRef, sigmaBands } from "./bands.js";
+export type { PairForm, SigmaBands, SigmaLevel } from "./bands.js";
 export {
   combineColumns,
   combineLag,
+  combineSameDay,
   decimate,
   gapLimit,
   indexAtOrBefore,
+  sharedDays,
   sliceColumn,
   transformColumn,
   valueAt,

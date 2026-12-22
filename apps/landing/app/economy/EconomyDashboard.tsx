@@ -1,19 +1,16 @@
 "use client";
 
-import { useCallback, useDeferredValue, useEffect, useMemo, useReducer, useState, type CSSProperties } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, rectSortingStrategy, sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { Check, Link2, MessageSquareText, Plus, Redo2, RotateCcw, Undo2 } from "lucide-react";
 import {
   IndexedStore,
-  PRESET_IDS,
   SeriesIndex,
-  SHARE_KEY,
-  applyActions,
+  compareOf,
   isoDay,
-  openDashboard,
-  presetWidgets,
   shareFragment,
+  type CompareSpec,
   type DashboardAction,
   type DashboardState,
   type PackedSnapshot,
@@ -25,14 +22,17 @@ import type { Locale } from "../../lib/routes";
 import { Builder } from "./Builder";
 import { ChatPanel } from "./Chat";
 import { Timeline } from "./Timeline";
+import { TimelineBar } from "./TimelineBar";
+import { ViewsBar } from "./ViewsBar";
 import { WidgetCard } from "./Widgets";
 import { COPY, clampIso, formatDay, dayNumber, type PanelContext } from "./lib";
+import { ECONOMY_SHELL, FOCUS_RING, revealCard } from "./shell";
+import { SHELL_COPY } from "./shell-copy";
+import { hasSharedPanel, isModified, openPanel, panelHistoryReducer, panelRules, readView, shownInstead, storedPanel, viewSearch, type KeptPanel, type PanelRules } from "./views";
 
 type Range = { from: string; to: string };
-type Compare = { a: string; b: string };
 
 const STORAGE_KEY = "ciutatis.economy.panel.v1";
-const MAX_HISTORY = 60;
 
 interface Loaded {
   index: SeriesIndex;
@@ -41,49 +41,24 @@ interface Loaded {
   today: string;
   extent: Range;
   points: number;
+  rules: PanelRules;
 }
 
-interface History {
-  past: DashboardState[];
-  present: DashboardState;
-  future: DashboardState[];
+/** Where the chat stops being a drawer and is a column beside the grid: Tailwind's `lg`. */
+const DOCKED = "(min-width: 64rem)";
+
+function onDocked(changed: () => void): () => void {
+  const query = window.matchMedia(DOCKED);
+  query.addEventListener("change", changed);
+  return () => query.removeEventListener("change", changed);
 }
 
-type HistoryAction =
-  | { type: "init"; state: DashboardState }
-  | { type: "apply"; actions: DashboardAction[]; known: (id: string) => boolean; limits: Range }
-  | { type: "undo" }
-  | { type: "redo" };
-
-/** Keeps every date inside what the snapshot covers. */
-function withinLimits(state: DashboardState, limits: Range): DashboardState {
-  const from = clampIso(state.range.from, limits.from, limits.to);
-  const to = clampIso(state.range.to, limits.from, limits.to);
-  const compare = state.compare
-    ? { a: clampIso(state.compare.a, limits.from, limits.to), b: clampIso(state.compare.b, limits.from, limits.to) }
-    : null;
-  const same =
-    from === state.range.from && to === state.range.to && compare?.a === state.compare?.a && compare?.b === state.compare?.b;
-  return same ? state : { ...state, range: { from, to }, compare };
-}
-
-function historyReducer(history: History | null, action: HistoryAction): History | null {
-  if (action.type === "init") return { past: [], present: action.state, future: [] };
-  if (!history) return history;
-  if (action.type === "apply") {
-    const next = withinLimits(applyActions(history.present, action.actions, action.known), action.limits);
-    if (next === history.present) return history;
-    return { past: [...history.past, history.present].slice(-MAX_HISTORY), present: next, future: [] };
-  }
-  if (action.type === "undo") {
-    const previous = history.past[history.past.length - 1];
-    if (!previous) return history;
-    return { past: history.past.slice(0, -1), present: previous, future: [history.present, ...history.future] };
-  }
-  const [next, ...rest] = history.future;
-  if (!next) return history;
-  return { past: [...history.past, history.present], present: next, future: rest };
-}
+/** Free under the docked chat, for the site's floating button at the bottom right. */
+const DOCK_GAP = 64;
+/** The docked chat is never shorter than this, on any window. */
+const DOCK_MIN = 256;
+/** How long a card stays marked after a chat link: longer than the ring's own animation. */
+const HIGHLIGHT_MS = 3000;
 
 function shiftMonths(iso: string, months: number): string {
   const date = new Date(`${iso}T00:00:00Z`);
@@ -127,43 +102,49 @@ async function loadSnapshot(): Promise<unknown> {
 
 export default function EconomyDashboard({ locale }: { locale: Locale }) {
   const t = COPY[locale];
+  const s = SHELL_COPY[locale];
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
-  const [history, send] = useReducer(historyReducer, null);
-  const [preview, setPreview] = useState<{ range?: Range; compare?: Compare } | null>(null);
+  const [history, send] = useReducer(panelHistoryReducer, null);
+  const [preview, setPreview] = useState<{ range?: Range; compare?: CompareSpec } | null>(null);
   const [builder, setBuilder] = useState<{ widget: WidgetSpec | null } | null>(null);
   const [dockOpen, setDockOpen] = useState(true);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [copied, setCopied] = useState<"" | "ok" | "failed" | "tooLong">("");
-  // The reader's saved panel while a shared link shows another one. Nothing is saved until they choose.
-  const [kept, setKept] = useState<DashboardState | null>(null);
+  // The reader's saved panel while the address shows another one. Nothing is saved until they choose.
+  const [kept, setKept] = useState<KeptPanel | null>(null);
   const [headerHeight, setHeaderHeight] = useState(0);
-  const [timelineHeight, setTimelineHeight] = useState(0);
+  /** What the timeline's bar covers while the page is scrolled: its folded row, and nothing where it does not stick. */
+  const [barHeight, setBarHeight] = useState(0);
   // Set when the element is drawn: the panel renders a loading shell first, so a ref read on load would still be empty.
-  const [timelineEl, setTimelineEl] = useState<HTMLDivElement | null>(null);
-  // The docked chat is as tall as the room left under where it starts, so its text box is always on screen: before the
-  // page scrolls it starts below the title, and once it sticks, below the timeline.
-  const [dockEl, setDockEl] = useState<HTMLElement | null>(null);
-  const [dockHeight, setDockHeight] = useState<number | null>(null);
+  const [columnEl, setColumnEl] = useState<HTMLDivElement | null>(null);
+  const chat = useRef<HTMLElement>(null);
+  const chatButton = useRef<HTMLButtonElement>(null);
+  const dockButton = useRef<HTMLButtonElement>(null);
+  const docked = useSyncExternalStore(onDocked, () => window.matchMedia(DOCKED).matches, () => true);
+  // Below `lg` the chat is a drawer over the page. There it takes the keyboard while it is open.
+  const drawer = !docked && drawerOpen;
+  // The card a chat link points at. A new object for every click, so the same card is shown again.
+  const [reveal, setReveal] = useState<{ id: string; fromDrawer: boolean } | null>(null);
+  const [highlight, setHighlight] = useState<{ id: string; serial: number; tick: number } | null>(null);
+  /** The card the chat is asked about, with its number: another widget that takes the same id is not it. */
+  const [asked, setAsked] = useState<{ id: string; serial: number; tick: number } | null>(null);
+  /** Never starts again: the chat remembers the press it already answered, also after its card was let go. */
+  const askCount = useRef(0);
 
   // Load the snapshot in its own chunk, then the panel the reader last had.
   useEffect(() => {
     let cancelled = false;
     void loadSnapshot()
       .then((mod) => {
-        // A run that was cancelled must not read the link: reading it removes it from the address.
         if (cancelled) return;
         const packed = packedFile(mod);
         const index = new SeriesIndex(packed);
         const today = index.vintage;
         const first = index.extent()?.from;
         const extent = { from: first != null ? isoDay(first) : shiftMonths(today, -120), to: today };
-        const known = (id: string) => index.has(id);
-        const fallback = applyActions(
-          { version: 1, range: { from: clampIso(shiftMonths(today, -60), extent.from, today), to: today }, compare: null, widgets: [] },
-          [{ type: "replaceWidgets", widgets: presetWidgets("overview") }],
-          known,
-        );
+        const rules = panelRules((id) => index.has(id), extent);
+        const fallback: DashboardState = { version: 1, range: { from: clampIso(shiftMonths(today, -60), extent.from, today), to: today }, compare: null, widgets: [] };
         let stored: string | null = null;
         try {
           stored = window.localStorage.getItem(STORAGE_KEY);
@@ -171,13 +152,8 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
           // Storage can be blocked. A shared link still opens.
           stored = null;
         }
-        const hash = window.location.hash;
-        const opened = openDashboard({ hash, stored }, known);
-        if (hash.replace(/^#/, "").startsWith(SHARE_KEY)) {
-          // A shared link opens once, so a reload does not bring it back over the reader's choice.
-          window.history.replaceState(null, "", window.location.pathname + window.location.search);
-        }
-        setKept(opened.kept ? withinLimits(opened.kept, extent) : null);
+        const opened = openPanel({ search: window.location.search, hash: window.location.hash, stored }, rules, fallback);
+        setKept(opened.kept);
         setLoaded({
           index,
           store: new IndexedStore(index),
@@ -185,8 +161,9 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
           today,
           extent,
           points: packed.data.reduce((total, item) => total + item.t.length, 0),
+          rules,
         });
-        send({ type: "init", state: withinLimits(opened.state ?? fallback, extent) });
+        send({ type: "init", state: opened.state, view: opened.view, rules });
       })
       .catch(() => {
         if (!cancelled) setLoadFailed(true);
@@ -196,68 +173,256 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
     };
   }, []);
 
-  const present = history?.present ?? null;
+  const entry = history?.present ?? null;
+  const present = entry?.state ?? null;
+  const view = entry?.view ?? null;
+  const serials = entry?.serials;
+  const modified = loaded && entry ? isModified(entry, loaded.rules) : false;
 
   useEffect(() => {
-    // A panel that came from a link does not replace the saved one until the reader keeps it.
-    if (!present || kept) return;
+    // A panel that came from the address does not replace the saved one until the reader keeps it.
+    if (!entry || kept) return;
     const timer = window.setTimeout(() => {
       try {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(present));
+        window.localStorage.setItem(STORAGE_KEY, storedPanel(entry));
       } catch {
         // Storage can be full or blocked. The panel still works for this visit.
       }
     }, 300);
     return () => window.clearTimeout(timer);
-  }, [present, kept]);
+  }, [entry, kept]);
+
+  // ── The address ──────────────────────────────────────────────────────────
+
+  /** Writes the view to the address and takes a shared panel out of it. Next copies its own keys into the entry when the state is null. */
+  const writeAddress = useCallback(
+    (to: PresetId | null, how: "push" | "replace") => {
+      const { pathname, search, hash } = window.location;
+      const url = `${pathname}${viewSearch(search, to, locale)}${hasSharedPanel(hash) ? "" : hash}`;
+      if (how === "push") window.history.pushState(null, "", url);
+      else window.history.replaceState(null, "", url);
+    },
+    [locale],
+  );
+
+  // The address follows the panel, whatever changed the view: a link of the row, the chat, undo. Each change is a step
+  // the browser can go back from. Going back changes the address first, and then there is nothing to write.
+  const addressed = useRef(false);
+  const undecided = kept?.over === "panel";
+  useEffect(() => {
+    if (!loaded) return;
+    if (!addressed.current) {
+      addressed.current = true;
+      // A shared panel the reader has not decided on stays in the address, so a reload shows it again.
+      if (!undecided) writeAddress(view, "replace");
+      return;
+    }
+    if (readView(window.location.search) !== view) writeAddress(view, "push");
+  }, [loaded, view, undecided, writeAddress]);
+
+  const openView = useCallback(
+    (to: PresetId | null) => {
+      if (!loaded) return;
+      // The reader's own panel, set aside when the page opened, is on this view: it is the one to show.
+      // They only changed view, so what they did on the one they leave stays in the history.
+      if (kept && to && kept.view === to) {
+        send({ type: "init", state: kept.state, view: kept.view, step: true, rules: loaded.rules });
+        setKept(null);
+      } else {
+        send({ type: "view", view: to, rules: loaded.rules });
+      }
+    },
+    [loaded, kept],
+  );
+
+  useEffect(() => {
+    const onPop = () => {
+      // A shared panel opens the way it does on arrival, with the reader's own one kept.
+      if (hasSharedPanel(window.location.hash)) window.location.reload();
+      else openView(readView(window.location.search));
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [openView]);
+
+  function resetView() {
+    if (loaded) send({ type: "view", view: view ?? "overview", clean: true, rules: loaded.rules });
+  }
+
+  function keepThisPanel() {
+    setKept(null);
+    writeAddress(view, "replace");
+  }
+
+  function backToOwnPanel() {
+    if (!kept || !loaded) return;
+    writeAddress(kept.view, "replace");
+    send({ type: "init", state: kept.state, view: kept.view, rules: loaded.rules });
+    setKept(null);
+  }
+
+  // ── The chat's place ─────────────────────────────────────────────────────
 
   // The timeline sticks under the site header, and the chat under both.
   useEffect(() => {
     const header = document.querySelector("header");
-    const timeline = timelineEl;
-    const update = () => {
-      setHeaderHeight(header ? Math.round(header.getBoundingClientRect().height) : 0);
-      setTimelineHeight(timeline ? Math.round(timeline.getBoundingClientRect().height) : 0);
-    };
+    if (!header) return;
+    const update = () => setHeaderHeight(Math.round(header.getBoundingClientRect().height));
     update();
     const observer = new ResizeObserver(update);
-    if (header) observer.observe(header);
-    if (timeline) observer.observe(timeline);
+    observer.observe(header);
     return () => observer.disconnect();
-  }, [timelineEl]);
+  }, []);
 
+  const chatTop = headerHeight + barHeight + 12;
+
+  // The docked chat fills what is free of its column: from where the column starts, or the sticky bars, to where the
+  // column or the window ends. So its text box is on screen before the page scrolls, while it scrolls and next to the
+  // footer. The column's own height does not depend on it, or the page would grow while it scrolls. The height goes
+  // straight to the element: a scroll must not draw the panel again.
   useEffect(() => {
-    const dock = dockEl;
-    if (!dock) return;
+    const node = chat.current;
+    if (!columnEl || !node || !docked || !dockOpen) return;
     let frame = 0;
-    const measure = () => {
+    const fit = () => {
       frame = 0;
-      // Clear of the site's floating buttons at the bottom right.
-      const room = Math.round(window.innerHeight - Math.max(dock.getBoundingClientRect().top, 0) - 64);
-      setDockHeight((before) => (before === room ? before : room));
+      const column = columnEl.getBoundingClientRect();
+      const free = Math.min(window.innerHeight - DOCK_GAP, column.bottom) - Math.max(chatTop, column.top);
+      node.style.setProperty("--dock-h", `${Math.max(DOCK_MIN, Math.round(free))}px`);
     };
     const later = () => {
-      if (!frame) frame = window.requestAnimationFrame(measure);
+      if (!frame) frame = window.requestAnimationFrame(fit);
     };
-    measure();
+    fit();
+    const observer = new ResizeObserver(later);
+    observer.observe(columnEl);
     window.addEventListener("scroll", later, { passive: true });
     window.addEventListener("resize", later);
     return () => {
+      observer.disconnect();
       window.removeEventListener("scroll", later);
       window.removeEventListener("resize", later);
       if (frame) window.cancelAnimationFrame(frame);
     };
-  }, [dockEl, dockOpen, headerHeight, timelineHeight]);
+  }, [columnEl, docked, dockOpen, chatTop]);
+
+  const returnFocus = useRef(false);
+  const closeDrawer = useCallback(() => {
+    returnFocus.current = true;
+    setDrawerOpen(false);
+  }, []);
+
+  // While the drawer is open the page behind it stays still, the keyboard stays inside and Escape closes it.
+  useEffect(() => {
+    const node = chat.current;
+    if (!drawer || !node) return;
+    const root = document.documentElement;
+    const overflow = root.style.overflow;
+    root.style.overflow = "hidden";
+    if (!node.contains(document.activeElement)) node.focus({ preventScroll: true });
+
+    // The on-screen keyboard covers part of the window without resizing it: the drawer takes the part that is seen.
+    const seen = window.visualViewport;
+    const fit = () => {
+      if (!seen || seen.scale !== 1) return;
+      node.style.setProperty("--drawer-top", `${Math.round(seen.offsetTop)}px`);
+      node.style.setProperty("--drawer-h", `${Math.round(seen.height)}px`);
+      // The site's floating button is behind the keyboard, so the room left for it is not needed.
+      node.style.setProperty("--drawer-gap", window.innerHeight - seen.height > 120 ? "0.5rem" : "5rem");
+    };
+    fit();
+    seen?.addEventListener("resize", fit);
+    seen?.addEventListener("scroll", fit);
+
+    // Before the page's own listeners, so Escape closes the drawer and not also an expanded card under it.
+    const onKey = (event: KeyboardEvent) => {
+      if (event.isComposing) return;
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        closeDrawer();
+      } else if (event.key === "Tab") {
+        const stops = [...node.querySelectorAll<HTMLElement>("button:not(:disabled), textarea, a[href], [tabindex='0']")];
+        const first = stops[0];
+        const last = stops[stops.length - 1];
+        const at = document.activeElement;
+        if (!first || !last) return;
+        if (event.shiftKey ? at === first || at === node || !node.contains(at) : at === last || !node.contains(at)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+        }
+      }
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      root.style.overflow = overflow;
+      seen?.removeEventListener("resize", fit);
+      seen?.removeEventListener("scroll", fit);
+      document.removeEventListener("keydown", onKey, true);
+    };
+  }, [drawer, closeDrawer]);
+
+  // Whoever closes the chat is left on the button that opens it again.
+  useEffect(() => {
+    if (!returnFocus.current) return;
+    returnFocus.current = false;
+    (docked ? dockButton : chatButton).current?.focus({ preventScroll: true });
+  }, [drawerOpen, dockOpen, docked]);
+
+  // A window that grows past the breakpoint has the chat in its column: nothing is left open behind.
+  useEffect(() => {
+    if (docked) setDrawerOpen(false);
+  }, [docked]);
+
+  // ── From the chat to a card, and from a card to the chat ─────────────────
+
+  const showWidget = useCallback((id: string) => {
+    setReveal({ id, fromDrawer: chat.current?.getAttribute("aria-modal") === "true" });
+    setDrawerOpen(false);
+  }, []);
+
+  // After the drawer's effect lets the page scroll again. The card is highlighted once it is in sight.
+  useEffect(() => {
+    if (!reveal) return;
+    const header = document.querySelector("header");
+    const bars = (header && window.getComputedStyle(header).position === "sticky" ? header.getBoundingClientRect().height : 0) + barHeight;
+    // The link that was pressed is in the closed drawer: the focus goes to the card it named.
+    if (reveal.fromDrawer) document.getElementById(`economy-widget-${reveal.id}`)?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
+    const serial = serials?.[reveal.id];
+    if (serial == null) return;
+    return revealCard(reveal.id, bars, () => setHighlight((current) => ({ id: reveal.id, serial, tick: (current?.tick ?? 0) + 1 })));
+    // The bars are measured when a link is pressed. A later change of the timeline must not scroll the page again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reveal]);
+
+  // The mark goes away by itself. Left on, it would stay for whoever asked for less motion, and play again on every return to its view.
+  useEffect(() => {
+    if (!highlight) return;
+    const timer = window.setTimeout(() => setHighlight(null), HIGHLIGHT_MS);
+    return () => window.clearTimeout(timer);
+  }, [highlight]);
+
+  const askAbout = useCallback(
+    (id: string) => {
+      const serial = serials?.[id];
+      if (serial == null) return;
+      askCount.current += 1;
+      setAsked({ id, serial, tick: askCount.current });
+      setDockOpen(true);
+      setDrawerOpen(!docked);
+    },
+    [serials, docked],
+  );
+  const stopAsking = useCallback(() => setAsked(null), []);
+
+  // The question ends with its widget: removed, or gone with its view.
+  const asking = asked && serials?.[asked.id] === asked.serial ? asked : null;
+  useEffect(() => {
+    if (asked && !asking) setAsked(null);
+  }, [asked, asking]);
 
   const dispatch = useCallback(
     (actions: DashboardAction | DashboardAction[]) => {
-      if (!loaded) return;
-      send({
-        type: "apply",
-        actions: Array.isArray(actions) ? actions : [actions],
-        known: (id) => loaded.index.has(id),
-        limits: loaded.extent,
-      });
+      if (loaded) send({ type: "apply", actions: Array.isArray(actions) ? actions : [actions], rules: loaded.rules });
     },
     [loaded],
   );
@@ -294,8 +459,13 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
       compare: drawnCompare,
       state: present,
       dispatch,
+      // Another widget that took the id of the one that was shown is not lit up.
+      highlightId: highlight && serials?.[highlight.id] === highlight.serial ? highlight.id : null,
+      highlightTick: highlight?.tick ?? 0,
+      askingId: asking?.id ?? null,
+      onAskAbout: askAbout,
     };
-  }, [loaded, present, drawnRange, drawnCompare, locale, t, dispatch]);
+  }, [loaded, present, drawnRange, drawnCompare, locale, t, dispatch, highlight, serials, asking?.id, askAbout]);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -315,13 +485,11 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
   );
 
   const onCompare = useCallback(
-    (compare: Compare | null, final: boolean) => {
-      if (!compare) {
-        setPreview(null);
-        dispatch({ type: "clearCompare" });
-      } else if (final) {
+    (points: string[], final: boolean) => {
+      const compare = compareOf(points);
+      if (final || !compare) {
         setPreview((current) => (current?.range ? { range: current.range } : null));
-        dispatch({ type: "setCompare", a: compare.a, b: compare.b });
+        dispatch(compare ? { type: "setComparePoints", points } : { type: "clearCompare" });
       } else {
         setPreview((current) => ({ ...current, compare }));
       }
@@ -335,15 +503,6 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
     if (toIndex >= 0) dispatch({ type: "moveWidget", id: String(event.active.id), toIndex });
   }
 
-  function loadPreset(preset: PresetId) {
-    if (!loaded) return;
-    const debt = loaded.index
-      .list("debt")
-      .filter((item) => loaded.index.has(item.id))
-      .map((item) => item.id);
-    dispatch({ type: "replaceWidgets", widgets: presetWidgets(preset, debt) });
-  }
-
   async function share() {
     if (!present) return;
     // A link the page would refuse to open is not copied.
@@ -352,7 +511,8 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
       setCopied("tooLong");
     } else {
       try {
-        await navigator.clipboard.writeText(`${window.location.origin}${window.location.pathname}#${fragment}`);
+        // The panel is what opens. The view beside it says where it started, so the page can offer to go back to it.
+        await navigator.clipboard.writeText(`${window.location.origin}${window.location.pathname}${viewSearch("", view, locale)}#${fragment}`);
         setCopied("ok");
       } catch {
         setCopied("failed");
@@ -361,18 +521,12 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
     window.setTimeout(() => setCopied(""), fragment ? 2200 : 5000);
   }
 
-  function backToOwnPanel() {
-    if (!kept) return;
-    send({ type: "init", state: kept });
-    setKept(null);
-  }
-
   if (loadFailed) {
-    return <p className="mx-auto max-w-3xl px-6 py-24 text-center text-sm text-[var(--muted-strong)]">{t.loadFailed}</p>;
+    return <p className={`${ECONOMY_SHELL} py-24 text-center text-sm text-[var(--muted-strong)]`}>{t.loadFailed}</p>;
   }
-  if (!loaded || !present || !context || !liveRange) {
+  if (!loaded || !present || !serials || !context || !liveRange) {
     return (
-      <div className="mx-auto w-full max-w-[112rem] px-3 py-10 sm:px-5 lg:px-6" aria-busy="true">
+      <div className={`${ECONOMY_SHELL} py-10`} aria-busy="true">
         <p className="text-sm text-[var(--muted-strong)]">{t.loading}</p>
         <div className="mt-4 h-24 animate-pulse rounded-md bg-[var(--panel-strong)]" />
         <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -384,10 +538,10 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
     );
   }
 
-  const shell = "mx-auto w-full max-w-[112rem] px-3 sm:px-5 lg:px-6";
-  const tool =
-    "inline-flex h-8 items-center gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--panel)] px-2.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--panel-strong)] disabled:opacity-40";
-  const chatTop = headerHeight + timelineHeight + 12;
+  const shell = ECONOMY_SHELL;
+  const tool = `inline-flex h-8 items-center gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--panel)] px-2.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--panel-strong)] disabled:opacity-40 ${FOCUS_RING}`;
+  const instead = kept ? shownInstead(kept, view) : null;
+  const resetLabel =view ? s.viewResetNamed(t.presets[view]) : t.reset;
 
   return (
     <div className="w-full pb-16">
@@ -421,11 +575,20 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
               {copied === "ok" ? t.shared : copied === "failed" ? t.shareFailed : copied === "tooLong" ? t.shareTooLong : t.share}
             </span>
           </button>
-          <button type="button" className={tool} onClick={() => loadPreset("overview")} title={t.reset} aria-label={t.reset}>
+          <button type="button" className={tool} onClick={resetView} disabled={view != null && !modified} title={resetLabel} aria-label={resetLabel}>
             <RotateCcw className="h-3.5 w-3.5" />
           </button>
           {!dockOpen ? (
-            <button type="button" className={`${tool} hidden lg:inline-flex`} onClick={() => setDockOpen(true)}>
+            <button
+              ref={dockButton}
+              type="button"
+              className={`${tool} hidden lg:inline-flex`}
+              onClick={() => {
+                setDockOpen(true);
+                // This button goes away: the focus moves to what it opened.
+                window.requestAnimationFrame(() => chat.current?.focus({ preventScroll: true }));
+              }}
+            >
               <MessageSquareText className="h-3.5 w-3.5" />
               {t.chatTitle}
             </button>
@@ -433,48 +596,32 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
         </div>
       </div>
 
-      <div ref={setTimelineEl} className="z-[35] border-y border-[var(--border)] bg-[var(--page)]/95 backdrop-blur-sm md:sticky" style={{ top: headerHeight }}>
-        <div className={`${shell} py-2`}>
-          <Timeline
-            index={loaded.index}
-            locale={locale}
-            t={t}
-            extent={loaded.extent}
-            today={loaded.today}
-            range={liveRange}
-            compare={liveCompare}
-            onRange={onRange}
-            onCompare={onCompare}
-          />
-        </div>
-      </div>
+      <TimelineBar top={headerHeight} locale={locale} extent={loaded.extent} range={liveRange} compare={liveCompare} onCompare={onCompare} onResting={setBarHeight}>
+        <Timeline
+          index={loaded.index}
+          locale={locale}
+          t={t}
+          extent={loaded.extent}
+          today={loaded.today}
+          range={liveRange}
+          compare={liveCompare}
+          onRange={onRange}
+          onCompare={onCompare}
+        />
+      </TimelineBar>
 
       <div className={`${shell} flex items-start gap-4 pt-3`}>
         <div className="@container min-w-0 flex-1">
-          <div className="pb-2">
-            <div className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5" role="group" aria-label={t.views}>
-              <span className="mr-1 shrink-0 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">{t.views}</span>
-              {PRESET_IDS.map((preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  onClick={() => loadPreset(preset)}
-                  className="h-8 shrink-0 rounded px-2.5 text-xs font-medium text-[var(--muted-strong)] transition-colors hover:bg-[var(--border)] hover:text-[var(--ink)]"
-                >
-                  {t.presets[preset]}
-                </button>
-              ))}
-            </div>
-          </div>
+          <ViewsBar locale={locale} t={t} view={view} modified={modified} onView={openView} onReset={resetView} />
 
           {kept ? (
             <div role="status" className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-[var(--border-strong)] bg-[var(--panel)] px-3 py-2 text-xs text-[var(--ink)]">
-              <p className="min-w-0 flex-1 basis-64 leading-relaxed">{t.sharedNotice}</p>
+              <p className="min-w-0 flex-1 basis-64 leading-relaxed">{instead === "panel" ? t.sharedNotice : instead ? s.viewOver(t.presets[instead]) : s.otherOver}</p>
               <button type="button" className={tool} onClick={backToOwnPanel}>
                 {t.sharedBack}
               </button>
-              <button type="button" className={`${tool} !border-[var(--ink)] !bg-[var(--ink)] !text-white hover:!bg-black`} onClick={() => setKept(null)}>
-                {t.sharedKeep}
+              <button type="button" className={`${tool} !border-[var(--ink)] !bg-[var(--ink)] !text-white hover:!bg-black`} onClick={keepThisPanel}>
+                {instead === "panel" || !instead ? t.sharedKeep : s.viewKeep}
               </button>
             </div>
           ) : null}
@@ -496,31 +643,54 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
           )}
         </div>
 
-        {drawerOpen ? <button type="button" aria-label={t.chatHide} className="fixed inset-0 z-40 bg-[rgba(28,25,23,0.35)] lg:hidden" onClick={() => setDrawerOpen(false)} /> : null}
-        <aside
-          ref={setDockEl}
-          aria-label={t.chatTitle}
-          style={{ "--chat-top": `${chatTop}px`, "--chat-h": dockHeight != null ? `${dockHeight}px` : `calc(100vh - ${chatTop}px - 4rem)` } as CSSProperties}
-          className={`fixed inset-y-0 right-0 z-50 w-[min(92vw,23rem)] p-2 pb-20 transition-transform duration-200 lg:sticky lg:inset-auto lg:top-[var(--chat-top)] lg:z-10 lg:h-[var(--chat-h)] lg:min-h-[16rem] lg:w-80 lg:shrink-0 lg:translate-x-0 lg:p-0 lg:pb-0 xl:w-[23rem] ${
-            drawerOpen ? "translate-x-0" : "translate-x-full"
-          } ${dockOpen ? "lg:block" : "lg:hidden"}`}
+        {/* Behind the drawer. A press closes it; the keyboard has Escape and the chat's own button. */}
+        <div
+          aria-hidden="true"
+          onClick={closeDrawer}
+          className={`fixed inset-0 z-40 bg-[rgba(28,25,23,0.35)] transition-opacity duration-300 motion-reduce:transition-none lg:hidden ${drawer ? "opacity-100" : "pointer-events-none opacity-0"}`}
+        />
+        {/* The column is at least as tall as the chat ever gets, so the page keeps its length while the chat fits itself to the window. */}
+        <div
+          ref={setColumnEl}
+          style={{ "--chat-top": `${chatTop}px` } as CSSProperties}
+          className={`contents ${dockOpen ? "lg:block" : "lg:hidden"} lg:min-h-[calc(100dvh-var(--chat-top)-4rem)] lg:w-80 lg:shrink-0 lg:self-stretch xl:w-[23rem]`}
         >
-          <ChatPanel
-            context={context}
-            onHide={() => {
-              setDockOpen(false);
-              setDrawerOpen(false);
-            }}
-          />
-        </aside>
+          <aside
+            ref={chat}
+            tabIndex={-1}
+            aria-label={t.chatTitle}
+            role={docked ? undefined : "dialog"}
+            aria-modal={drawer ? true : undefined}
+            inert={!docked && !drawerOpen}
+            className={`outline-none max-lg:fixed max-lg:right-0 max-lg:top-[var(--drawer-top,0px)] max-lg:z-50 max-lg:h-[var(--drawer-h,100dvh)] max-lg:w-[min(92vw,23rem)] max-lg:p-2 max-lg:pb-[var(--drawer-gap,5rem)] max-lg:duration-300 max-lg:ease-[cubic-bezier(0.32,0.72,0,1)] max-lg:motion-reduce:transition-none lg:sticky lg:top-[var(--chat-top)] lg:z-10 lg:h-[var(--dock-h,calc(100dvh-var(--chat-top)-7.5rem))] ${
+              drawerOpen ? "max-lg:transition-transform" : "max-lg:invisible max-lg:translate-x-full max-lg:transition-[translate,visibility]"
+            }`}
+          >
+            <ChatPanel
+              context={context}
+              serials={serials}
+              asking={asking}
+              onStopAsking={stopAsking}
+              onShow={showWidget}
+              // The chat in its column leaves the grid in sight: what a reply changed is shown at once. The drawer covers it, and there the reader presses its link.
+              onChanged={docked && dockOpen ? showWidget : undefined}
+              onHide={() => {
+                returnFocus.current = true;
+                if (docked) setDockOpen(false);
+                else setDrawerOpen(false);
+              }}
+            />
+          </aside>
+        </div>
       </div>
 
       {!drawerOpen ? (
         <button
+          ref={chatButton}
           type="button"
           onClick={() => setDrawerOpen(true)}
           // Below an open card menu (z-30) and an expanded card (z-40), which it would otherwise cover on a phone.
-          className="fixed bottom-20 right-4 z-20 inline-flex h-11 items-center gap-2 rounded-full bg-[var(--ink)] px-4 text-sm font-medium text-white shadow-lg lg:hidden"
+          className="fixed bottom-20 right-4 z-20 inline-flex h-11 items-center gap-2 rounded-full bg-[var(--ink)] px-4 text-sm font-medium text-white shadow-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)] lg:hidden"
         >
           <MessageSquareText className="h-4 w-4" />
           {t.chatTitle}

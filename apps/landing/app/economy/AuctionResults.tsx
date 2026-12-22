@@ -12,7 +12,7 @@ import {
 } from "@ciutatis/economy";
 import type { Locale } from "../../lib/routes";
 import { Note, Stat } from "./Analytics";
-import { TimeChart, useWidth, type PlotSeries } from "./Chart";
+import { MarkFrame, TimeChart, nearestMark, useChartHeight, useMarks, useWidth, type MarkReading, type PlotSeries } from "./Chart";
 import { PALETTE, dayNumber, formatCompact, formatDay, formatNumber, niceTicks, seriesColor, timeTicks, type PanelContext } from "./lib";
 
 // ── The result communiqué of each auction: how much was bid, and the rate each instrument cut at ────────────
@@ -51,10 +51,11 @@ function Scatter<T>({
   ticksX,
   formatY,
   rule,
-  height,
+  asked,
   label,
+  hint,
   selected,
-  onRead,
+  describe,
   onPick,
 }: {
   points: Array<Point<T>>;
@@ -64,14 +65,25 @@ function Scatter<T>({
   formatY: (value: number) => string;
   /** A horizontal reference, such as a cover of 1. */
   rule?: number;
-  height: number;
+  /** The height on a card of normal size. An expanded card can give it more. */
+  asked: number;
   label: string;
+  hint: string;
+  /** The key of the dot that was picked, which stays marked. */
   selected?: string | null;
-  onRead: (point: Point<T> | null) => void;
+  /** What the reading of a dot says. */
+  describe: (item: T) => Pick<MarkReading, "title" | "rows" | "note">;
+  /** A press on a dot, or Enter on the one being read. */
   onPick?: (point: Point<T>) => void;
 }) {
   const [ref, width] = useWidth<HTMLDivElement>();
-  const [hover, setHover] = useState<number | null>(null);
+  const height = useChartHeight(asked);
+  const pick = (index: number) => {
+    const point = points[index];
+    if (point) onPick?.(point);
+  };
+  const marks = useMarks(points.length, { onPick: onPick ? pick : undefined });
+  const hover = marks.index;
   const margin = { left: width < 300 ? 38 : 46, right: 14, top: 10, bottom: 22 };
   const plotWidth = Math.max(10, width - margin.left - margin.right);
   const plotHeight = height - margin.top - margin.bottom;
@@ -84,40 +96,23 @@ function Scatter<T>({
       high = Math.max(high, point.y);
     }
     if (!Number.isFinite(low)) return { ticks: [0, 1], low: 0, high: 1 };
-    const ticks = niceTicks(Math.min(low, 0), high, 4);
+    const ticks = niceTicks(Math.min(low, 0), high, height > 400 ? 6 : 4);
     return { ticks, low: ticks[0] ?? 0, high: ticks[ticks.length - 1] ?? 1 };
-  }, [points, rule]);
+  }, [points, rule, height]);
   const x = (value: number) => margin.left + ((value - from) / span) * plotWidth;
   const y = (value: number) => margin.top + (1 - (value - scale.low) / (scale.high - scale.low || 1)) * plotHeight;
   const ticks = ticksX(from, to, Math.max(2, Math.floor(plotWidth / 68)));
   const tagged = points.length <= 14;
 
-  function nearest(event: React.PointerEvent<SVGRectElement>): number | null {
-    const box = event.currentTarget.getBoundingClientRect();
-    const px = event.clientX - box.left + margin.left;
-    const py = event.clientY - box.top + margin.top;
-    let best = -1;
-    let distance = Number.POSITIVE_INFINITY;
-    points.forEach((point, position) => {
-      const gap = (x(point.x) - px) ** 2 + (y(point.y) - py) ** 2;
-      if (gap < distance) {
-        distance = gap;
-        best = position;
-      }
-    });
-    return best >= 0 && distance < 40 * 40 ? best : null;
-  }
-
-  function onMove(event: React.PointerEvent<SVGRectElement>) {
-    const found = nearest(event);
-    setHover(found);
-    onRead(found != null ? (points[found] ?? null) : null);
-  }
+  const spot = (point: Point<T>) => ({ x: x(point.x), y: y(point.y) });
+  const nearest = (event: React.PointerEvent<SVGRectElement>) => nearestMark(event, margin.left, margin.top, points.length, (index) => spot(points[index] as Point<T>));
+  const read = hover != null ? points[hover] : undefined;
+  const reading: MarkReading | null = read && width > 0 ? { ...spot(read), ...describe(read.item) } : null;
 
   return (
-    <div ref={ref} className="w-full" style={{ height }}>
+    <MarkFrame ref={ref} marks={marks} reading={reading} label={label} hint={hint} width={width} height={height} asked={asked}>
       {width > 0 ? (
-        <svg width={width} height={height} role="img" aria-label={label} className="block select-none">
+        <svg width={width} height={height} aria-hidden="true" className="block select-none">
           {scale.ticks.map((tick) => (
             <g key={tick}>
               <line x1={margin.left} x2={margin.left + plotWidth} y1={y(tick)} y2={y(tick)} stroke={tick === 0 ? "var(--border-strong)" : "var(--border)"} />
@@ -144,7 +139,15 @@ function Scatter<T>({
             const flip = point.tag != null && x(point.x) + 7 + point.tag.length * 6 > width - 2;
             return (
               <g key={point.key}>
-                <circle cx={x(point.x)} cy={y(point.y)} r={lit ? 5.5 : 4} fill={point.color} fillOpacity={lit ? 1 : 0.65} stroke="var(--panel)" strokeWidth={2} />
+                <circle
+                  cx={x(point.x)}
+                  cy={y(point.y)}
+                  r={lit ? 5.5 : 4}
+                  fill={point.color}
+                  fillOpacity={lit ? 1 : 0.65}
+                  stroke={point.key === selected ? "var(--ink)" : "var(--panel)"}
+                  strokeWidth={point.key === selected ? 1.5 : 2}
+                />
                 {tagged && point.tag ? (
                   <text x={x(point.x) + (flip ? -7 : 7)} y={y(point.y) + 3} textAnchor={flip ? "end" : "start"} fontSize={10} fill="var(--muted-strong)">
                     {point.tag}
@@ -160,21 +163,17 @@ function Scatter<T>({
             height={plotHeight}
             fill="transparent"
             className={onPick ? "cursor-pointer" : undefined}
-            onPointerMove={onMove}
+            onPointerMove={(event) => marks.point(nearest(event))}
             onPointerDown={(event) => {
-              onMove(event);
               const found = nearest(event);
-              const point = found != null ? points[found] : undefined;
-              if (point && onPick) onPick(point);
+              marks.point(found);
+              if (found != null) pick(found);
             }}
-            onPointerLeave={() => {
-              setHover(null);
-              onRead(null);
-            }}
+            onPointerLeave={marks.leave}
           />
         </svg>
       ) : null}
-    </div>
+    </MarkFrame>
   );
 }
 
@@ -207,8 +206,8 @@ export function AuctionResultsView({ view, currency, context, tall }: { view: "d
   const r = t.auctions.results;
   const [cuts, setCuts] = useState<AuctionCut[] | null>(null);
   const [failed, setFailed] = useState(false);
-  const [readDemand, setReadDemand] = useState<AuctionDemand | null>(null);
-  const [readCut, setReadCut] = useState<AuctionCut | null>(null);
+  // The dot that was pressed. Its line stays under the chart, because the reading over the chart cannot hold a link.
+  const [kept, setKept] = useState<{ key: string; cut: AuctionCut } | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
 
   useEffect(() => {
@@ -324,15 +323,19 @@ export function AuctionResultsView({ view, currency, context, tall }: { view: "d
           ticksX={dateTicks(locale)}
           formatY={(value) => formatNumber(value, locale, 1)}
           rule={1}
-          height={tall ? 240 : 170}
+          asked={tall ? 240 : 170}
           label={r.coverTitle}
-          onRead={(point) => setReadDemand(point?.item ?? null)}
+          hint={t.chart.keys}
+          describe={(day) => ({
+            title: formatDay(dayNumber(day.date), locale),
+            rows: [
+              { key: "cover", label: r.cover, value: formatNumber(day.cover ?? 0, locale, 2) },
+              { key: "offered", label: r.offered, value: formatCompact(day.offered, locale), color: PALETTE[0] },
+              { key: "awarded", label: r.awarded, value: formatCompact(day.awarded, locale), color: PALETTE[1] },
+              { key: "instruments", label: r.instruments, value: formatNumber(day.instruments, locale, 0) },
+            ],
+          })}
         />
-        <p className="min-h-4 text-[11px] tabular-nums text-[var(--ink)]">
-          {readDemand
-            ? `${formatDay(dayNumber(readDemand.date), locale)} · ${r.offered} ${formatCompact(readDemand.offered, locale)} · ${r.awarded} ${formatCompact(readDemand.awarded, locale)} · ${r.cover} ${formatNumber(readDemand.cover ?? 0, locale, 2)} · ${readDemand.instruments}`
-            : ""}
-        </p>
         <div className="mt-1 space-y-0.5 text-[11px] leading-snug text-[var(--muted)]">
           <p>{r.coverNote}</p>
           {currency === "USD" ? <p>{r.linkedCash}</p> : null}
@@ -364,6 +367,22 @@ export function AuctionResultsView({ view, currency, context, tall }: { view: "d
     const term = cutDays(cut);
     return `${cut.ticker} · ${formatDay(dayNumber(cut.date), locale)} · ${r.kinds[cut.kind] ?? cut.kind}${rate ? ` · TEA ${pct(rate.annual * 100)}` : ""}${term != null ? ` · ${term} ${r.days}` : ""}${cut.issue ? ` · ${cut.issue}` : ""}`;
   };
+  const readingOf = (cut: AuctionCut) => {
+    const rate = cutAnnualRate(cut);
+    const term = cutDays(cut);
+    return {
+      title: `${cut.ticker} · ${formatDay(dayNumber(cut.date), locale)}`,
+      rows: [
+        { key: "rate", label: r.kinds[cut.kind] ?? cut.kind, value: rate ? `${pct(rate.annual * 100)} TEA` : "—", color: kindColor(cut.kind) },
+        ...(term != null ? [{ key: "term", label: r.term, value: `${formatNumber(term, locale, 0)} ${r.days}` }] : []),
+      ],
+      note: cut.issue || undefined,
+    };
+  };
+  const keep = (point: Point<AuctionCut>) => setKept({ key: `${point.item.date}|${point.item.ticker}`, cut: point.item });
+  // The dots of the two charts have keys of their own. What they share is the auction and the ticker.
+  const keptIn = (points: Array<Point<AuctionCut>>) => points.find((point) => kept != null && `${point.item.date}|${point.item.ticker}` === kept.key)?.key ?? null;
+  const keptCut = kept && scoped.includes(kept.cut) ? kept.cut : null;
 
   return (
     <div>
@@ -375,22 +394,26 @@ export function AuctionResultsView({ view, currency, context, tall }: { view: "d
         to={toDay}
         ticksX={dateTicks(locale)}
         formatY={(value) => `${formatCompact(value, locale)}%`}
-        height={tall ? 320 : 220}
+        asked={tall ? 320 : 220}
         label={r.cutsTitle}
-        selected={null}
-        onRead={(point) => setReadCut(point?.item ?? null)}
-        onPick={(point) => setPicked(point.item.date)}
+        hint={t.chart.keys}
+        selected={keptIn(timePoints)}
+        describe={readingOf}
+        onPick={(point) => {
+          setPicked(point.item.date);
+          keep(point);
+        }}
       />
       <p className="min-h-4 text-[11px] tabular-nums text-[var(--ink)]">
-        {readCut ? (
+        {keptCut ? (
           <>
-            {describe(readCut)} ·{" "}
-            <a href={readCut.url} target="_blank" rel="noreferrer" className="underline decoration-[var(--border-strong)] hover:text-[var(--accent)]">
+            {describe(keptCut)} ·{" "}
+            <a href={keptCut.url} target="_blank" rel="noreferrer" className="underline decoration-[var(--border-strong)] hover:text-[var(--accent)]">
               {r.open}
             </a>
           </>
         ) : (
-          ""
+          <span className="text-[var(--muted)]">{r.pinHint}</span>
         )}
       </p>
 
@@ -422,9 +445,12 @@ export function AuctionResultsView({ view, currency, context, tall }: { view: "d
           to={Math.max(30, Math.ceil(maxTerm * 1.08))}
           ticksX={numberTicks(locale, ` ${r.days}`)}
           formatY={(value) => `${formatCompact(value, locale)}%`}
-          height={tall ? 280 : 200}
+          asked={tall ? 280 : 200}
           label={r.curveTitle}
-          onRead={(point) => setReadCut(point?.item ?? null)}
+          hint={t.chart.keys}
+          selected={keptIn(curvePoints)}
+          describe={readingOf}
+          onPick={keep}
         />
       )}
       <p className="mt-1 text-[11px] leading-snug text-[var(--muted)]">{r.basisNote}</p>

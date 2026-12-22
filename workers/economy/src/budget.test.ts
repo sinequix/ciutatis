@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { MemoryStore } from "@ciutatis/economy";
+import { MemoryStore, PUBLISHED_SERIES, SERIES_PER_REQUEST } from "@ciutatis/economy";
 
 import { createEconomyApp, type EconomyEnv } from "./app.js";
 import { BUDGET_INSTANCE, DEFAULT_DAILY_CAP, budgetDay, parseDailyCap, spendFromBudget, takeFromBudget, type BudgetNamespace } from "./budget.js";
@@ -17,8 +17,8 @@ function fakeBudget(names: string[] = []): BudgetNamespace & { days: Map<string,
     },
     get() {
       return {
-        async take(day: string, cap: number) {
-          const { answer, next } = takeFromBudget(days.get(day) ?? 0, cap);
+        async take(day: string, cap: number, runs?: number) {
+          const { answer, next } = takeFromBudget(days.get(day) ?? 0, cap, runs);
           days.set(day, next);
           return answer;
         },
@@ -46,6 +46,11 @@ describe("daily budget", () => {
     assert.deepEqual(takeFromBudget(2, 2), { answer: { ok: false, used: 2, cap: 2 }, next: 2 });
   });
 
+  it("takes the runs of one group together or not at all", () => {
+    assert.deepEqual(takeFromBudget(1, 9, 8), { answer: { ok: true, used: 9, cap: 9 }, next: 9 });
+    assert.deepEqual(takeFromBudget(2, 9, 8), { answer: { ok: false, used: 2, cap: 9 }, next: 2 });
+  });
+
   it("reads the cap only when it is a whole number from 1 to 100,000", () => {
     assert.equal(parseDailyCap("40"), 40);
     for (const value of [undefined, "", "0", "-3", "2.5", "100001", "many"]) assert.equal(parseDailyCap(value), DEFAULT_DAILY_CAP);
@@ -68,10 +73,13 @@ describe("daily budget", () => {
     assert.equal((await spendFromBudget(undefined, "3")).ok, true);
   });
 
-  it("shares one count across the three model routes and stops calling the model at the cap", async () => {
+  it("shares one count across the model routes and stops calling the model at the cap", async () => {
     const calls: string[] = [];
     const budget = fakeBudget();
-    const app = createEconomyApp(new MemoryStore(), { ...base, AI: countingModel(calls), ECONOMY_DECIDE_BUDGET: budget, ECONOMY_DECIDE_DAILY_CAP: "2" });
+    // What one decision makes: one run for the intention and one for each group of series.
+    const decision = 1 + Math.ceil(PUBLISHED_SERIES.length / SERIES_PER_REQUEST);
+    const cap = String(decision + 1);
+    const app = createEconomyApp(new MemoryStore(), { ...base, AI: countingModel(calls), ECONOMY_DECIDE_BUDGET: budget, ECONOMY_DECIDE_DAILY_CAP: cap });
     const post = (path: string, ip: string) =>
       app.request(`http://economy.internal/api/economy/${path}`, {
         method: "POST",
@@ -80,11 +88,13 @@ describe("daily budget", () => {
       });
     assert.notEqual((await post("decide", "203.0.113.40")).status, 429);
     assert.notEqual((await post("decide/shape", "203.0.113.41")).status, 429);
-    const before = calls.length;
-    const refused = await post("decide/formula", "203.0.113.42");
-    assert.equal(refused.status, 429);
-    assert.deepEqual(await refused.json(), { error: "daily limit" });
-    assert.equal(calls.length, before);
-    assert.deepEqual([...budget.days.values()], [2]);
+    assert.equal(calls.length, decision + 1);
+    for (const path of ["decide", "decide/shape"]) {
+      const refused = await post(path, "203.0.113.42");
+      assert.equal(refused.status, 429);
+      assert.deepEqual(await refused.json(), { error: "daily limit", reason: "daily-cap" });
+    }
+    assert.equal(calls.length, decision + 1);
+    assert.deepEqual([...budget.days.values()], [decision + 1]);
   });
 });

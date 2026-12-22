@@ -83,6 +83,37 @@ export function combineColumns(a: Column, b: Column, op: CombineOp, maxLagDays: 
   return { days, values };
 }
 
+/**
+ * The same columns, cut to the days on which every one of them has a value.
+ * Whatever is computed from the result reads closes of one same day: a day one
+ * of them did not trade is left out, never filled with the close before it.
+ */
+export function sharedDays(columns: Column[]): Points[] {
+  const [first, ...rest] = columns;
+  if (!first) return [];
+  const kept: Points[] = columns.map(() => ({ days: [], values: [] }));
+  for (let index = 0; index < first.days.length; index += 1) {
+    const day = first.days[index] ?? 0;
+    const row = [first.values[index] ?? Number.NaN];
+    for (const column of rest) {
+      const found = indexAtOrBefore(column.days, day);
+      row.push(found >= 0 && column.days[found] === day ? (column.values[found] ?? Number.NaN) : Number.NaN);
+    }
+    if (!row.every(Number.isFinite)) continue;
+    row.forEach((value, position) => {
+      kept[position]?.days.push(day);
+      kept[position]?.values.push(value);
+    });
+  }
+  return kept;
+}
+
+/** Combines two daily series only on the days both have a close ("cierres coincidentes"). */
+export function combineSameDay(a: Column, b: Column, op: CombineOp): Points {
+  const [left, right] = sharedDays([a, b]);
+  return left && right ? combineColumns(left, right, op, 0) : { days: [], values: [] };
+}
+
 /** How old the second series may be when two frequencies are combined. */
 export function combineLag(frequencyB: Frequency): number {
   return frequencyB === "D" ? 7 : STEP_DAYS[frequencyB] + 5;

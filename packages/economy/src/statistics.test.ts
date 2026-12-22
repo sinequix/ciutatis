@@ -109,7 +109,7 @@ describe("a statistic over what a request names", () => {
     // A year of a monthly series is twelve periods; of a daily one it is more sessions than a chart projects.
     assert.equal(ask("hacia dónde va la recaudación en un año")[0]?.projection, 12);
     assert.equal(ask("proyectá un año el dólar mayorista")[0]?.projection, 60);
-    assert.equal(ask("pronóstico de la recaudación")[0]?.projection, 12);
+    assert.equal(ask("proyección de la recaudación")[0]?.projection, 12);
     // A trend line is the same line, drawn a little past the last datum.
     assert.equal(ask("tendencia del EMAE")[0]?.projection, 3);
     const reply = assist(context, "proyectá la recaudación 6 meses");

@@ -1,3 +1,4 @@
+import { MAX_FORECAST } from "./forecast.js";
 import { parseFormula } from "./formula.js";
 import { DEFINITION_GROUPS, type DefinitionGroup } from "./types.js";
 import { isSeriesId } from "./validate.js";
@@ -94,6 +95,49 @@ export const MAX_SHARE_CHARS = 24_000;
  */
 export type SeriesRef = { id: string } | { op: CombineOp; a: string; b: string; label?: string } | { expr: string; label?: string };
 
+/** A range of its own for one chart: a length that ends where the panel's range ends, or two ISO dates. */
+export type WidgetPeriod = "1m" | "3m" | "6m" | "12m" | { from: string; to: string };
+export const WIDGET_PERIODS = ["1m", "3m", "6m", "12m"] as const;
+
+/**
+ * Mean and ±kσ of a chart's first series. `static` reads one mean and one σ
+ * over the range shown. `rolling` reads, for each observation, the `window`
+ * observations before it.
+ */
+export interface BandsSpec {
+  mode: "static" | "rolling";
+  window: number;
+  levels: Array<1 | 2 | 3>;
+}
+export const BAND_MODES: Array<BandsSpec["mode"]> = ["static", "rolling"];
+export const BAND_LEVELS: BandsSpec["levels"] = [1, 2, 3];
+/** Observations a rolling band reads. A length outside the limits falls back. */
+export const BAND_WINDOW = { min: 5, max: 500, fallback: 20 };
+
+export type ForecastMethod = "auto" | "naive" | "drift" | "snaive" | "holt" | "holt-damped" | "holt-winters" | "ar";
+export const FORECAST_METHODS: ForecastMethod[] = ["auto", "naive", "drift", "snaive", "holt", "holt-damped", "holt-winters", "ar"];
+export interface ForecastSpec {
+  method: ForecastMethod;
+  /** Periods of the series' own calendar past its last datum. */
+  horizon: number;
+  /** Coverage of the interval, in percent. */
+  level: 80 | 95;
+}
+/** The longest horizon a widget may ask for. The engine owns the number: `forecast.ts`. */
+export { MAX_FORECAST };
+
+export type LineStyle = "solid" | "dashed" | "dotted";
+export const LINE_STYLES: LineStyle[] = ["solid", "dashed", "dotted"];
+/** Something drawn over a chart besides its series. */
+export type ChartLayer =
+  | { type: "line"; ref: SeriesRef; style?: LineStyle; label?: string }
+  | { type: "band"; lower: SeriesRef; upper: SeriesRef; label?: string }
+  | { type: "rule"; value: number; label?: string; style?: LineStyle }
+  /** `at` is an ISO date. */
+  | { type: "note"; at: string; text: string };
+export const MAX_LAYERS = 12;
+export const MAX_NOTE_CHARS = 80;
+
 export type SimulationSpec =
   | { kind: "fx-rebase"; baseYear: number }
   | { kind: "reserve-purchases-off"; from: string }
@@ -126,6 +170,14 @@ export interface WidgetSpec {
    * download leave it out.
    */
   projection?: number;
+  /** For `chart`: a range of its own. Absent, the chart draws the panel's range. */
+  period?: WidgetPeriod;
+  /** For `chart`: the mean and the ±kσ bands of its first series. A view, never data: the table and the download leave it out. */
+  bands?: BandsSpec;
+  /** For `chart`: a forecast past the last datum, with its interval. A view, never data. */
+  forecast?: ForecastSpec;
+  /** For `chart`: extra lines, bands between two series, horizontal rules and dated notes drawn over it. */
+  layers?: ChartLayer[];
   /**
    * For `scatter` and `correlation` with two series: the second series is
    * read this many periods after the first. Zero reads both in the same period.
@@ -143,17 +195,30 @@ export interface WidgetSpec {
 
 export type WidgetDraft = { kind: WidgetKind } & Partial<Omit<WidgetSpec, "id" | "kind">>;
 
+/** The most dates a comparison reads side by side. */
+export const MAX_COMPARE_POINTS = 4;
+
+/** `a` and `b` are the first two dates, as before. `more` holds the third and the fourth. ISO dates, ascending, no repeats. */
+export interface CompareSpec {
+  a: string;
+  b: string;
+  more?: string[];
+}
+
 export interface DashboardState {
   version: 1;
   range: { from: string; to: string };
-  /** Two dates read side by side. Null when the comparison is off. */
-  compare: { a: string; b: string } | null;
+  /** Two to four dates read side by side. Null when the comparison is off. Read it with `comparePoints`. */
+  compare: CompareSpec | null;
   widgets: WidgetSpec[];
 }
 
 export type DashboardAction =
   | { type: "setRange"; from: string; to: string }
+  /** Exactly two dates: a third and a fourth one go away. */
   | { type: "setCompare"; a: string; b: string }
+  /** Two to four dates, in any order. Repeats count once, a fifth is dropped, and fewer than two valid ones end the comparison. */
+  | { type: "setComparePoints"; points: string[] }
   | { type: "clearCompare" }
   | { type: "addWidget"; widget: WidgetDraft; index?: number }
   | { type: "updateWidget"; id: string; patch: Partial<Omit<WidgetSpec, "id">> }
@@ -224,6 +289,83 @@ function cleanSimulation(value: unknown): SimulationSpec | undefined {
     return { kind: "fx-shock-debt", pesoStock: record.pesoStock, fx: record.fx, shockPct: record.shockPct };
   }
   return undefined;
+}
+
+function cleanPeriod(value: unknown): WidgetPeriod | undefined {
+  if (typeof value === "string") return WIDGET_PERIODS.find((item) => item === value);
+  if (!value || typeof value !== "object") return undefined;
+  const record = value as Record<string, unknown>;
+  if (!isDate(record.from) || !isDate(record.to)) return undefined;
+  const [from, to] = orderedDates(record.from, record.to);
+  return { from, to };
+}
+
+function cleanBands(value: unknown): BandsSpec | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const record = value as Record<string, unknown>;
+  const mode = BAND_MODES.find((item) => item === record.mode);
+  if (!mode) return undefined;
+  const window = record.window;
+  const levels = BAND_LEVELS.filter((level) => Array.isArray(record.levels) && record.levels.includes(level));
+  return {
+    mode,
+    window: Number.isInteger(window) && (window as number) >= BAND_WINDOW.min && (window as number) <= BAND_WINDOW.max ? (window as number) : BAND_WINDOW.fallback,
+    levels: levels.length > 0 ? levels : [1, 2],
+  };
+}
+
+function cleanForecast(value: unknown): ForecastSpec | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const record = value as Record<string, unknown>;
+  const method = FORECAST_METHODS.find((item) => item === (record.method ?? "auto"));
+  const level = ([80, 95] as const).find((item) => item === (record.level ?? 95));
+  const horizon = record.horizon;
+  if (!method || !level || !Number.isInteger(horizon) || (horizon as number) < 1 || (horizon as number) > MAX_FORECAST) return undefined;
+  return { method, horizon: horizon as number, level };
+}
+
+function cleanLayers(value: unknown, known?: (id: string) => boolean): ChartLayer[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const layers: ChartLayer[] = [];
+  for (const item of value as unknown[]) {
+    if (layers.length >= MAX_LAYERS) break;
+    if (!item || typeof item !== "object") continue;
+    const record = item as Record<string, unknown>;
+    const style = LINE_STYLES.find((one) => one === record.style);
+    const label = typeof record.label === "string" && record.label.trim() ? record.label.trim().slice(0, MAX_TITLE) : undefined;
+    const named = label ? { label } : {};
+    if (record.type === "line") {
+      const ref = cleanRef(record.ref, known);
+      if (ref) layers.push({ type: "line", ref, ...(style ? { style } : {}), ...named });
+    } else if (record.type === "band") {
+      const lower = cleanRef(record.lower, known);
+      const upper = cleanRef(record.upper, known);
+      if (lower && upper) layers.push({ type: "band", lower, upper, ...named });
+    } else if (record.type === "rule") {
+      if (typeof record.value === "number" && Number.isFinite(record.value)) layers.push({ type: "rule", value: record.value, ...named, ...(style ? { style } : {}) });
+    } else if (record.type === "note") {
+      const text = typeof record.text === "string" ? record.text.trim().slice(0, MAX_NOTE_CHARS) : "";
+      if (isDate(record.at) && text) layers.push({ type: "note", at: record.at, text });
+    }
+  }
+  return layers.length > 0 ? layers : undefined;
+}
+
+/**
+ * The dates a chart draws: its own period when it has one, else the panel's
+ * range. A length ("3m") ends where the panel's range ends, so moving the
+ * timeline still moves the chart.
+ */
+export function widgetRange(period: WidgetPeriod | undefined, range: { from: string; to: string }): { from: string; to: string } {
+  if (!period) return range;
+  if (typeof period !== "string") return period;
+  const end = new Date(`${range.to}T00:00:00Z`);
+  const day = end.getUTCDate();
+  const start = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth() - Number.parseInt(period, 10), 1));
+  // The 31st of a month without a 31st is its last day, not the first of the next one.
+  const lastOfMonth = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 0)).getUTCDate();
+  start.setUTCDate(Math.min(day, lastOfMonth));
+  return { from: start.toISOString().slice(0, 10), to: range.to };
 }
 
 const ANCHOR_ID = /^[a-z0-9][a-z0-9.-]{1,60}$/;
@@ -320,6 +462,10 @@ export function normalizeWidget(draft: unknown, id: string, known?: (id: string)
 
   const span = [1, 2, 3, 4].includes(record.span as number) ? (record.span as WidgetSpan) : DEFAULT_SPAN[kind];
   const title = typeof record.title === "string" && record.title.trim() ? record.title.trim().slice(0, MAX_TITLE) : undefined;
+  const period = kind === "chart" ? cleanPeriod(record.period) : undefined;
+  const bands = kind === "chart" ? cleanBands(record.bands) : undefined;
+  const forecast = kind === "chart" ? cleanForecast(record.forecast) : undefined;
+  const layers = kind === "chart" ? cleanLayers(record.layers, known) : undefined;
   return {
     id,
     kind,
@@ -335,6 +481,10 @@ export function normalizeWidget(draft: unknown, id: string, known?: (id: string)
     ...(kind === "chart" && typeof record.projection === "number" && Number.isInteger(record.projection) && record.projection >= 1 && record.projection <= MAX_PROJECTION
       ? { projection: record.projection }
       : {}),
+    ...(period ? { period } : {}),
+    ...(bands ? { bands } : {}),
+    ...(forecast ? { forecast } : {}),
+    ...(layers ? { layers } : {}),
     ...(lag != null ? { lag } : {}),
     ...(kind === "event" ? { anchors, window } : {}),
     ...(kind === "sankey" && flow ? { flow } : {}),
@@ -362,6 +512,20 @@ function orderedDates(first: string, second: string): [string, string] {
   return first <= second ? [first, second] : [second, first];
 }
 
+/** [] with no comparison, else 2 to 4 ISO dates, ascending. One date compared with itself is no comparison. */
+export function comparePoints(compare: CompareSpec | null | undefined): string[] {
+  if (!compare) return [];
+  const points = [...new Set([compare.a, compare.b, ...(compare.more ?? [])])].sort().slice(0, MAX_COMPARE_POINTS);
+  return points.length >= 2 ? points : [];
+}
+
+/** The comparison over these dates, whatever their order, or null with fewer than two different ones. */
+export function compareOf(points: readonly unknown[]): CompareSpec | null {
+  const [a, b, ...more] = [...new Set(points.filter(isDate))].sort().slice(0, MAX_COMPARE_POINTS);
+  if (a == null || b == null) return null;
+  return { a, b, ...(more.length > 0 ? { more } : {}) };
+}
+
 /**
  * Pure reducer. An action that does not validate leaves the state as it was,
  * so a bad message can never leave the panel half-edited.
@@ -381,8 +545,13 @@ export function reduceDashboard(
     case "setCompare": {
       if (!isDate(action.a) || !isDate(action.b)) return state;
       const [a, b] = orderedDates(action.a, action.b);
-      if (state.compare?.a === a && state.compare.b === b) return state;
+      if (state.compare?.a === a && state.compare.b === b && !state.compare.more) return state;
       return { ...state, compare: { a, b } };
+    }
+    case "setComparePoints": {
+      if (!Array.isArray(action.points)) return state;
+      const compare = compareOf(action.points);
+      return JSON.stringify(compare) === JSON.stringify(state.compare) ? state : { ...state, compare };
     }
     case "clearCompare":
       return state.compare ? { ...state, compare: null } : state;
@@ -487,7 +656,8 @@ export function dashboardFromUnknown(value: unknown, known?: (id: string) => boo
   let compare: DashboardState["compare"] = null;
   if (rawCompare && isDate(rawCompare.a) && isDate(rawCompare.b)) {
     const [a, b] = orderedDates(rawCompare.a, rawCompare.b);
-    compare = { a, b };
+    // A panel saved with two dates loads as it was written, also when both are the same day.
+    compare = Array.isArray(rawCompare.more) && rawCompare.more.length > 0 ? (compareOf([a, b, ...(rawCompare.more as unknown[])]) ?? { a, b }) : { a, b };
   }
   const widgets: WidgetSpec[] = [];
   const used = new Set<string>();
@@ -573,7 +743,8 @@ export type PresetId =
   | "social"
   | "debt"
   | "markets"
-  | "analysis";
+  | "analysis"
+  | "forecasts";
 
 export const PRESET_IDS: PresetId[] = [
   "overview",
@@ -588,6 +759,7 @@ export const PRESET_IDS: PresetId[] = [
   "debt",
   "markets",
   "analysis",
+  "forecasts",
 ];
 
 const S = {
@@ -696,6 +868,8 @@ const S = {
   debtPaidInterest: "sfin.debt.paid.interest",
   agroDollars: "sspm.349.2_ACUM_MENSUAL__13",
   primaryExports: "sspm.74.3_IEPP_0_M_35",
+  industrialExports: "sspm.74.3_IEMOI_0_M_46",
+  capacity: "sspm.31.3_UNG_2004_M_18",
   soybeans: "wbc.soybeans",
   maize: "wbc.maize",
   wheat: "wbc.wheat",
@@ -893,6 +1067,11 @@ export function presetWidgets(preset: PresetId, _debtSeries: string[] = []): Wid
           { op: "ratio", a: S.ypf, b: S.ccl, label: "YPF en dólares al CCL" },
         ]),
         chart([S.al30, S.gd30]),
+        // How far the foreign-law bond is above the local-law one, against its own last 20 shared closes.
+        chart([{ expr: `([${S.gd30}] / [${S.al30}] - 1) * 100`, label: "GD30/AL30" }], {
+          bands: { mode: "rolling", window: BAND_WINDOW.fallback, levels: [1, 2] },
+          period: "3m",
+        }),
         // The open index that goes on after the official Merval series stops, as published and in dollars at the CCL.
         chart([S.stockIndex], { mark: "area" }),
         chart([{ op: "ratio", a: S.stockIndex, b: S.ccl, label: "Índice bursátil en dólares al CCL" }]),
@@ -914,6 +1093,17 @@ export function presetWidgets(preset: PresetId, _debtSeries: string[] = []): Wid
         { kind: "correlation", series: [{ id: S.cpiMonthly }, { id: S.wholesale }, { id: S.base }, { id: S.wages }, { id: S.emaeSa }], span: 2 },
         { kind: "heatmap", series: [{ id: S.cpiMonthly }], transform: "level" },
       ];
+    case "forecasts": {
+      // Series whose past forecasts were measured. The first three beat repeating the last value; the last two show the common case, where nothing does.
+      const ahead = (horizon: number): Partial<WidgetDraft> => ({ forecast: { method: "auto", horizon, level: 80 } });
+      return [
+        chart([S.industrialExports], { span: 4, ...ahead(12) }),
+        chart([S.capacity], ahead(12)),
+        chart([S.primaryExports], ahead(12)),
+        chart([S.reserves], { period: "6m", ...ahead(20) }),
+        chart([S.revenue], { transform: "yoy", ...ahead(12) }),
+      ];
+    }
     default:
       return [];
   }

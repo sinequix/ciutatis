@@ -1,23 +1,33 @@
 import {
   combineLag,
+  combineSameDay,
   dayNumber,
+  evaluateFormula,
   gapLimit,
+  indexAtOrBefore,
   MERVAL_SPLICE_SOURCE_ID,
   isRestrictedSeries,
   isUnofficialSeries,
   isoDay,
+  pairOf,
+  parseFormula,
   refColumn,
   refFrequency as packageRefFrequency,
   refTitle,
   refUnit,
   seriesRefIds,
   seriesRefKey,
+  sharedDays,
   transformColumn,
-  valueAt,
+  widgetRange,
   type Column,
+  type CompareSpec,
   type DashboardAction,
   type DashboardState,
   type DefinitionGroup,
+  type ForecastFailure,
+  type ForecastMethod,
+  type ForecastScore,
   type Frequency,
   type IndexedStore,
   type Mark,
@@ -40,6 +50,13 @@ export function seriesColor(position: number): string {
   return PALETTE[position % PALETTE.length] ?? PALETTE[0];
 }
 
+/**
+ * The lines of a chart with bands. The series itself is drawn in ink, so the
+ * bands around it carry the color. Each one reads at 4.5:1 or more on the
+ * panel, because the same color writes the label on the right edge.
+ */
+export const BAND_COLORS = { value: "var(--ink)", mean: "var(--muted)", 1: "var(--success)", 2: "#9a6700", 3: "#a63d2f" } as const;
+
 export interface PanelContext {
   index: SeriesIndex;
   store: IndexedStore;
@@ -51,9 +68,17 @@ export interface PanelContext {
   extent: { from: string; to: string };
   /** The range the widgets draw. It follows the brush while it is dragged. */
   range: { from: string; to: string };
-  compare: { a: string; b: string } | null;
+  /** The dates compared now. They follow a pin while it is dragged. */
+  compare: CompareSpec | null;
   state: DashboardState;
   dispatch: (actions: DashboardAction | DashboardAction[]) => void;
+  /** The card that is pointed at now. It plays a ring and a pulse, and plays them again each time `highlightTick` changes. */
+  highlightId?: string | null;
+  highlightTick?: number;
+  /** The card the chat is being asked about. */
+  askingId?: string | null;
+  /** Opens the chat on one card. Without it the cards have no AI button. */
+  onAskAbout?: (widgetId: string) => void;
 }
 
 // ── Copy ───────────────────────────────────────────────────────────────────
@@ -84,10 +109,6 @@ const es = {
   to: "Hasta",
   max: "Máx",
   ytd: "Año",
-  compare: "Comparar",
-  compareOn: "Comparando",
-  pointA: "A",
-  pointB: "B",
   context: "Fondo",
   rangeHandleFrom: "Inicio del rango",
   rangeHandleTo: "Fin del rango",
@@ -119,10 +140,8 @@ const es = {
     "El Merval empalmado lo calcula este panel, no BYMA: une el S&P Merval (hasta el 16/10/2026) con el MSCI Merval, que son índices distintos. Supone que la base 100.000 del MSCI Merval es el cierre del 16/10/2026, así que la variación del 19/10/2026 sale de ese supuesto.",
   inRange: "en el rango",
   date: "Fecha",
-  change: "Diferencia",
   changePct: "Variación",
   rowsShown: (shown: number, total: number) => `${shown} de ${total} filas. El CSV las trae todas.`,
-  staleAt: "último dato",
   // Kinds
   kinds: {
     chart: "Gráfico",
@@ -203,6 +222,7 @@ const es = {
     debt: "Deuda",
     markets: "Mercados",
     analysis: "Cruces",
+    forecasts: "Pronósticos",
   } as Record<PresetId, string>,
   frequencies: { D: "diaria", M: "mensual", Q: "trimestral", S: "semestral", A: "anual" } as Record<Frequency, string>,
   ops: { ratio: "dividido", diff: "menos", sum: "más", product: "por" } as Record<"ratio" | "diff" | "sum" | "product", string>,
@@ -242,6 +262,7 @@ const es = {
   coverage: (from: string, to: string) => `${from} → ${to}`,
   noMatches: "Ninguna serie coincide.",
   // Special widgets
+  usdMillions: "millones de USD",
   bridgeDate: "Fecha",
   operation: { total: "Total", subtract: "Se resta", remainder: "Resto", alternate: "Otro total" } as Record<string, string>,
   flowsTitle: (from: string, to: string) => `Del ${from} al ${to}`,
@@ -523,12 +544,148 @@ const es = {
       linkedCash: "Dólar linked y dual se suscriben en pesos: su efectivo no se suma en dólares.",
       gap: "Hasta marzo de 2020 los comunicados son texto corrido, sin tabla, y se leen frase por frase. Cuando dan una sola oferta para varios títulos, ninguno entra en la demanda; cuando no dan tasa (casi todas las letras en dólares de 2017), el título no entra en las tasas. Faltan del todo las letras de enero y febrero de 2017 (el comunicado da solo el total de todas), una LECER de noviembre de 2018 y un bono BADLAR de febrero de 2020, contados con otra forma de frase. Los de abril a julio de 2020 dan solo lo adjudicado, así que entran en las tasas y no en la demanda. Las conversiones y canjes, que se pagan con otros títulos y no con efectivo, no se cuentan.",
       days: "días",
+      term: "Plazo",
+      instruments: "Instrumentos",
+      pinHint: "Tocá un punto para fijarlo, abrir su comunicado y ver la curva de esa licitación.",
       open: "Abrir el comunicado",
     },
     source: "Fuente: Secretaría de Finanzas, Colocaciones de deuda (CC BY 4.0). Montos en millones, en la moneda de origen.",
     dlk: "Los dólar linked se cuentan en dólares aunque se pagan en pesos al tipo de cambio oficial.",
     more: (shown: number, total: number) => `${shown} de ${total} filas. Las más recientes primero.`,
     estimated: "estimada",
+  },
+  // A chart's own range, its bands and its layers
+  chart: {
+    range: "Rango",
+    panelRange: "Panel",
+    panelRangeHint: "Usar el rango de la línea temporal",
+    ownRange: "Rango propio",
+    ownRangeHint: (from: string, to: string) => `Este gráfico va del ${from} al ${to}, no sigue el rango del panel.`,
+    periods: { "1m": "1 mes", "3m": "3 meses", "6m": "6 meses", "12m": "12 meses" },
+    dates: "Fechas",
+    keys: "Las flechas recorren los valores.",
+    legendHint: "Clic: mostrar u ocultar. Doble clic: dejarla sola.",
+    legend: "Series del gráfico",
+    layers: "Capas",
+    layerRule: "Línea horizontal",
+    layerNote: "Nota",
+    layerUnits: (label: string) => `${label}: no se dibuja, porque sus dos bordes tienen unidades distintas.`,
+  },
+  bands: {
+    shortcut: "Ratio con bandas",
+    shortcutHint: "Elegí dos series: cuánto se aleja una de la otra, con su media y sus ±σ.",
+    first: "Serie A",
+    second: "Serie B",
+    pickBoth: "Elegí las dos series para ver el gráfico.",
+    samePair: "Las dos series son la misma. Elegí otra para A o para B.",
+    list: "Elegir de la lista de series",
+    history: { D: "Histórico diario", M: "Histórico mensual", Q: "Histórico trimestral", S: "Histórico semestral", A: "Histórico anual" } as Record<Frequency, string>,
+    label: "Bandas",
+    modes: { static: "Estáticas", rolling: "Móviles" },
+    modeHints: { static: "Una media y una σ para todo el rango", rolling: "La media y la σ de las observaciones anteriores a cada punto" },
+    measure: "Medida",
+    forms: { spread: "Diferencia %", ratio: "Ratio" },
+    formHints: { spread: "Cuánto está A por encima de B: (A ÷ B − 1) × 100", ratio: "A ÷ B" },
+    spreadUnit: "diferencia % (A ÷ B − 1)",
+    show: "Dibujar la media y las bandas de la primera serie",
+    window: "Ventana (observaciones previas)",
+    levels: "Niveles",
+    mean: "Media",
+    ongoing: "En curso",
+    ongoingHint: "El dato es del día en que se tomaron las series: puede cambiar al cierre.",
+    count: (n: number, paired: boolean) => (paired ? (n === 1 ? "1 cierre coincidente" : `${n} cierres coincidentes`) : n === 1 ? "1 observación" : `${n} observaciones`),
+    rollingNote: (window: number, paired: boolean) => `Bandas de ${paired ? `los ${window} cierres coincidentes previos` : `las ${window} observaciones previas`}.`,
+    staticNote: (paired: boolean) => `Bandas sobre ${paired ? "todos los cierres coincidentes" : "todas las observaciones"} del rango.`,
+    distance: (size: string, above: boolean) => `${size}σ ${above ? "sobre" : "bajo"} la media`,
+    short: (window: number, paired: boolean) =>
+      `El último dato no tiene banda: hacen falta ${window} ${paired ? "cierres coincidentes previos" : "observaciones previas"}. Probá una ventana más corta.`,
+    explainRolling: (window: number) =>
+      `La media y la desviación estándar (σ) se calculan con las ${window} observaciones anteriores a cada punto, sin contar ese punto. Por eso las bandas se mueven.`,
+    explainStatic: "La media y la desviación estándar (σ) se calculan una sola vez, con todas las observaciones del rango.",
+    explainPaired: "Solo entran los días en que las dos series tienen cierre. Un cierre faltante no se completa con el anterior.",
+    explainCaveat: "σ mide cuánto se dispersó la serie. Estar fuera de una banda no es una señal de compra ni de venta.",
+  },
+  forecast: {
+    mark: "Pronóstico",
+    label: "Pronóstico calculado por Ciutatis. No es un dato publicado.",
+    add: "Agregar pronóstico",
+    remove: "Quitar pronóstico",
+    show: "Dibujar un pronóstico de la primera serie",
+    horizon: {
+      D: "Horizonte (días con dato)",
+      M: "Horizonte (meses)",
+      Q: "Horizonte (trimestres)",
+      S: "Horizonte (semestres)",
+      A: "Horizonte (años)",
+    } as Record<Frequency, string>,
+    method: "Método",
+    methods: {
+      auto: "automático",
+      naive: "último valor",
+      drift: "cambio promedio",
+      snaive: "misma época, temporada anterior",
+      holt: "tendencia suavizada (Holt)",
+      "holt-damped": "tendencia que se frena (Holt amortiguado)",
+      "holt-winters": "tendencia y estacionalidad (Holt-Winters)",
+      ar: "autorregresivo (AR)",
+    } as Record<ForecastMethod, string>,
+    level: "Banda",
+    interval: (level: number) => `Banda ${level}%`,
+    band: (level: number) => `La banda busca contener el valor real ${level} de cada 100 veces.`,
+    usedBest: (method: string, n: string, from: string, to: string) => `Método: ${method}, el de menor error en las pruebas. Usa ${n} datos, de ${from} a ${to}.`,
+    used: (method: string, n: string, from: string, to: string) => `Método: ${method}. Usa ${n} datos, de ${from} a ${to}.`,
+    usedAsked: (method: string, n: string, from: string, to: string) => `Método: ${method}, elegido por vos. Usa ${n} datos, de ${from} a ${to}.`,
+    base: { naive: "repetir el último valor", snaive: "repetir el valor de la temporada anterior" } as Record<ForecastScore["baseline"], string>,
+    beats: (origins: number, gain: string, base: string, coverage: string) =>
+      `Lo probamos desde ${origins} fechas pasadas: tuvo ${gain}% menos error que ${base}. La banda contuvo el ${coverage}% de los valores reales.`,
+    noneBeats: (origins: number, base: string, coverage: string) =>
+      `Lo probamos desde ${origins} fechas pasadas y ningún método superó con claridad a ${base}. Por eso el pronóstico hace justamente eso. La banda contuvo el ${coverage}% de los valores reales.`,
+    yardstick: (origins: number, base: string, coverage: string) =>
+      `Este método es la vara con la que medimos a los demás: ${base}. Lo probamos desde ${origins} fechas pasadas y la banda contuvo el ${coverage}% de los valores reales.`,
+    askedLoses: (origins: number, base: string, coverage: string) =>
+      `Lo probamos desde ${origins} fechas pasadas y no superó con claridad a ${base}. La banda contuvo el ${coverage}% de los valores reales.`,
+    untested: "La historia alcanza para calcularlo, no para probarlo: no sabemos cuánto habría errado.",
+    capped: (horizon: number) => `Llega hasta ${horizon === 1 ? "1 período" : `${horizon} períodos`}: la historia no permite más.`,
+    wide: "La banda es más ancha que todo lo que se movió la serie en esa historia. El pronóstico dice poco.",
+    shift: "La serie dio un salto en los últimos datos. Lo anterior puede no describir lo que sigue.",
+    failures: {
+      "short-history": "No hay historia suficiente para un pronóstico.",
+      constant: "La serie no se movió en toda su historia: no hay nada que pronosticar.",
+      "non-finite": "La serie tiene valores que no se pueden leer como números.",
+      "no-season": "Este método necesita una estacionalidad, y esta serie no tiene una que se pueda leer.",
+    } as Record<ForecastFailure["reason"], string>,
+    negative: "La banda baja de cero y esta serie nunca fue negativa: esa parte sale de la cuenta, no de algo que haya pasado.",
+    yearly: (coverage: string) => `La banda falló seguido en las pruebas. Como variación interanual, contuvo el ${coverage}% de los valores reales.`,
+    yearlyShow: "Ver la variación interanual",
+    outside: (day: string) => `El pronóstico sale del último dato (${day}), y este gráfico termina antes.`,
+    outsideShow: "Mostrar hasta el último dato",
+    zoom: "Acercar al pronóstico",
+    zoomHint: "El gráfico toma fechas propias, más cortas, para que el pronóstico se pueda leer.",
+    past: (day: string) => `El último dato es de ${day}: todo el pronóstico cae en fechas que ya pasaron.`,
+    noLine: "La primera serie no tiene datos en estas fechas: no hay una línea de la que salga el pronóstico.",
+    stacked: "Un gráfico apilado no lleva pronóstico: no hay una línea de la que salga.",
+    noTrend: "La recta de tendencia de esta serie no se dibuja mientras hay un pronóstico.",
+    explain: "Sale solo de los valores pasados de esta serie, de toda su historia y no solo del rango que se ve. No sabe de elecciones, de medidas económicas ni de otras series.",
+    explainBand: "La línea punteada es el valor central. La zona rayada es la banda: donde debería caer el valor real la mayoría de las veces, si el futuro se parece al pasado.",
+    explainTest: "Para probarlo, lo repetimos desde fechas pasadas, sin mirar lo que vino después, y comparamos con lo que pasó.",
+    explainDates: "En una serie diaria las fechas futuras son aproximadas: cada paso es un día con dato, no un día de calendario.",
+    explainData: "No entra en la tabla ni en la descarga.",
+  },
+  info: {
+    open: "Qué muestra",
+    ask: "Preguntarle a la IA",
+    askShort: "IA",
+    series: "Series",
+    unit: "Unidad",
+    frequency: "Frecuencia",
+    publisher: "Publica",
+    formula: "Fórmula",
+    methodology: "Metodología",
+    coverage: "Cobertura",
+    dataset: "Ver la fuente",
+    calculation: "Cálculo",
+    official: "Dato oficial: lo publica un organismo público.",
+    linesHint: "Los textos en inglés son los de la ficha de cada serie.",
   },
   // Chat
   chatTitle: "Guía del panel",
@@ -545,11 +702,12 @@ const es = {
   chatOpen: "Abrir la guía",
   chatHide: "Ocultar la guía",
   chatWelcome:
-    "Puedo mover la línea temporal, comparar dos fechas, armar y combinar widgets, cruzar dos series, mostrar una serie antes y después de una medida, abrir las licitaciones del Tesoro, mostrar la deuda y por qué cambió, dibujar las rutas del dinero y decirte el valor de una serie con su fuente. Cualquier serie del catálogo se puede pedir por las palabras de su título. Probá con uno de estos pedidos.",
+    "Puedo mover la línea temporal, comparar hasta cuatro fechas, armar y combinar widgets, cruzar dos series, mostrar una serie antes y después de una medida, abrir las licitaciones del Tesoro, mostrar la deuda y por qué cambió, dibujar las rutas del dinero y decirte el valor de una serie con su fuente. Cualquier serie del catálogo se puede pedir por las palabras de su título. Probá con uno de estos pedidos.",
   chatApplied: "Cambios en el panel",
   chatUndo: "Deshacer",
   chatUndone: "Deshecho",
   chatError: "No pude leer ese mensaje.",
+  // The label of `setComparePoints` is in `compare-copy.ts`, with the rest of the comparison.
   actions: {
     setRange: (a: DashboardAction) => (a.type === "setRange" ? `Rango ${a.from} → ${a.to}` : ""),
     setCompare: (a: DashboardAction) => (a.type === "setCompare" ? `Comparar ${a.a} y ${a.b}` : ""),
@@ -562,7 +720,7 @@ const es = {
     mergeWidgets: () => "Widgets combinados",
     replaceWidgets: () => "Vista cargada",
     load: () => "Panel cargado",
-  } as Record<DashboardAction["type"], (action: DashboardAction) => string>,
+  } as Record<Exclude<DashboardAction["type"], "setComparePoints">, (action: DashboardAction) => string>,
 };
 
 export type Copy = typeof es;
@@ -592,10 +750,6 @@ const en: Copy = {
   to: "To",
   max: "Max",
   ytd: "YTD",
-  compare: "Compare",
-  compareOn: "Comparing",
-  pointA: "A",
-  pointB: "B",
   context: "Backdrop",
   rangeHandleFrom: "Range start",
   rangeHandleTo: "Range end",
@@ -626,10 +780,8 @@ const en: Copy = {
     "This panel calculates the joined Merval, not BYMA: it joins the S&P Merval (to 16 Oct 2026) with the MSCI Merval, which are different indices. It takes the MSCI Merval's base of 100,000 as the close of 16 Oct 2026, so the change on 19 Oct 2026 comes from that assumption.",
   inRange: "in the range",
   date: "Date",
-  change: "Difference",
   changePct: "Change",
   rowsShown: (shown, total) => `${shown} of ${total} rows. The CSV has all of them.`,
-  staleAt: "last value",
   kinds: {
     chart: "Chart",
     stat: "Stat",
@@ -702,6 +854,7 @@ const en: Copy = {
     debt: "Debt",
     markets: "Markets",
     analysis: "Crosses",
+    forecasts: "Forecasts",
   },
   frequencies: { D: "daily", M: "monthly", Q: "quarterly", S: "half-yearly", A: "annual" },
   ops: { ratio: "divided by", diff: "minus", sum: "plus", product: "times" },
@@ -739,6 +892,7 @@ const en: Copy = {
   close: "Close",
   coverage: (from, to) => `${from} → ${to}`,
   noMatches: "No series matches.",
+  usdMillions: "USD millions",
   bridgeDate: "Date",
   operation: { total: "Total", subtract: "Subtracted", remainder: "Remainder", alternate: "Another total" },
   flowsTitle: (from, to) => `From ${from} to ${to}`,
@@ -1020,12 +1174,138 @@ const en: Copy = {
       linkedCash: "Dollar linked and dual bonds are paid in pesos: their cash is not added in dollars.",
       gap: "Up to March 2020 the communiqués are running text with no table, read sentence by sentence. Where one bid total covers several securities, none of them counts in the demand; where no rate is given (most 2017 dollar letters), the security is not in the rates. Missing altogether: the letters of January and February 2017 (the communiqué gives only their combined total), a LECER of November 2018 and a BADLAR bond of February 2020, told in another form of sentence. Those of April to July 2020 give only the amount awarded, so they count in the rates but not in the demand. Conversions and swaps, paid with other securities rather than cash, are not counted.",
       days: "days",
+      term: "Term",
+      instruments: "Instruments",
+      pinHint: "Press a dot to keep it, open its communiqué and see the curve of that auction.",
       open: "Open the communiqué",
     },
     source: "Source: Secretaría de Finanzas, Colocaciones de deuda (CC BY 4.0). Amounts in millions, in the currency of origin.",
     dlk: "Dollar-linked instruments are counted in dollars though they are paid in pesos at the official rate.",
     more: (shown, total) => `${shown} of ${total} rows. Most recent first.`,
     estimated: "estimated",
+  },
+  chart: {
+    range: "Range",
+    panelRange: "Panel",
+    panelRangeHint: "Use the timeline's range",
+    ownRange: "Own range",
+    ownRangeHint: (from, to) => `This chart runs from ${from} to ${to}. It does not follow the panel's range.`,
+    periods: { "1m": "1 month", "3m": "3 months", "6m": "6 months", "12m": "12 months" },
+    dates: "Dates",
+    keys: "The arrow keys go through the values.",
+    legendHint: "Click: show or hide. Double click: show it alone.",
+    legend: "Series of the chart",
+    layers: "Layers",
+    layerRule: "Horizontal line",
+    layerNote: "Note",
+    layerUnits: (label) => `${label}: not drawn, because its two edges are in different units.`,
+  },
+  bands: {
+    shortcut: "Ratio with bands",
+    shortcutHint: "Pick two series: how far one is from the other, with its mean and ±σ.",
+    first: "Series A",
+    second: "Series B",
+    pickBoth: "Pick both series to see the chart.",
+    samePair: "Both series are the same. Pick another one for A or for B.",
+    list: "Pick from the list of series",
+    history: { D: "Daily history", M: "Monthly history", Q: "Quarterly history", S: "Half-yearly history", A: "Annual history" },
+    label: "Bands",
+    modes: { static: "Static", rolling: "Rolling" },
+    modeHints: { static: "One mean and one σ for the whole range", rolling: "The mean and σ of the observations before each point" },
+    measure: "Measure",
+    forms: { spread: "% difference", ratio: "Ratio" },
+    formHints: { spread: "How far A is above B: (A ÷ B − 1) × 100", ratio: "A ÷ B" },
+    spreadUnit: "% difference (A ÷ B − 1)",
+    show: "Draw the mean and the bands of the first series",
+    window: "Window (observations before)",
+    levels: "Levels",
+    mean: "Mean",
+    ongoing: "In progress",
+    ongoingHint: "This value is from the day the series were taken: it can change at the close.",
+    count: (n, paired) => (paired ? (n === 1 ? "1 shared close" : `${n} shared closes`) : n === 1 ? "1 observation" : `${n} observations`),
+    rollingNote: (window, paired) => `Bands of the ${window} ${paired ? "shared closes" : "observations"} before.`,
+    staticNote: (paired) => `Bands over ${paired ? "every shared close" : "every observation"} of the range.`,
+    distance: (size, above) => `${size}σ ${above ? "above" : "below"} the mean`,
+    short: (window, paired) => `The last value has no band: it needs ${window} ${paired ? "shared closes" : "observations"} before it. Try a shorter window.`,
+    explainRolling: (window) =>
+      `The mean and the standard deviation (σ) are computed from the ${window} observations before each point, without that point. That is why the bands move.`,
+    explainStatic: "The mean and the standard deviation (σ) are computed once, from every observation of the range.",
+    explainPaired: "Only the days on which both series have a close count. A missing close is not filled with the one before it.",
+    explainCaveat: "σ measures how spread out the series was. Being outside a band is not a signal to buy or to sell.",
+  },
+  forecast: {
+    mark: "Forecast",
+    label: "Forecast calculated by Ciutatis. Not published data.",
+    add: "Add a forecast",
+    remove: "Remove the forecast",
+    show: "Draw a forecast of the first series",
+    horizon: { D: "Horizon (days with data)", M: "Horizon (months)", Q: "Horizon (quarters)", S: "Horizon (half-years)", A: "Horizon (years)" },
+    method: "Method",
+    methods: {
+      auto: "automatic",
+      naive: "last value",
+      drift: "average change",
+      snaive: "same point, one season back",
+      holt: "smoothed trend (Holt)",
+      "holt-damped": "fading trend (damped Holt)",
+      "holt-winters": "trend and season (Holt-Winters)",
+      ar: "autoregressive (AR)",
+    },
+    level: "Band",
+    interval: (level) => `${level}% band`,
+    band: (level) => `The band aims to hold the real value ${level} times out of 100.`,
+    usedBest: (method, n, from, to) => `Method: ${method}, the one with the smallest error in the tests. It uses ${n} observations, from ${from} to ${to}.`,
+    used: (method, n, from, to) => `Method: ${method}. It uses ${n} observations, from ${from} to ${to}.`,
+    usedAsked: (method, n, from, to) => `Method: ${method}, chosen by you. It uses ${n} observations, from ${from} to ${to}.`,
+    base: { naive: "repeating the last value", snaive: "repeating the value one season back" },
+    beats: (origins, gain, base, coverage) => `We tested it from ${origins} past dates: it had ${gain}% less error than ${base}. The band held ${coverage}% of the real values.`,
+    noneBeats: (origins, base, coverage) =>
+      `We tested from ${origins} past dates and no method clearly beat ${base}. So the forecast does just that. The band held ${coverage}% of the real values.`,
+    yardstick: (origins, base, coverage) =>
+      `This method is the yardstick for the others: ${base}. We tested it from ${origins} past dates and the band held ${coverage}% of the real values.`,
+    askedLoses: (origins, base, coverage) => `We tested it from ${origins} past dates and it did not clearly beat ${base}. The band held ${coverage}% of the real values.`,
+    untested: "There is enough history to calculate it, not to test it: we do not know how far off it would have been.",
+    capped: (horizon) => `It stops at ${horizon === 1 ? "1 period" : `${horizon} periods`}: the history does not support more.`,
+    wide: "The band is wider than the whole range of the series in that history. The forecast says little.",
+    shift: "The series jumped in its latest data. What came before may not describe what comes next.",
+    failures: {
+      "short-history": "There is not enough history for a forecast.",
+      constant: "The series has not moved in its whole history: there is nothing to forecast.",
+      "non-finite": "The series has values that cannot be read as numbers.",
+      "no-season": "This method needs a season, and this series has none that can be read.",
+    },
+    negative: "The band goes below zero and this series never was negative: that part comes from the arithmetic, not from anything that has happened.",
+    yearly: (coverage) => `The band often missed in the tests. As a year-over-year change, it held ${coverage}% of the real values.`,
+    yearlyShow: "See the year-over-year change",
+    outside: (day) => `The forecast starts at the last value (${day}), and this chart ends before it.`,
+    outsideShow: "Show up to the last value",
+    zoom: "Zoom in on the forecast",
+    zoomHint: "The chart gets its own, shorter dates, so the forecast can be read.",
+    past: (day) => `The last value is from ${day}: the whole forecast falls on dates that have already passed.`,
+    noLine: "The first series has no data on these dates: there is no line for the forecast to start from.",
+    stacked: "A stacked chart has no forecast: there is no line for it to start from.",
+    noTrend: "The trend line of this series is not drawn while there is a forecast.",
+    explain: "It comes only from the past values of this series, from its whole history and not just the range shown. It knows nothing about elections, economic measures or other series.",
+    explainBand: "The dashed line is the central value. The hatched area is the band: where the real value should fall most of the time, if the future looks like the past.",
+    explainTest: "To test it, we repeat it from past dates, without looking at what came later, and compare it with what happened.",
+    explainDates: "For a daily series the future dates are approximate: each step is a day with data, not a calendar day.",
+    explainData: "It is left out of the table and the download.",
+  },
+  info: {
+    open: "What it shows",
+    ask: "Ask the AI",
+    askShort: "AI",
+    series: "Series",
+    unit: "Unit",
+    frequency: "Frequency",
+    publisher: "Publisher",
+    formula: "Formula",
+    methodology: "Methodology",
+    coverage: "Coverage",
+    dataset: "Open the source",
+    calculation: "Calculation",
+    official: "Official figure: a public body publishes it.",
+    linesHint: "",
   },
   chatTitle: "Panel guide",
   chatSubtitle: "Ask for changes. Fixed vocabulary, no language model.",
@@ -1041,7 +1321,7 @@ const en: Copy = {
   chatOpen: "Open the guide",
   chatHide: "Hide the guide",
   chatWelcome:
-    "I can move the timeline, compare two dates, build and combine widgets, cross two series, show a series before and after a policy measure, open the Treasury auctions, show the debt and why it changed, draw money routes and tell you the value of a series with its source. Any series in the catalog can be asked for by the words of its Spanish title. Try one of these.",
+    "I can move the timeline, compare up to four dates, build and combine widgets, cross two series, show a series before and after a policy measure, open the Treasury auctions, show the debt and why it changed, draw money routes and tell you the value of a series with its source. Any series in the catalog can be asked for by the words of its Spanish title. Try one of these.",
   chatApplied: "Changes to the panel",
   chatUndo: "Undo",
   chatUndone: "Undone",
@@ -1074,6 +1354,57 @@ export function formatNumber(value: number, locale: Locale, digits = 2): string 
   const abs = Math.abs(value);
   const max = abs >= 1000 ? Math.min(digits, 1) : abs < 1 && abs > 0 ? Math.max(digits, 3) : digits;
   return new Intl.NumberFormat(tag(locale), { maximumFractionDigits: max }).format(value);
+}
+
+/** Always with the same decimals, so figures that are read against each other line up. */
+export function formatFixed(value: number, locale: Locale, digits: number): string {
+  if (!Number.isFinite(value)) return "—";
+  return new Intl.NumberFormat(tag(locale), { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
+}
+
+/** The decimals that tell apart figures `step` away from each other: two digits of it, and at least two decimals under ten. */
+export function decimalsFor(step: number): number {
+  if (!Number.isFinite(step) || step <= 0) return 2;
+  if (step >= 100) return 0;
+  return step >= 10 ? 1 : Math.max(2, Math.min(6, Math.ceil(-Math.log10(step)) + 1));
+}
+
+/** The most decimals any of the last values carries, up to six. */
+function decimalsIn(values: ArrayLike<number>): number {
+  let most = 0;
+  for (let index = values.length - 1, read = 0; index >= 0 && read < 60; index -= 1) {
+    const value = values[index] ?? Number.NaN;
+    if (!Number.isFinite(value)) continue;
+    read += 1;
+    // 0.023 × 100 is 2.3000000000000003: that residue is not a decimal of the source.
+    for (; most < 6; most += 1) {
+      const whole = value * 10 ** most;
+      if (Math.abs(whole - Math.round(whole)) <= 1e-6 + Math.abs(whole) * 1e-12) break;
+    }
+  }
+  return most;
+}
+
+/**
+ * The decimals of every figure on a card whose lines are `step` apart. A source
+ * that publishes whole basis points is read in whole basis points: more
+ * decimals than it carries are only written when `step` is too small to see
+ * without them.
+ */
+export function cardDigits(values: ArrayLike<number>, step: number): number {
+  const fine = decimalsFor(step);
+  const published = decimalsIn(values);
+  return step < 10 ** -published ? fine : Math.min(fine, published);
+}
+
+/** One value of a card. Its caption, its tooltip and its edge all write it here, so it reads the same in the three. `digits` is the card's, when it has one. */
+export function formatValue(value: number, locale: Locale, digits?: number): string {
+  return digits == null ? formatNumber(value, locale) : formatFixed(value, locale, digits);
+}
+
+/** The same value on the right edge of a chart, where only one of seven figures or more is shortened. */
+export function formatEdge(value: number, locale: Locale, digits?: number): string {
+  return Math.abs(value) >= 1_000_000 ? formatCompact(value, locale) : formatValue(value, locale, digits);
 }
 
 export function formatCompact(value: number, locale: Locale): string {
@@ -1139,8 +1470,9 @@ function refUnitLabel(index: SeriesIndex, ref: SeriesRef): string {
 export function unitInfo(index: SeriesIndex, ref: SeriesRef, transform: Transform, t: Copy): UnitInfo {
   if (transform === "pct" || transform === "yoy") return { label: t.transformShort[transform], scale: 1, suffix: "%" };
   if (transform === "index") return { label: t.transformShort.index, scale: 1, suffix: "" };
-  const unit = refUnitLabel(index, ref);
   const extra = transform === "level" ? "" : ` · ${t.transformShort[transform]}`;
+  if (pairOf(ref)?.form === "spread") return { label: `${t.bands.spreadUnit}${extra}`, scale: 1, suffix: "%" };
+  const unit = refUnitLabel(index, ref);
   if ("id" in ref && unit.startsWith("proporción")) {
     return { label: `${unit.replace("proporción", "%")}${extra}`, scale: 100, suffix: "%" };
   }
@@ -1159,10 +1491,17 @@ export interface BuiltSeries {
   color: string;
   /** The window, transformed and scaled. */
   points: Points;
+  /**
+   * For the first series of a chart with bands: the same points with the ones
+   * before the window, which fill the first rolling bands. They are not shown.
+   */
+  lead: Points | null;
+  /** For the first series of a chart with a forecast: what the forecast is made from. It is not shown. */
+  history: ForecastHistory | null;
+  /** True when it was read only on the days all its daily series have a close. */
+  paired: boolean;
   /** Largest step still drawn as one line. */
   gap: number;
-  /** Values read at the two comparison dates, or null when the comparison is off. */
-  compare: { a: { day: number; value: number } | null; b: { day: number; value: number } | null } | null;
   publisher: string;
   ids: string[];
   /** First and last day the source has, before any window. */
@@ -1201,16 +1540,42 @@ export function refUnofficial(index: SeriesIndex, ref: SeriesRef): boolean {
 
 const columnCache = new WeakMap<SeriesIndex, Map<string, Column>>();
 
-export function scaledColumn(index: SeriesIndex, ref: SeriesRef, scale: number): Column | null {
+/** True when a reference reads two or more series and all of them are daily, so their closes can be paired by day. */
+function pairsByDay(index: SeriesIndex, ref: SeriesRef): boolean {
+  const ids = [...new Set(seriesRefIds(ref))];
+  return ids.length > 1 && ids.every((id) => index.get(id)?.frequency === "D");
+}
+
+/**
+ * The column of a reference computed only on the days every one of its series
+ * has a close. The usual reading carries the last close forward for a week,
+ * which would put days nobody traded inside a mean and a σ.
+ */
+function pairedColumn(index: SeriesIndex, ref: SeriesRef): Column | null {
+  const ids = [...new Set(seriesRefIds(ref))];
+  const columns = ids.map((id) => index.column(id));
+  if (columns.some((item) => !item)) return null;
+  const shared = new Map(sharedDays(columns as Column[]).map((item, position) => [ids[position] as string, item]));
+  if ("expr" in ref) {
+    const parsed = parseFormula(ref.expr);
+    return parsed.ok ? evaluateFormula(parsed.node, (id) => shared.get(id), (id) => index.get(id)?.frequency) : null;
+  }
+  if ("id" in ref) return shared.get(ref.id) ?? null;
+  const a = shared.get(ref.a);
+  const b = shared.get(ref.b);
+  return a && b ? combineSameDay(a, b, ref.op) : null;
+}
+
+export function scaledColumn(index: SeriesIndex, ref: SeriesRef, scale: number, paired = false): Column | null {
   let cache = columnCache.get(index);
   if (!cache) {
     cache = new Map();
     columnCache.set(index, cache);
   }
-  const key = `${seriesRefKey(ref)}×${scale}`;
+  const key = `${seriesRefKey(ref)}×${scale}${paired ? "·paired" : ""}`;
   const hit = cache.get(key);
   if (hit) return hit;
-  const raw = refColumn(index, ref);
+  const raw = paired ? pairedColumn(index, ref) : refColumn(index, ref);
   if (!raw) return null;
   let column: Column = raw;
   if (scale !== 1) {
@@ -1226,38 +1591,108 @@ export function refFrequency(index: SeriesIndex, ref: SeriesRef): Frequency {
   return packageRefFrequency(index, ref);
 }
 
+/** The ticker a title carries in parentheses ("GD30"), or the whole title. */
+export function shortName(index: SeriesIndex, id: string): string {
+  const title = index.get(id)?.title ?? id;
+  return /\(([A-Z][A-Z0-9]{1,5})\)/.exec(title)?.[1] ?? title;
+}
+
+/** Every series a widget draws: its own, then the ones its layers name. The table and the download list them all. */
+export function drawnRefs(widget: Pick<WidgetSpec, "series" | "layers">): SeriesRef[] {
+  const refs = [...widget.series];
+  for (const layer of widget.layers ?? []) {
+    if (layer.type === "line") refs.push(layer.ref);
+    else if (layer.type === "band") refs.push(layer.lower, layer.upper);
+  }
+  const seen = new Set<string>();
+  return refs.filter((ref) => {
+    const key = seriesRefKey(ref);
+    return seen.has(key) ? false : (seen.add(key), true);
+  });
+}
+
+/**
+ * Every published point of a series up to today, whatever dates its chart
+ * draws. The points do not depend on those dates, so a forecast made from them
+ * holds while the reader moves the timeline. Base 100 and a running total do
+ * depend on them: a value drawn is `points × scale + shift`.
+ */
+export interface ForecastHistory {
+  points: Points;
+  scale: number;
+  shift: number;
+}
+
+const historyCache = new WeakMap<Column, Map<string, Points>>();
+
+/** The whole transformed history up to `todayDay`, without the values that are not numbers. The same request gives the same object. */
+function wholeHistory(column: Column, transform: Transform, frequency: Frequency, todayDay: number): Points {
+  let cache = historyCache.get(column);
+  if (!cache) {
+    cache = new Map();
+    historyCache.set(column, cache);
+  }
+  const key = `${transform}|${frequency}|${todayDay}`;
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const all = transformColumn(column, transform, frequency, column.days[0] ?? todayDay, todayDay);
+  const points: Points = { days: [], values: [] };
+  all.days.forEach((day, position) => {
+    const value = all.values[position];
+    if (value == null || !Number.isFinite(value)) return;
+    points.days.push(day);
+    points.values.push(value);
+  });
+  cache.set(key, points);
+  return points;
+}
+
+/** `drawn` are the points of the window, which say where base 100 or the running total starts. */
+function forecastHistory(column: Column, transform: Transform, frequency: Frequency, todayDay: number, drawn: Points): ForecastHistory {
+  const points = wholeHistory(column, transform === "index" ? "level" : transform, frequency, todayDay);
+  if (transform !== "index" && transform !== "cumsum") return { points, scale: 1, shift: 0 };
+  for (let position = 0; position < drawn.days.length; position += 1) {
+    const index = indexAtOrBefore(points.days, drawn.days[position] ?? 0);
+    const raw = points.values[index];
+    const value = drawn.values[position];
+    if (raw == null || value == null || !Number.isFinite(value) || points.days[index] !== drawn.days[position]) continue;
+    if (transform === "cumsum") return { points, scale: 1, shift: value - raw };
+    if (raw !== 0) return { points, scale: value / raw, shift: 0 };
+  }
+  return { points, scale: 1, shift: 0 };
+}
+
+/** The history of a series as its year-over-year change. */
+export function yearlyHistory(context: Pick<PanelContext, "index" | "today">, item: BuiltSeries): Points | null {
+  const column = scaledColumn(context.index, item.ref, item.unit.scale, item.paired);
+  return column ? wholeHistory(column, "yoy", item.frequency, dayNumber(context.today)) : null;
+}
+
+/** The series of a widget over `panelRange`, or over the widget's own period when it has one. */
 export function buildSeries(
   context: Pick<PanelContext, "index" | "t" | "today">,
-  widget: Pick<WidgetSpec, "series" | "transform">,
-  range: { from: string; to: string },
-  compare: { a: string; b: string } | null,
+  widget: Pick<WidgetSpec, "series" | "transform" | "period" | "bands" | "layers" | "forecast">,
+  panelRange: { from: string; to: string },
 ): BuiltSeries[] {
   const { index, t } = context;
+  const range = widgetRange(widget.period, panelRange);
   const fromDay = dayNumber(range.from);
   const toDay = dayNumber(range.to);
   const todayDay = dayNumber(context.today);
   const built: BuiltSeries[] = [];
-  widget.series.forEach((ref, position) => {
+  drawnRefs(widget).forEach((ref, position) => {
     const unit = unitInfo(index, ref, widget.transform, t);
-    const column = scaledColumn(index, ref, unit.scale);
+    // Only the series the bands are around. The others read as they do on any chart.
+    const paired = widget.bands != null && position === 0 && pairsByDay(index, ref);
+    const column = scaledColumn(index, ref, unit.scale, paired);
     if (!column) return;
     const frequency = refFrequency(index, ref);
-    const aDay = compare ? dayNumber(compare.a) : null;
-    const bDay = compare ? dayNumber(compare.b) : null;
-    // With a comparison on, base 100 sits at point A, so B reads as the change.
-    // The base is the value A reads (the last one published on or before it), so A is exactly 100.
-    const baseDay = aDay ?? fromDay;
-    const baseRule = aDay != null ? "last" : "first";
-    const points = transformColumn(column, widget.transform, frequency, fromDay, toDay, baseDay, baseRule);
-    let compared: BuiltSeries["compare"] = null;
-    if (aDay != null && bDay != null) {
-      // A and B can sit outside the window, and the value A reads can be older than A.
-      const wideFrom = widget.transform === "cumsum" ? Math.min(fromDay, aDay) : Math.min(fromDay, aDay, column.days[0] ?? fromDay);
-      const wide =
-        widget.transform === "level"
-          ? column
-          : transformColumn(column, widget.transform, frequency, wideFrom, Math.max(toDay, bDay), baseDay, baseRule);
-      compared = { a: valueAt(wide, aDay), b: valueAt(wide, bDay) };
+    const points = transformColumn(column, widget.transform, frequency, fromDay, toDay);
+    let lead: Points | null = null;
+    if (widget.bands && position === 0) {
+      // A running total starts at the range, so it has nothing before it.
+      const start = widget.transform === "cumsum" ? fromDay : Math.min(fromDay, column.days[0] ?? fromDay);
+      lead = start === fromDay ? points : transformColumn(column, widget.transform, frequency, start, toDay, fromDay);
     }
     const ids = seriesRefIds(ref);
     const first = column.days.length > 0 ? (column.days[0] ?? 0) : null;
@@ -1268,10 +1703,12 @@ export function buildSeries(
       label: refTitle(index, ref),
       unit,
       frequency,
-      color: seriesColor(position),
+      color: widget.bands && position === 0 ? BAND_COLORS.value : seriesColor(position),
       points,
+      lead,
+      history: widget.forecast && position === 0 ? forecastHistory(column, widget.transform, frequency, todayDay, points) : null,
+      paired,
       gap: "id" in ref || "expr" in ref ? gapLimit(frequency) : Math.max(gapLimit(frequency), combineLag(refFrequency(index, { id: ref.b })) * 2),
-      compare: compared,
       publisher: [...new Set(ids.map((id) => index.get(id)?.publisher ?? ""))].filter(Boolean).join(" · "),
       ids,
       bounds: first != null && last != null ? { from: first, to: Math.min(last, todayDay) } : null,
@@ -1335,6 +1772,65 @@ export function niceTicks(min: number, max: number, count = 4): number[] {
   for (let value = start; value <= max + step * 0.5; value += step) ticks.push(Number(value.toPrecision(12)));
   if ((ticks[ticks.length - 1] ?? max) < max) ticks.push(Number(((ticks[ticks.length - 1] ?? 0) + step).toPrecision(12)));
   return ticks;
+}
+
+/**
+ * Moves labels apart so none covers another, as little as it can, and keeps
+ * them between `top` and `bottom`. Each comes back at its own `y`, the lowest
+ * on screen last. With more labels than room, the ones listed last are left out.
+ */
+export function spreadLabels<T extends { y: number; size: number }>(labels: T[], top: number, bottom: number): T[] {
+  const kept: T[] = [];
+  let room = bottom - top;
+  for (const label of labels) {
+    if (label.size > room) continue;
+    room -= label.size;
+    kept.push({ ...label });
+  }
+  kept.sort((a, b) => a.y - b.y);
+  let edge = top;
+  for (const label of kept) {
+    label.y = Math.max(label.y, edge + label.size / 2);
+    edge = label.y + label.size / 2;
+  }
+  edge = bottom;
+  for (const label of [...kept].reverse()) {
+    label.y = Math.min(label.y, edge - label.size / 2);
+    edge = label.y - label.size / 2;
+  }
+  return kept;
+}
+
+/** A label at the top of a chart, beside the date `at`. `after` and `before` are the widths it takes on each side of it. */
+export interface TopLabel {
+  at: number;
+  after: number;
+  before: number;
+}
+
+/** Room a label leaves around its date, so the one that ends there does not touch its line. */
+const TOP_GAP = 5;
+
+/**
+ * Puts each label on the first line where it covers no other: after its date
+ * when it fits there, else before it. The ones listed first choose first, and
+ * `marks` are the stretches of the first line that something else already has.
+ * Null for one with no room on any line, which is then not written.
+ */
+export function stackLabels(labels: TopLabel[], left: number, right: number, rows: number, marks: Array<[number, number]> = []): Array<{ row: number; before: boolean } | null> {
+  const taken: Array<Array<[number, number]>> = Array.from({ length: rows }, (_, row) => (row === 0 ? [...marks] : []));
+  return labels.map(({ at, after, before }) => {
+    // The line first and the side second, so a label only goes down when neither side of its date has room.
+    for (const [row, line] of taken.entries()) {
+      for (const side of [false, true]) {
+        const [start, end] = side ? [at - before, at + TOP_GAP] : [at - TOP_GAP, at + after];
+        if ((side ? start < left : end > right) || line.some(([from, to]) => end > from && start < to)) continue;
+        line.push([start, end]);
+        return { row, before: side };
+      }
+    }
+    return null;
+  });
 }
 
 export interface TimeTick {

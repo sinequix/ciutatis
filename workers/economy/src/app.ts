@@ -17,10 +17,10 @@ import {
   tokensMatch,
   type EconomyStore,
 } from "@ciutatis/economy";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 
 import type { EconomyGuide } from "./agent.js";
-import { spendFromBudget, type BudgetNamespace } from "./budget.js";
+import { meterModel, spendFromBudget, type BudgetNamespace } from "./budget.js";
 import { DecisionUnavailable, PANEL_KEY, decide, shape, type DecisionModel } from "./decide.js";
 import { guideResponse } from "./guide-http.js";
 import { writeFormula } from "./written.js";
@@ -35,7 +35,7 @@ export interface EconomyEnv {
   ECONOMY_INGEST_TOKEN?: string;
   /** "true" lets `/decide` call the model. Anything else answers 404 and the chat reads the message on its own. */
   ECONOMY_DECIDE_ENABLED?: string;
-  /** Messages one address may send to `/decide` in ten minutes. Defaults to the guide's limit. */
+  /** Requests of one address that may reach a model in ten minutes, on each of the three routes. Defaults to the guide's limit. */
   ECONOMY_DECIDE_LIMIT?: string;
   /**
    * "true" makes `/panel` serve the snapshot that also holds the series whose terms keep them private. Off in wrangler.toml:
@@ -47,9 +47,12 @@ export interface EconomyEnv {
   /** The text model that writes a request as a formula (`FORMULA_MODELS` in written.ts). Anything not on that list leaves the default. */
   ECONOMY_FORMULA_MODEL?: string;
   ECONOMY_GUIDE?: DurableObjectNamespace<EconomyGuide>;
-  /** The account's daily count of model calls (budget.ts). Without it, as in tests and a local worker, there is no daily cap. */
+  /** The account's daily count of model runs (budget.ts). Without it, as in tests and a local worker, there is no daily cap. */
   ECONOMY_DECIDE_BUDGET?: BudgetNamespace;
-  /** Model calls a day for the whole worker, across `/decide`, `/decide/shape` and `/decide/formula`. Defaults to 500. */
+  /**
+   * Model runs a day for the whole worker, across `/decide`, `/decide/shape` and `/decide/formula`. One new message of a
+   * single request makes about ten. Defaults to 500.
+   */
   ECONOMY_DECIDE_DAILY_CAP?: string;
 }
 
@@ -58,17 +61,31 @@ const decideHitsByKey = new Map<string, number[]>();
 const shapeHitsByKey = new Map<string, number[]>();
 const formulaHitsByKey = new Map<string, number[]>();
 const MAX_RATE_KEYS = 1024;
+/** The key of every request that says no address, or one that is not one. All of them share it. */
+const MISSING_ADDRESS = "missing-ip";
+/** The part of one address's limit that the requests with no address have among all of them. */
+const MISSING_ADDRESS_SHARE = 1 / 3;
+/** The model routes take one or two texts of MAX_GUIDE_CHARS. This leaves room for escapes and refuses the rest unread. */
+const MAX_MESSAGE_BYTES = 16 * 1024;
 const MAX_STORED_BYTES = 64 * 1024 * 1024;
 /** `raw/` holds what was downloaded, as it came. `snapshots/` holds what was built from it. */
 const STORE_KEY = /^(?:raw|snapshots)\/[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*){0,6}$/i;
 
 function clientAddress(header: string | undefined): string {
   const value = header?.trim() ?? "";
-  if (value.length === 0 || value.length > 64) return "missing-ip";
+  if (value.length === 0 || value.length > 64) return MISSING_ADDRESS;
   return value;
 }
 
-function rememberHits(key: string, hits: number[], table: Map<string, number[]> = hitsByKey): void {
+/** Counts one request against its address. False when the address is over its limit: that request is not counted. */
+function admitAddress(key: string, table: Map<string, number[]>, limit: number): boolean {
+  const own = key === MISSING_ADDRESS ? Math.max(1, Math.floor(limit * MISSING_ADDRESS_SHARE)) : limit;
+  const decision = allowRequest(table.get(key) ?? [], Date.now(), own, RATE_WINDOW_MS);
+  rememberHits(key, decision.hits, table);
+  return decision.ok;
+}
+
+function rememberHits(key: string, hits: number[], table: Map<string, number[]>): void {
   table.delete(key);
   if (hits.length === 0) return;
   table.set(key, hits);
@@ -89,6 +106,47 @@ function jsonError(error: unknown): Response {
     return Response.json({ error: error.message }, { status: 400 });
   }
   return Response.json({ error: "internal error" }, { status: 500 });
+}
+
+/**
+ * One of the three routes that call a model. The order is the point: the body is read and checked, `answer` looks in
+ * the cache, and only a run of the model asks the two limits (`meterModel`). A request that is not a message, or that
+ * was answered in the last day, spends nothing and is not counted against its address.
+ */
+function modelRoute(env: EconomyEnv, hits: Map<string, number[]>, answer: (env: EconomyEnv, body: { message: string; whole?: unknown }) => Promise<unknown>) {
+  return async (c: Context): Promise<Response> => {
+    if (env.ECONOMY_DECIDE_ENABLED !== "true" || !env.AI) return c.json({ error: "not found" }, 404);
+    if (Number(c.req.header("content-length") ?? "0") > MAX_MESSAGE_BYTES) return c.json({ error: "too large" }, 413);
+    const key = clientAddress(c.req.header("cf-connecting-ip"));
+    const metered = meterModel(
+      env.AI,
+      () => admitAddress(key, hits, decideLimit(env)),
+      (runs) => spendFromBudget(env.ECONOMY_DECIDE_BUDGET, env.ECONOMY_DECIDE_DAILY_CAP, runs),
+    );
+    // The page reads `reason` to say which limit it was. `error` keeps the text it always had.
+    const refused = (): Response | null => {
+      const reason = metered.refusal();
+      return reason && c.json({ error: reason === "daily-cap" ? "daily limit" : "rate limit", reason }, 429);
+    };
+    try {
+      let body: unknown;
+      try {
+        body = await c.req.json();
+      } catch {
+        return c.json({ error: "invalid JSON" }, 400);
+      }
+      const message = body && typeof body === "object" ? (body as { message?: unknown }).message : undefined;
+      if (typeof message !== "string") return c.json({ error: "message is required" }, 400);
+      const result = await answer({ ...env, AI: metered.model }, { ...(body as object), message });
+      // A formula request that ran out half way still has an answer, the words' reading. The limit is what to say.
+      return refused() ?? c.json(result as object);
+    } catch (error) {
+      const refusal = refused();
+      if (refusal) return refusal;
+      if (error instanceof DecisionUnavailable) return c.json({ error: "decision model unavailable" }, 503);
+      return jsonError(error);
+    }
+  };
 }
 
 export function createEconomyApp(store: EconomyStore, env: EconomyEnv): Hono {
@@ -162,10 +220,7 @@ export function createEconomyApp(store: EconomyStore, env: EconomyEnv): Hono {
 
   app.post("/api/economy/guide", async (c) => {
     try {
-      const key = clientAddress(c.req.header("cf-connecting-ip"));
-      const decision = allowRequest(hitsByKey.get(key) ?? [], Date.now(), RATE_LIMIT, RATE_WINDOW_MS);
-      rememberHits(key, decision.hits);
-      if (!decision.ok) return c.json({ error: "rate limit" }, 429);
+      if (!admitAddress(clientAddress(c.req.header("cf-connecting-ip")), hitsByKey, RATE_LIMIT)) return c.json({ error: "rate limit", reason: "rate-limit" }, 429);
       // The client session header is ignored. guide() runs in this isolate.
       return await guideResponse(store, c.req.raw);
     } catch (error) {
@@ -175,85 +230,37 @@ export function createEconomyApp(store: EconomyStore, env: EconomyEnv): Hono {
 
   // What the decision model says about one chat message: probabilities for the options the guide defines.
   // The page reads them with its own guide, which builds and checks the actions. No text of the model comes back.
-  app.post("/api/economy/decide", async (c) => {
-    if (env.ECONOMY_DECIDE_ENABLED !== "true" || !env.AI) return c.json({ error: "not found" }, 404);
-    try {
-      const key = clientAddress(c.req.header("cf-connecting-ip"));
-      const allowed = allowRequest(decideHitsByKey.get(key) ?? [], Date.now(), decideLimit(env), RATE_WINDOW_MS);
-      rememberHits(key, allowed.hits, decideHitsByKey);
-      if (!allowed.ok) return c.json({ error: "rate limit" }, 429);
-      if (!(await spendFromBudget(env.ECONOMY_DECIDE_BUDGET, env.ECONOMY_DECIDE_DAILY_CAP)).ok) return c.json({ error: "daily limit" }, 429);
-      let body: unknown;
-      try {
-        body = await c.req.json();
-      } catch {
-        return c.json({ error: "invalid JSON" }, 400);
-      }
-      const message = body && typeof body === "object" ? (body as { message?: unknown }).message : undefined;
-      if (typeof message !== "string") return c.json({ error: "message is required" }, 400);
+  app.post(
+    "/api/economy/decide",
+    modelRoute(env, decideHitsByKey, async (metered, { message, whole }) => {
       // The message this request is a part of, when the page split a longer one. It is only context for the questions.
-      const whole = (body as { whole?: unknown }).whole;
-      if (whole !== undefined && typeof whole !== "string") return c.json({ error: "whole must be text" }, 400);
-      const { decision, cached } = await decide(env, message, whole);
-      return c.json({ decision, cached });
-    } catch (error) {
-      if (error instanceof DecisionUnavailable) return c.json({ error: "decision model unavailable" }, 503);
-      return jsonError(error);
-    }
-  });
+      if (whole !== undefined && typeof whole !== "string") throw new EconomyInputError("whole must be text");
+      const { decision, cached } = await decide(metered, message, whole);
+      return { decision, cached };
+    }),
+  );
 
   // The shape of one chat message: where its requests start and which account it asks for. A handful of questions,
   // so it has its own count per address: a message of several requests asks it once for the message and once for each.
-  app.post("/api/economy/decide/shape", async (c) => {
-    if (env.ECONOMY_DECIDE_ENABLED !== "true" || !env.AI) return c.json({ error: "not found" }, 404);
-    try {
-      const key = clientAddress(c.req.header("cf-connecting-ip"));
-      const allowed = allowRequest(shapeHitsByKey.get(key) ?? [], Date.now(), decideLimit(env), RATE_WINDOW_MS);
-      rememberHits(key, allowed.hits, shapeHitsByKey);
-      if (!allowed.ok) return c.json({ error: "rate limit" }, 429);
-      if (!(await spendFromBudget(env.ECONOMY_DECIDE_BUDGET, env.ECONOMY_DECIDE_DAILY_CAP)).ok) return c.json({ error: "daily limit" }, 429);
-      let body: unknown;
-      try {
-        body = await c.req.json();
-      } catch {
-        return c.json({ error: "invalid JSON" }, 400);
-      }
-      const message = body && typeof body === "object" ? (body as { message?: unknown }).message : undefined;
-      if (typeof message !== "string") return c.json({ error: "message is required" }, 400);
-      const answer = await shape(env, message);
-      return c.json({ shape: answer.shape, cached: answer.cached });
-    } catch (error) {
-      if (error instanceof DecisionUnavailable) return c.json({ error: "decision model unavailable" }, 503);
-      return jsonError(error);
-    }
-  });
+  app.post(
+    "/api/economy/decide/shape",
+    modelRoute(env, shapeHitsByKey, async (metered, { message }) => {
+      const answer = await shape(metered, message);
+      return { shape: answer.shape, cached: answer.cached };
+    }),
+  );
 
   // A formula for one chat message, written by a text model, and the choice between it and the reading the page has.
   // The message is the only thing that comes in. Only the canonical text of a formula that was parsed and evaluated
   // goes out, with Clef 2's choice: no text of the model comes back. It has its own count per address, and a budget
   // of seven seconds inside the page's eight.
-  app.post("/api/economy/decide/formula", async (c) => {
-    if (env.ECONOMY_DECIDE_ENABLED !== "true" || !env.AI) return c.json({ error: "not found" }, 404);
-    try {
-      const key = clientAddress(c.req.header("cf-connecting-ip"));
-      const allowed = allowRequest(formulaHitsByKey.get(key) ?? [], Date.now(), decideLimit(env), RATE_WINDOW_MS);
-      rememberHits(key, allowed.hits, formulaHitsByKey);
-      if (!allowed.ok) return c.json({ error: "rate limit" }, 429);
-      if (!(await spendFromBudget(env.ECONOMY_DECIDE_BUDGET, env.ECONOMY_DECIDE_DAILY_CAP)).ok) return c.json({ error: "daily limit" }, 429);
-      let body: unknown;
-      try {
-        body = await c.req.json();
-      } catch {
-        return c.json({ error: "invalid JSON" }, 400);
-      }
-      const message = body && typeof body === "object" ? (body as { message?: unknown }).message : undefined;
-      if (typeof message !== "string" || message.trim().length === 0 || message.length > MAX_GUIDE_CHARS) return c.json({ error: "message is required" }, 400);
-      return c.json(await writeFormula(env, message));
-    } catch (error) {
-      if (error instanceof DecisionUnavailable) return c.json({ error: "decision model unavailable" }, 503);
-      return jsonError(error);
-    }
-  });
+  app.post(
+    "/api/economy/decide/formula",
+    modelRoute(env, formulaHitsByKey, async (metered, { message }) => {
+      if (message.trim().length === 0 || message.length > MAX_GUIDE_CHARS) throw new EconomyInputError("message is required");
+      return writeFormula(metered, message);
+    }),
+  );
 
   // The snapshot the panel draws, read from the bucket.
   // A second file in the bucket also holds the series whose terms keep them private (BYMA's indices). It is served only

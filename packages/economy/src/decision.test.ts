@@ -298,12 +298,14 @@ describe("the guide read with a decision", () => {
     for (const locale of ["es", "en"] as const) {
       const alone = assist({ ...context, locale }, locale === "es" ? "ayuda" : "help");
       const read = assist({ ...context, locale }, locale === "es" ? "ayuda" : "help", answers({ kind: { other: 0.9 }, count: { "0": 0.9 } }));
-      assert.match(alone.text, /No uso un modelo de lenguaje|No language model runs here/);
-      assert.doesNotMatch(read.text, /No uso un modelo|No language model/);
+      // The text says how this message was read, and never that the panel has no model.
+      assert.match(alone.text, /vocabulario fijo, sin un modelo|fixed vocabulary, without a model/);
+      assert.doesNotMatch(alone.text, /No uso un modelo|No language model/);
+      assert.doesNotMatch(read.text, /sin un modelo|without a model/);
       assert.match(read.text, /modelo de decisión|decision model/);
       const lost = assist({ ...context, locale }, "zzz qqq", answers({ kind: { other: 0.9 }, count: { "0": 0.9 } }));
       assert.equal(lost.understood, false);
-      assert.doesNotMatch(lost.text, /No uso un modelo|No language model/);
+      assert.doesNotMatch(lost.text, /sin un modelo|without a model/);
     }
   });
 

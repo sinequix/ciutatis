@@ -5,19 +5,28 @@ import { describe, it } from "node:test";
 import { assist, normalizeText, type AssistantContext } from "./assistant.js";
 import { DEFINITIONS, PUBLISHED_SERIES, isUnofficialSeries } from "./catalog.js";
 import {
+  BAND_WINDOW,
+  MAX_COMPARE_POINTS,
+  MAX_FORECAST,
+  MAX_LAYERS,
+  MAX_NOTE_CHARS,
   MAX_SHARE_CHARS,
   MAX_WIDGETS,
   PRESET_IDS,
   SERIES,
   SHARE_KEY,
   applyActions,
+  comparePoints,
   dashboardFromUnknown,
+  normalizeWidget,
   openDashboard,
   presetWidgets,
   reduceDashboard,
   seriesRefIds,
   shareFragment,
+  widgetRange,
   type DashboardState,
+  type WidgetDraft,
 } from "./dashboard.js";
 import { purchasesOff, rebaseRealExchangeRate } from "./derive.js";
 import { IndexedStore, SeriesIndex, assertPacked, dayNumber, isoDay, mergePacked, packSnapshot } from "./pack.js";
@@ -283,6 +292,39 @@ describe("dashboard reducer", () => {
     assert.equal(state.widgets.length, MAX_WIDGETS);
   });
 
+  it("compares two to four dates, sorted and without repeats", () => {
+    const start = empty(index);
+    const points = (list: unknown[]) => reduceDashboard(start, { type: "setComparePoints", points: list as string[] }).compare;
+    assert.equal(MAX_COMPARE_POINTS, 4);
+    assert.deepEqual(points(["2025-06-01", "2024-06-01"]), { a: "2024-06-01", b: "2025-06-01" });
+    assert.deepEqual(points(["2026-01-01", "2024-06-01", "2025-06-01", "2024-06-01"]), { a: "2024-06-01", b: "2025-06-01", more: ["2026-01-01"] });
+    assert.deepEqual(points(["2020-01-01", "2024-01-01", "2023-01-01", "2022-01-01", "2021-01-01"]), {
+      a: "2020-01-01",
+      b: "2021-01-01",
+      more: ["2022-01-01", "2023-01-01"],
+    });
+    // One valid date is no comparison, and neither is one date said twice.
+    for (const list of [[], ["2024-01-01"], ["2024-01-01", "2024-01-01"], ["2024-01-01", "2024-13-40", "x", 7, null]]) assert.equal(points(list), null);
+
+    const on = reduceDashboard(start, { type: "setComparePoints", points: ["2023-01-01", "2024-01-01", "2025-01-01"] });
+    assert.deepEqual(comparePoints(on.compare), ["2023-01-01", "2024-01-01", "2025-01-01"]);
+    assert.equal(reduceDashboard(on, { type: "setComparePoints", points: ["2025-01-01", "2024-01-01", "2023-01-01"] }), on);
+    assert.equal(reduceDashboard(on, { type: "setComparePoints", points: ["2025-01-01"] }).compare, null);
+    assert.equal(reduceDashboard(on, { type: "setComparePoints", points: "2025" as unknown as string[] }), on);
+    // Two dates asked for are two dates, also when A and B were already those.
+    assert.deepEqual(reduceDashboard(on, { type: "setCompare", a: "2023-01-01", b: "2024-01-01" }).compare, { a: "2023-01-01", b: "2024-01-01" });
+    assert.equal(reduceDashboard(on, { type: "clearCompare" }).compare, null);
+    assert.equal(reduceDashboard(start, { type: "setComparePoints", points: [] }), start);
+  });
+
+  it("reads the points of any comparison, and none from a date compared with itself", () => {
+    assert.deepEqual(comparePoints(null), []);
+    assert.deepEqual(comparePoints(undefined), []);
+    assert.deepEqual(comparePoints({ a: "2024-01-01", b: "2025-01-01" }), ["2024-01-01", "2025-01-01"]);
+    assert.deepEqual(comparePoints({ a: "2024-01-01", b: "2025-01-01", more: ["2026-01-01", "2023-01-01"] }), ["2023-01-01", "2024-01-01", "2025-01-01", "2026-01-01"]);
+    assert.deepEqual(comparePoints({ a: "2024-01-01", b: "2024-01-01" }), []);
+  });
+
   it("reads a stored dashboard and drops what the catalog does not have", () => {
     const stored = {
       version: 1,
@@ -335,6 +377,111 @@ describe("dashboard reducer", () => {
   });
 });
 
+describe("period, bands, forecast and layers of a chart", () => {
+  const index = fixture();
+  const known = (id: string) => index.has(id);
+  const add = (extra: Record<string, unknown>, kind = "chart") => normalizeWidget({ kind, series: [{ id: SERIES.reserves }], ...extra }, "w1", known);
+  const full = {
+    period: "3m",
+    bands: { mode: "rolling", window: 20, levels: [1, 2] },
+    forecast: { method: "holt", horizon: 12, level: 80 },
+    layers: [
+      { type: "line", ref: { id: SERIES.wholesale }, style: "dashed", label: "Mayorista" },
+      { type: "band", lower: { id: SERIES.wholesale }, upper: { id: SERIES.retail } },
+      { type: "rule", value: 40000, label: "Meta", style: "dotted" },
+      { type: "note", at: "2025-04-11", text: "Salida del cepo" },
+    ],
+  };
+
+  it("keeps the fields of a chart that are valid, and leaves a plain chart as it was", () => {
+    const widget = add(full);
+    assert.deepEqual({ period: widget?.period, bands: widget?.bands, forecast: widget?.forecast, layers: widget?.layers }, full);
+    assert.deepEqual(add({}), { id: "w1", kind: "chart", span: 2, series: [{ id: SERIES.reserves }], transform: "level", mark: "line" });
+  });
+
+  it("gives them to charts only", () => {
+    const stat = add(full, "stat");
+    assert.ok(stat);
+    for (const field of ["period", "bands", "forecast", "layers"]) assert.ok(!(field in stat), field);
+  });
+
+  it("drops a period that is not one and orders two dates", () => {
+    assert.equal(add({ period: "2m" })?.period, undefined);
+    assert.equal(add({ period: { from: "2025-02-30x", to: "2025-03-01" } })?.period, undefined);
+    assert.equal(add({ period: { from: "2025-01-01" } })?.period, undefined);
+    assert.deepEqual(add({ period: { from: "2025-03-01", to: "2025-01-01" } })?.period, { from: "2025-01-01", to: "2025-03-01" });
+  });
+
+  it("needs a mode for bands, and falls back on a window or levels it cannot use", () => {
+    assert.equal(add({ bands: { mode: "bollinger", window: 20, levels: [1] } })?.bands, undefined);
+    assert.equal(add({ bands: true })?.bands, undefined);
+    assert.deepEqual(add({ bands: { mode: "static" } })?.bands, { mode: "static", window: BAND_WINDOW.fallback, levels: [1, 2] });
+    for (const window of [BAND_WINDOW.min - 1, BAND_WINDOW.max + 1, 20.5, "20"]) {
+      assert.equal(add({ bands: { mode: "rolling", window, levels: [2] } })?.bands?.window, BAND_WINDOW.fallback, String(window));
+    }
+    assert.deepEqual(add({ bands: { mode: "rolling", window: 60, levels: [3, 1, 1, 7] } })?.bands, { mode: "rolling", window: 60, levels: [1, 3] });
+  });
+
+  it("needs a horizon for a forecast and refuses a method or a level it does not have", () => {
+    assert.deepEqual(add({ forecast: { horizon: 6 } })?.forecast, { method: "auto", horizon: 6, level: 95 });
+    for (const forecast of [{ method: "arima", horizon: 6 }, { method: "auto" }, { horizon: 0 }, { horizon: MAX_FORECAST + 1 }, { horizon: 6, level: 90 }]) {
+      assert.equal(add({ forecast })?.forecast, undefined, JSON.stringify(forecast));
+    }
+  });
+
+  it("drops the layers it cannot draw and keeps the others in order", () => {
+    const layers = add({
+      layers: [
+        { type: "line", ref: { id: "bcra.monetarias.424242" } },
+        { type: "band", lower: { id: SERIES.wholesale }, upper: { id: "nope" } },
+        { type: "rule", value: Number.POSITIVE_INFINITY },
+        { type: "note", at: "ayer", text: "x" },
+        { type: "note", at: "2025-01-01", text: "   " },
+        { type: "arrow" },
+        null,
+        { type: "line", ref: { id: SERIES.retail }, style: "wavy" },
+        { type: "note", at: "2025-01-01", text: "x".repeat(200) },
+      ],
+    })?.layers;
+    assert.deepEqual(layers, [
+      { type: "line", ref: { id: SERIES.retail } },
+      { type: "note", at: "2025-01-01", text: "x".repeat(MAX_NOTE_CHARS) },
+    ]);
+    assert.equal(add({ layers: [{ type: "arrow" }] })?.layers, undefined);
+    assert.equal(add({ layers: Array.from({ length: 30 }, (_, value) => ({ type: "rule", value })) })?.layers?.length, MAX_LAYERS);
+  });
+
+  it("survives an update of another field, a duplicate and a share link, and goes away when it is cleared", () => {
+    const widget = { kind: "chart", series: [{ id: SERIES.reserves }], ...full } as WidgetDraft;
+    let state = applyActions(empty(index), [{ type: "addWidget", widget }, { type: "updateWidget", id: "w1", patch: { span: 4 } }, { type: "duplicateWidget", id: "w1" }], known);
+    assert.equal(state.widgets[0]?.span, 4);
+    for (const item of state.widgets) assert.deepEqual({ period: item.period, bands: item.bands, forecast: item.forecast, layers: item.layers }, full, item.id);
+
+    const opened = openDashboard({ hash: `#${shareFragment(state)}`, stored: null }, known);
+    assert.deepEqual(opened.state, state);
+
+    state = reduceDashboard(state, { type: "updateWidget", id: "w1", patch: { bands: { mode: "static", window: 20, levels: [1, 2] }, period: "12m" } }, known);
+    assert.equal(state.widgets[0]?.bands?.mode, "static");
+    assert.equal(state.widgets[0]?.period, "12m");
+    assert.equal(state.widgets[1]?.bands?.mode, "rolling");
+    state = reduceDashboard(state, { type: "updateWidget", id: "w1", patch: { bands: undefined, period: undefined } }, known);
+    assert.ok(state.widgets[0] && !("bands" in state.widgets[0]) && !("period" in state.widgets[0]));
+  });
+
+  it("reads a length back from the end of the panel's range", () => {
+    const range = { from: "2020-01-01", to: "2026-12-18" };
+    assert.equal(widgetRange(undefined, range), range);
+    assert.deepEqual(widgetRange("1m", range), { from: "2026-11-18", to: "2026-12-18" });
+    assert.deepEqual(widgetRange("12m", range), { from: "2025-12-18", to: "2026-12-18" });
+    // There is no 31 November and no 31 February: the month's last day.
+    assert.equal(widgetRange("1m", { from: "2020-01-01", to: "2026-12-31" }).from, "2026-11-30");
+    assert.equal(widgetRange("3m", { from: "2020-01-01", to: "2026-05-31" }).from, "2026-02-28");
+    assert.equal(widgetRange("3m", { from: "2020-01-01", to: "2026-01-15" }).from, "2025-10-15");
+    // Two dates are used as they are, even outside the panel's range.
+    assert.deepEqual(widgetRange({ from: "2019-01-01", to: "2019-02-01" }, range), { from: "2019-01-01", to: "2019-02-01" });
+  });
+});
+
 describe("share links and the saved panel", () => {
   const index = fixture();
   const known = (id: string) => index.has(id);
@@ -350,6 +497,33 @@ describe("share links and the saved panel", () => {
 
     const unknownSeries = shareFragment({ ...shared, widgets: [{ ...shared.widgets[0]!, series: [{ id: "bcra.monetarias.424242" }] }] });
     assert.deepEqual(openDashboard({ hash: `#${unknownSeries}`, stored: null }, known).state?.widgets, []);
+  });
+
+  it("loads a comparison written before there were four points as it was, and one with more", () => {
+    const written = (compare: unknown) => ({ version: 1, range: { from: "2023-01-01", to: TODAY }, compare, widgets: [] });
+    const saved = (compare: unknown) => openDashboard({ hash: "", stored: JSON.stringify(written(compare)) }, known).state;
+    const linked = (compare: unknown) => {
+      const text = btoa(JSON.stringify(written(compare))).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+      return openDashboard({ hash: `#${SHARE_KEY}${text}`, stored: null }, known).state;
+    };
+    for (const open of [saved, linked]) {
+      const old = { a: "2023-12-13", b: "2026-12-17" };
+      assert.deepEqual(open(old), written(old));
+      assert.deepEqual(open(null), written(null));
+      assert.deepEqual(open({ a: "2023-12-13", b: "2023-12-13" })?.compare, { a: "2023-12-13", b: "2023-12-13" });
+      const four = { ...old, b: "2024-12-13", more: ["2025-12-13", "2026-12-17"] };
+      assert.deepEqual(open(four), written(four));
+      // What a stranger's link holds is sorted, deduped and cut like any other.
+      assert.deepEqual(open({ ...four, more: ["2026-12-17", "2020-01-01", "junk", 4, "2020-01-01", "2021-01-01"] })?.compare, {
+        a: "2020-01-01",
+        b: "2021-01-01",
+        more: ["2023-12-13", "2024-12-13"],
+      });
+      assert.deepEqual(open({ ...old, more: "2025-01-01" })?.compare, old);
+      assert.deepEqual(open({ ...old, more: [] })?.compare, old);
+    }
+    const four = reduceDashboard(empty(index), { type: "setComparePoints", points: ["2023-12-13", "2024-12-13", "2025-12-13", "2026-12-17"] });
+    assert.deepEqual(openDashboard({ hash: `#${shareFragment(four)}`, stored: null }, known).state, four);
   });
 
   it("keeps the reader's saved panel apart when a link shows a different one", () => {
@@ -406,7 +580,10 @@ describe("presets and vocabulary against the shipped snapshot", () => {
         (id) => index.has(id),
       );
       assert.equal(state.widgets.length, drafts.length, preset);
+      // The reducer drops a forecast it does not accept, and the card would say nothing.
+      state.widgets.forEach((widget, position) => assert.deepEqual(widget.forecast, drafts[position]?.forecast, preset));
     }
+    assert.ok(presetWidgets("forecasts").every((draft) => draft.forecast));
   });
 
   it("carries the same titles, units, formulas and licences as the catalog", () => {
