@@ -250,10 +250,14 @@ const folderOf = (userId: string): string => `shares/${encodeURIComponent(userId
 /** How old numbers without a link have to be to know that nobody is publishing them right now. */
 const ORPHAN_AFTER_MS = 3_600_000;
 
+/** How long a link that is over stays in its author's list. After that it answers as one that never was. More than a day, which is what the daily count looks at. */
+const OVER_DAYS = 30;
+
 /**
  * Nothing here runs on a schedule, so a person's own visits are when what they left behind goes: before they publish and when
- * they open their list. It closes the links that are over, and deletes numbers that no link has, which a worker stopped in the
- * middle of a publication leaves. What fails is tried again the next time, and never keeps them from what they came for.
+ * they open their list. It closes the links that are over, takes the old ones out of the database, and deletes numbers that no
+ * link has, which a worker stopped in the middle of a publication leaves. What fails is tried again the next time, and never
+ * keeps them from what they came for.
  */
 async function tidy(env: SharesEnv, userId: string, at: number): Promise<void> {
   const now = new Date(at).toISOString();
@@ -264,6 +268,10 @@ async function tidy(env: SharesEnv, userId: string, at: number): Promise<void> {
       .bind(userId)
       .all<StatusRow & Pick<ShareRow, "id" | "user_id" | "data_key">>();
     await Promise.all(results.filter((row) => isOver(row, now)).map((row) => close(env, row, now)));
+    // Only the ones whose numbers are gone: the row is what says where they are. Its reports go with it.
+    await env.DB.prepare("DELETE FROM economy_shares WHERE user_id = ?1 AND data_key IS NULL AND (revoked_at < ?2 OR expires_at < ?2)")
+      .bind(userId, new Date(at - OVER_DAYS * DAY_MS).toISOString())
+      .run();
     const kept = new Set(results.map((row) => row.data_key));
     const listed = await env.SHARES?.list({ prefix: folderOf(userId) });
     const orphans = (listed?.objects ?? []).filter((file) => !kept.has(file.key) && file.uploaded.getTime() < at - ORPHAN_AFTER_MS);

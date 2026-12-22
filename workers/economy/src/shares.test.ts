@@ -550,6 +550,52 @@ describe("the numbers nobody can read", () => {
   });
 });
 
+describe("the links that are over", () => {
+  it("go with their reports after thirty days, and nothing else does", async () => {
+    const { saved, share: retired } = await published();
+    const expired = (await publish(saved, { expiresInDays: 7 })).json.share;
+    const live = (await publish(saved)).json.share;
+    await profile("beto", { displayName: "Beto" });
+    const other = (await publish(await save(undefined, "beto"), {}, "beto")).json.share;
+    await report(retired.id);
+    for (const [id, who] of [[retired.id, "ana"], [other.id, "beto"]]) await call("PATCH", `/me/shares/${id}`, { who, body: { retire: true } });
+    const ids = async () => (await env.DB.prepare("SELECT id FROM economy_shares ORDER BY rowid").all<{ id: string }>()).results.map((row) => row.id);
+    now += 29 * DAY_MS;
+    const second = (await publish(saved)).json.share;
+    assert.deepEqual(await ids(), [retired.id, expired.id, live.id, other.id, second.id]);
+    now += 2 * DAY_MS;
+    const third = (await publish(saved)).json.share;
+    assert.deepEqual(await ids(), [expired.id, live.id, other.id, second.id, third.id]);
+    assert.equal(await count("economy_share_reports"), 0);
+    assert.deepEqual(refusal(await visit(retired.id)), [404, "not-found"]);
+    now += 7 * DAY_MS;
+    assert.deepEqual((await call("GET", "/me/shares")).json.shares.map((item: any) => item.id).sort(), [live.id, second.id, third.id].sort());
+    assert.equal((await visit(live.id, "/data")).status, 200);
+  });
+
+  it("stay while their numbers could not be deleted, which is how those are found", async () => {
+    const { share } = await published();
+    bucket.broken = true;
+    await call("PATCH", `/me/shares/${share.id}`, { body: { retire: true } });
+    now += 40 * DAY_MS;
+    assert.equal((await call("GET", "/me/shares")).json.shares.length, 1);
+    bucket.broken = false;
+    assert.equal((await call("GET", "/me/shares")).json.shares.length, 0);
+    assert.equal(bucket.files.size, 0);
+  });
+
+  it("still count toward the ones of a day", async () => {
+    await profile();
+    const saved = await save();
+    now -= 40 * DAY_MS;
+    for (let at = 0; at < MAX_SHARES_PER_DAY; at += 1) await call("PATCH", `/me/shares/${(await publish(saved)).json.share.id}`, { body: { retire: true } });
+    assert.deepEqual(refusal(await publish(saved)), [403, "share-day-limit"]);
+    now += 40 * DAY_MS;
+    assert.equal((await publish(saved)).status, 201);
+    assert.equal(await count("economy_shares"), 1);
+  });
+});
+
 describe("the links of a person", () => {
   it("are listed for them alone, with the ones that are live first", async () => {
     const { saved, share } = await published({ title: "Uno" });
