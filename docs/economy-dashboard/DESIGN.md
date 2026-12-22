@@ -745,7 +745,7 @@ Escrito el 2026-12-22 y sin desplegar. Es el paso 2 de `PROPUESTA-GUARDAR-COMPAR
 | `POST /api/economy/me/panels` | Crea. `{ title, note?, followLatest?, state }` |
 | `GET /api/economy/me/panels/:id` | Abre uno |
 | `PUT /api/economy/me/panels/:id` | Guarda o cambia el nombre. `updatedAt` es obligatorio: es la versión que se editó |
-| `DELETE /api/economy/me/panels/:id` | Borra. La fila queda marcada hasta 30 días |
+| `DELETE /api/economy/me/panels/:id` | Borra. La fila queda marcada un tiempo: ver "Paneles borrados" |
 | `POST /api/economy/me/panels/:id/restore` | Deshace el borrado. No estaba en la propuesta: sin ella, "Deshacer" no podía volver con el mismo panel |
 
 Errores: `{ error, reason }` con 400, 401 (`signed-out`), 403 (`origin`, `other-person`, `panel-limit`), 404, 409 (`conflict`, con la versión nueva), 413, 415, 422 (`unreadable`, con el id y el título) y 503 si la cuenta o la lista de series publicadas no responden. La página tiene un texto para cada uno, en los dos idiomas.
@@ -762,11 +762,20 @@ Qué controla el servidor antes de guardar:
 
 **Paneles borrados.** Se guardan 30 días, y como mucho los últimos 50 de cada persona. Lo que pasa de ahí se borra para siempre cuando esa misma persona guarda uno nuevo o borra otro, en la misma transacción y sin tarea programada. Una persona tiene entonces 100 filas como mucho. Nadie se encuentra con ese tope: la página solo ofrece deshacer el último borrado, y borrar siempre se puede. Quien no vuelve a guardar ni a borrar conserva sus borrados más de 30 días. Lo publicado desde un panel queda.
 
-**Un panel guardado que no se puede leer.** Puede pasar si una versión posterior deja de aceptar lo que otra guardó. Abrirlo responde 422 con su id y su título, y la página lo nombra y ofrece "Mis paneles". Ahí se le puede cambiar el nombre y se puede borrar.
+**Qué ve la persona** en cada caso de estos:
 
-**Un borrador que no se puede leer.** La página lo dice y abre la vista que corresponde. El texto dañado queda en el navegador hasta que el lector cambia algo.
+| Caso | Qué dice la página | Qué puede hacer |
+|---|---|---|
+| Ingresó otra persona y había un panel de la anterior en pantalla | "Ingresaste con otra cuenta. El panel que estaba abierto es de la anterior, y sus cambios la esperan en este navegador." | Seguir con lo suyo |
+| Lo mismo, sin un panel de la anterior en pantalla, después de un pedido rechazado | "En este navegador ahora está abierta otra cuenta. No hicimos lo que pediste." | Pedirlo de nuevo, ya con su cuenta |
+| Apretó "Guardar", ingresó, y mientras tanto el botón Atrás cambió lo que había en pantalla | "No guardamos nada: cambió lo que había en pantalla. Si querés guardar lo que ves ahora, tocá «Guardar» otra vez." | Apretar "Guardar" otra vez |
+| Un panel guardado no se puede leer (422). Puede pasar si una versión posterior deja de aceptar lo que otra guardó | "No abrimos «título». Se guardó con otra versión del sitio y esta no lo puede leer…" | Ir a "Mis paneles", y ahí cambiarle el nombre o borrarlo |
+| Deshace un borrado que ya se borró para siempre (404) | "Ese panel ya no está en tu cuenta." | Nada más |
+| El borrador de este navegador no se puede leer | "No pudimos leer el borrador que había en este navegador. Si armás otro, lo reemplaza." El texto dañado queda hasta que cambia algo | Seguir con la vista que se abrió |
 
 **Orden para desplegar.** (1) La migración `0013_economy_panels.sql`, que solo agrega una tabla. (2) `workers/economy`, que suma el binding `ACCOUNTS`; `workers/api` no cambia. (3) La página. Si la página sale primero, "Guardar" responde que la cuenta no contesta y el borrador sigue. Para volver atrás, primero la página y después el worker. La tabla puede quedar. La dirección de prueba de la página no tiene estas rutas, así que ahí no se puede probar guardar.
+
+Qué mirar después del paso 2, sin una cuenta: `GET /api/economy/me/panels` sin cookie da 401 (`signed-out`), y prueba que el código nuevo responde. Con una cookie cualquiera (`Cookie: x=1`) también da 401, y prueba que `ACCOUNTS` anda: un 503 (`session-unavailable`) dice que no. Un `POST` con JSON y sin `Origin` da 403 (`origin`). El encabezado se controla después de la sesión, así que sin una sesión de verdad no se ve. Con una, el mismo `GET` sin `x-ciutatis-person` tiene que dar 403 (`other-person`): el 200 lo recibe solo la página.
 
 ### 6.5 Paneles publicados con un enlace
 
