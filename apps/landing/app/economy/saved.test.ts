@@ -10,11 +10,13 @@ import {
   isUnsaved,
   leftBehind,
   onScreen,
+  pressedOn,
   readShelf,
   sameContent,
   saveBody,
   settled,
   settledAlone,
+  stillOn,
   shelfAfter,
   shelfAsked,
   shelfHolds,
@@ -378,6 +380,22 @@ test("what the server left out of an open panel goes as a step, and an undo brin
   const back = run(after, undo);
   assert.ok(sameContent(state(back), sent));
   assert.equal(isUnsaved(onScreen(back.history)!), true);
+});
+
+test("what Guardar was pressed on is not the panel, the draft or the edits that Back brings behind the sign-in", () => {
+  const draft = reader();
+  const one = openSaved(draft, "p1");
+  const edited = run(one, drop("w1"));
+  const two = openSaved(edited, "p2");
+  const view = run(draft, tab("debt"));
+  const worlds = [draft, one, edited, two, view];
+  for (const world of worlds) {
+    const pressed = pressedOn(world.history);
+    for (const other of worlds) assert.equal(stillOn(pressed, other.history), other === world);
+  }
+  // Going away and coming back is the same panel again, and one step further is not.
+  assert.ok(stillOn(pressedOn(edited.history), run(two, undo).history));
+  assert.ok(!stillOn(pressedOn(edited.history), run(two, undo, undo).history));
 });
 
 test("a panel saved while the reader went on to something else changes nothing on screen", () => {

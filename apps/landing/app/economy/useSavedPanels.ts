@@ -10,6 +10,7 @@ import {
   isUnsaved,
   leftBehind,
   onScreen,
+  pressedOn,
   readShelf,
   saveBody,
   settled,
@@ -17,9 +18,11 @@ import {
   shelfAfter,
   shelfAsked,
   shelfHolds,
+  stillOn,
   unsavedIn,
   type DraftOnDisk,
   type OpenSaved,
+  type Pressed,
   type SavedSummary,
 } from "./saved";
 import { SAVING, changePanel, createPanel, readPanel, type Failure } from "./saved-api";
@@ -83,8 +86,8 @@ export async function openAtStart({ search, shared, rules, today }: { search: st
   return alone ? { session, ...alone, notOpened: null } : { ...nothing, session, notOpened };
 }
 
-/** What signing in was for. `id` is the panel "Guardar" was pressed on, when the session ended while it was saved. */
-export type After = { kind: "save"; id?: string } | { kind: "open"; id: string | null } | { kind: "share" };
+/** What signing in was for. A save always says what it was of. */
+export type After = { kind: "save"; on: Pressed } | { kind: "open"; id: string | null } | { kind: "share" };
 
 export interface SaveFields {
   title: string;
@@ -440,7 +443,8 @@ export function useSavedPanels({
       return fail(t.notSaved(panel.title), { label: t.backToPanel, run: () => send({ type: "panel", id: panel.id, rules: ready.rules }) });
     }
     if (newer) return setDialog({ kind: "conflict", id: panel.id, updatedAt: newer });
-    if (failure === "signed-out") return setDialog({ kind: "signin", after: { kind: "save", id: panel.id }, ended: true });
+    const { history: now } = page.current;
+    if (failure === "signed-out" && now) return setDialog({ kind: "signin", after: { kind: "save", on: pressedOn(now) }, ended: true });
     if (failure === "not-found") return setDialog({ kind: "save", how: "copy", reason: t.deletedElsewhere });
     const why = `${t.failures[failure]} ${t.notLost}`;
     // In a dialog it is said there: the page behind is out of reach.
@@ -475,7 +479,8 @@ export function useSavedPanels({
     const failure = answer.ok ? "generic" : answer.failure;
     if (failure === "signed-out") {
       setWho(null);
-      return setDialog({ kind: "signin", after: { kind: "save" }, ended: true });
+      // What was sent, and not what is on screen by now: the name they typed is for that.
+      return setDialog({ kind: "signin", after: { kind: "save", on: pressedOn(now) }, ended: true });
     }
     setProblem(`${t.failures[failure]} ${t.notLost}`);
     if (failure === "other-person") void lookAgain(true);
@@ -507,11 +512,21 @@ export function useSavedPanels({
     return false;
   }
 
+  /** What is on screen is not what "Guardar" was pressed on. It is not saved in its place: they press again if they want it. */
+  function somethingElse() {
+    close();
+    fail(t.somethingElse);
+  }
+
   /** "Guardar": a panel of the account is saved where it was, and anything else gets a name first. */
   async function save() {
-    if (writing.current || !(await somebody({ kind: "save" }))) return;
-    const now = page.current.history;
-    const panel = now && onScreen(now);
+    const { history: before } = page.current;
+    if (!before || writing.current) return;
+    const on = pressedOn(before);
+    if (!(await somebody({ kind: "save", on }))) return;
+    const { history: now } = page.current;
+    if (!now || !stillOn(on, now)) return somethingElse();
+    const panel = onScreen(now);
     if (!panel) return nameIt("draft");
     if (!isUnsaved(panel)) return say(t.nothingToSave);
     await put(panel);
@@ -565,8 +580,7 @@ export function useSavedPanels({
     const panel = onScreen(now);
     if (after.kind === "share") return shareWhatIsHere();
     if (after.kind === "save") {
-      // Only the panel "Guardar" was pressed on goes up. The browser's Back button can have changed the one on screen.
-      if (after.id && after.id !== panel?.id) return close();
+      if (!stillOn(after.on, now)) return somethingElse();
       // What was typed is still there, for a session that ended in the middle of a "Guardar como…".
       if (!panel || fields) return nameIt(panel ? "copy" : "draft");
       return isUnsaved(panel) ? void put(panel) : say(t.nothingToSave);

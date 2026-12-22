@@ -60,6 +60,17 @@ export function onScreen(history: PanelHistory): OpenSaved | null {
   return panel == null ? null : (history.panels[panel] ?? null);
 }
 
+/** What was on screen when "Guardar" was pressed: a panel of the account, or the draft when `panel` is null, with its content. */
+export interface Pressed {
+  panel: string | null;
+  state: DashboardState;
+}
+
+export const pressedOn = (history: PanelHistory): Pressed => ({ panel: history.present.panel, state: history.present.state });
+
+/** Whether that is still what is on screen. The browser's Back button works behind a dialog, and can bring something else. */
+export const stillOn = (pressed: Pressed, history: PanelHistory): boolean => pressed.panel === history.present.panel && sameContent(pressed.state, history.present.state);
+
 // ── What this browser keeps ────────────────────────────────────────────────
 
 /** Edits of a panel that are not in the account. */
