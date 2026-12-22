@@ -81,8 +81,9 @@ export async function openAtStart({ search, shared, rules, today }: { search: st
     if (opened) return { session, ...opened, notOpened: null };
   }
   const alone = !answer.ok && answer.failure === "not-found" && copy ? settledAlone(id, copy, rules, today) : null;
-  const title = copy?.title || (shelf.open?.id === id ? shelf.open.title : "");
-  const notOpened: NotOpened = { id, title, why: answer.ok ? "generic" : answer.failure };
+  const title = (answer.ok ? answer.data.panel.title : answer.title) || copy?.title || (shelf.open?.id === id ? shelf.open.title : "");
+  // It came, and this page cannot read it: a page older than the panel, for one.
+  const notOpened: NotOpened = { id, title, why: answer.ok ? "unreadable" : answer.failure };
   return alone ? { session, ...alone, notOpened: null } : { ...nothing, session, notOpened };
 }
 
@@ -392,7 +393,7 @@ export function useSavedPanels({
       else if (lostSomething(result.dropped)) say(t.dropped(result.dropped));
       return close();
     }
-    const failure = answer.ok ? "generic" : answer.failure;
+    const failure = answer.ok ? "unreadable" : answer.failure;
     if (here) {
       // It opened before in this visit, and nothing in it was changed since.
       send({ type: "panel", id, rules });
@@ -402,8 +403,9 @@ export function useSavedPanels({
       setWho(null);
       return setDialog({ kind: "signin", after: { kind: "open", id }, ended: true });
     }
-    if (dialog?.kind === "panels") return setProblem(t.failures[failure]);
-    setNotOpened({ id, title: "", why: failure });
+    const title = (answer.ok ? answer.data.panel.title : answer.title) ?? "";
+    if (dialog?.kind === "panels") return setProblem(failure === "unreadable" ? t.openFailed(t.failures[failure], title) : t.failures[failure]);
+    setNotOpened({ id, title, why: failure });
   }
 
   // ── Saving ───────────────────────────────────────────────────────────────

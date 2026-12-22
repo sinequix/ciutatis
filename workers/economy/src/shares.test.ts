@@ -293,6 +293,16 @@ describe("publishing", () => {
     await nothingWritten();
   });
 
+  it("says that a stored panel cannot be read, and never answers 500", async () => {
+    await profile();
+    for (const json of ['{"version":99}', "{"]) {
+      const saved = await save();
+      await env.DB.prepare("UPDATE economy_panels SET state_json = ?2 WHERE id = ?1").bind(saved.id, json).run();
+      assert.deepEqual(refusal(await publish(saved)), [422, "unreadable"]);
+    }
+    await nothingWritten();
+  });
+
   it("says which widgets stay out, and waits for the person to accept each one", async () => {
     await profile();
     const saved = await save(panel(chart("w1", SERIES.reserves), chart("w2", SERIES.reserves, RELAYED), { id: "w3", kind: "auctions", span: 4, series: [], transform: "level", mark: "line" }));

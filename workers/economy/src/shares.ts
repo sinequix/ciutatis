@@ -10,7 +10,6 @@ import {
   REPORT_REASONS,
   SHARE_EXPIRY_DAYS,
   assertPacked,
-  checkDashboard,
   cleanLine,
   followLatest,
   freezeSeries,
@@ -29,6 +28,7 @@ import type { Context, Hono } from "hono";
 
 import { PANEL_KEY } from "./decide.js";
 import { Refusal, newRoutes, readBody, signedIn, writesFromHere, type PersonEnv, type PersonVars } from "./http.js";
+import { readStoredPanel, unreadable } from "./stored.js";
 
 /**
  * Panels a person publishes with a link. A link is a photo: the panel and its numbers are copied
@@ -282,9 +282,9 @@ export async function publishShare(env: SharesEnv, c: Context<PersonVars>, panel
   if (typeof body.updatedAt !== "string") throw new Refusal(400, "invalid", "updatedAt is required");
   const accepted = new Set(Array.isArray(body.accepts) ? body.accepts : []);
 
-  const panel = await env.DB.prepare("SELECT state_json, follow_latest, updated_at FROM economy_panels WHERE user_id = ?1 AND id = ?2 AND deleted_at IS NULL")
+  const panel = await env.DB.prepare("SELECT title, state_json, follow_latest, updated_at FROM economy_panels WHERE user_id = ?1 AND id = ?2 AND deleted_at IS NULL")
     .bind(userId, panelId)
-    .first<{ state_json: string; follow_latest: number; updated_at: string }>();
+    .first<{ title: string; state_json: string; follow_latest: number; updated_at: string }>();
   if (!panel) throw notFound();
   // What goes out is what the person was looking at when they pressed the button.
   if (panel.updated_at !== body.updatedAt) throw new Refusal(409, "conflict", "the panel changed since it was opened", { updatedAt: panel.updated_at });
@@ -294,8 +294,8 @@ export async function publishShare(env: SharesEnv, c: Context<PersonVars>, panel
 
   const packed = await publicSnapshot(env.RAW);
   // Without a list of series: `planShare` has to see the ones that cannot go, to say so.
-  const stored = checkDashboard(JSON.parse(panel.state_json))?.state;
-  if (!stored) throw new Error("a stored panel does not read as one");
+  const stored = readStoredPanel(panel.state_json)?.state;
+  if (!stored) throw unreadable(panelId, panel.title);
   const sources = new Map(packed.series.map((series) => [series.id, series.sourceId]));
   const plan = planShare(followLatest(stored, Boolean(panel.follow_latest), packed.vintage), (id) => sources.get(id));
   if (plan.state.widgets.length === 0) throw new Refusal(400, "nothing-to-share", "none of the widgets can be published", { leftOut: plan.leftOut });

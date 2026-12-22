@@ -91,7 +91,7 @@ export function SavedStrips({ saved, onBack, onClose }: { saved: SavedPanels; on
       {notOpened ? (
         <Strip
           role="alert"
-          text={notOpened.why === "signed-out" ? t.openSignedOut : notOpened.why === "left-behind" ? t.leftBehind : t.openFailed(t.failures[notOpened.why])}
+          text={notOpened.why === "signed-out" ? t.openSignedOut : notOpened.why === "left-behind" ? t.leftBehind : t.openFailed(t.failures[notOpened.why], notOpened.why === "unreadable" ? notOpened.title : "")}
           onClose={onClose}
           closeLabel={t.close}
         >
@@ -99,7 +99,12 @@ export function SavedStrips({ saved, onBack, onClose }: { saved: SavedPanels; on
             <button type="button" className={SOLID} onClick={() => saved.signIn({ kind: "open", id: notOpened.id })}>
               {t.signIn}
             </button>
-          ) : notOpened.why === "not-found" ? null : (
+          ) : notOpened.why === "not-found" ? null : notOpened.why === "unreadable" ? (
+            // Trying again gives the same. From the list it can be deleted.
+            <button type="button" className={SOLID} onClick={saved.showPanels}>
+              {t.myPanels}
+            </button>
+          ) : (
             <button type="button" className={SOLID} onClick={saved.retry}>
               {t.retry}
             </button>

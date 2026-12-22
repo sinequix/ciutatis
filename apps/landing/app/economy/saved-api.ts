@@ -19,6 +19,7 @@ export const FAILURES = [
   "other-person",
   "conflict",
   "not-found",
+  "unreadable",
   "panel-limit",
   "too-large",
   "nothing-left",
@@ -30,7 +31,7 @@ export const FAILURES = [
 ] as const;
 export type Failure = (typeof FAILURES)[number];
 
-export type Failed = { ok: false; failure: Failure; /** The version the account has, in a conflict. */ updatedAt?: string };
+export type Failed = { ok: false; failure: Failure; /** The version the account has, in a conflict. */ updatedAt?: string; /** Of a panel that is there and cannot be read. */ title?: string };
 export type Answer<T> = { ok: true; data: T } | Failed;
 
 const record = (value: unknown): Record<string, unknown> => (value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
@@ -39,11 +40,12 @@ const count = (value: unknown): number => (typeof value === "number" && Number.i
 
 /** What an answer that is not a panel means. `body` is the worker's JSON, or null when something in front of it answered. */
 export function failureFrom(status: number, body: unknown): Failed {
-  const { reason, updatedAt } = record(body);
+  const { reason, updatedAt, title } = record(body);
   const named = FAILURES.find((item) => item === reason);
   if (status === 401) return { ok: false, failure: "signed-out" };
   if (status === 409) return text(updatedAt) ? { ok: false, failure: "conflict", updatedAt: text(updatedAt) } : { ok: false, failure: "generic" };
   if (status === 413) return { ok: false, failure: "too-large" };
+  if (named === "unreadable") return { ok: false, failure: named, title: text(title) };
   if (named && named !== "conflict") return { ok: false, failure: named };
   // A 404 without a reason is a site where these routes are not deployed yet, and not a panel that was deleted.
   if (status === 404 || status === 429 || status >= 500) return { ok: false, failure: "unavailable" };
@@ -127,8 +129,12 @@ export const readPanel = (person: string, id: string) => call(person, "GET", at(
 export const createPanel = (person: string, body: { title: string; note: string; followLatest: boolean; state: DashboardState }) => call(person, "POST", "", body, panelFrom);
 
 /** `updatedAt` is the version the change was made on. The account refuses it when it has another one. */
-export const changePanel = (person: string, id: string, body: { updatedAt: string; title?: string; note?: string; followLatest?: boolean; state?: DashboardState }) =>
+export const changePanel = (person: string, id: string, body: { updatedAt: string; followLatest?: boolean; state: DashboardState }) =>
   call(person, "PUT", at(id), body, panelFrom);
+
+/** Only the name. The answer is read without the state: a panel that cannot be read can still get another one. */
+export const renamePanel = (person: string, id: string, body: { updatedAt: string; title: string }) =>
+  call(person, "PUT", at(id), body, (answer) => summaryFrom(record(answer).panel));
 
 export const deletePanel = (person: string, id: string) => call(person, "DELETE", at(id), undefined, (body) => (record(body).deleted === true ? true : null));
 

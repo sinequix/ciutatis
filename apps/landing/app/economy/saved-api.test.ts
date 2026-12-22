@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { PERSON_HEADER, type DashboardState } from "@ciutatis/economy";
-import { FAILURES, changePanel, createPanel, deletePanel, failureFrom, listPanels, readPanel, restorePanel, summaryFrom } from "./saved-api";
+import { FAILURES, changePanel, createPanel, deletePanel, failureFrom, listPanels, readPanel, renamePanel, restorePanel, summaryFrom } from "./saved-api";
 import { SAVED_COPY, savedDate } from "./saved-copy";
 import { changeShare, listShares, publishPanel, readProfile, writeProfile } from "./share-api";
 import { SHELL_COPY } from "./shell-copy";
@@ -24,6 +24,7 @@ test("every request to the account says who the page believes is signed in, and 
       readPanel("ana", "p"),
       createPanel("ana", { title: "x", note: "", followLatest: true, state }),
       changePanel("ana", "p", { updatedAt: "v1", state }),
+      renamePanel("ana", "p", { updatedAt: "v1", title: "x" }),
       deletePanel("ana", "p"),
       restorePanel("ana", "p"),
       readProfile("ana"),
@@ -58,6 +59,25 @@ test("every answer of the worker that is not a panel has its own reason", () => 
   assert.equal(reason(500, { error: "internal error" }), "unavailable");
   assert.equal(reason(403, { reason: "origin" }), "generic");
   assert.equal(reason(400, { reason: "invalid" }), "generic");
+});
+
+test("a stored panel that cannot be read says which one it is, and can still get another name", async () => {
+  assert.deepEqual(failureFrom(422, { reason: "unreadable", id: "p", title: "Reservas" }), { ok: false, failure: "unreadable", title: "Reservas" });
+  const panel = { id: "p", title: "Otro", note: "", followLatest: false, widgets: 2, createdAt: "v1", updatedAt: "v2" };
+  mock.method(globalThis, "fetch", async () => Response.json({ panel }));
+  const hadWindow = "window" in globalThis;
+  if (!hadWindow) Object.assign(globalThis, { window: globalThis });
+  try {
+    assert.deepEqual(await renamePanel("ana", "p", { updatedAt: "v1", title: "Otro" }), { ok: true, data: panel });
+  } finally {
+    if (!hadWindow) Reflect.deleteProperty(globalThis, "window");
+    mock.restoreAll();
+  }
+  for (const copy of [SAVED_COPY.es, SAVED_COPY.en]) {
+    assert.match(copy.openFailed(copy.failures.unreadable, "Reservas"), /Reservas/);
+    // Trying again gives the same: the words do not send anybody to do that.
+    assert.doesNotMatch(copy.failures.unreadable, /Probá de nuevo|Try again/);
+  }
 });
 
 test("an item that is not a panel is left out of the list", () => {

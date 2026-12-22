@@ -434,6 +434,45 @@ describe("two tabs with the same panel", () => {
   });
 });
 
+describe("a stored panel that this version cannot read", () => {
+  /** As a later release would find it, or a hand that wrote in the database. */
+  const broken = ['{"version":99,"widgets":[{},{}]}', "{", "null"];
+
+  it("says which one it is when it is opened, and never answers 500", async () => {
+    for (const json of broken) {
+      const saved = (await save()).json.panel;
+      await env.DB.prepare("UPDATE economy_panels SET state_json = ?2 WHERE id = ?1").bind(saved.id, json).run();
+      const answer = await call("GET", `/${saved.id}`);
+      assert.equal(answer.status, 422, json);
+      assert.deepEqual(answer.json, { error: "the stored panel cannot be read", reason: "unreadable", id: saved.id, title: "Reservas" });
+    }
+  });
+
+  it("is still listed, renamed, deleted and taken back, and a new state makes it whole", async () => {
+    for (const json of broken) {
+      const saved = (await save()).json.panel;
+      await env.DB.prepare("UPDATE economy_panels SET state_json = ?2 WHERE id = ?1").bind(saved.id, json).run();
+      const listed = await call("GET", "");
+      assert.equal(listed.status, 200);
+      assert.ok(listed.json.panels.some((item: { id: string }) => item.id === saved.id));
+
+      const renamed = await call("PUT", `/${saved.id}`, { body: { updatedAt: saved.updatedAt, title: "Otro" } });
+      assert.equal(renamed.status, 200, json);
+      assert.equal(renamed.json.panel.title, "Otro");
+      assert.equal("state" in renamed.json.panel, false);
+      assert.equal((await call("DELETE", `/${saved.id}`)).status, 200);
+      const back = await call("POST", `/${saved.id}/restore`);
+      assert.equal(back.status, 200, json);
+      assert.equal(back.json.panel.title, "Otro");
+
+      const state = panel(chart("w1", first));
+      const whole = await call("PUT", `/${saved.id}`, { body: { updatedAt: renamed.json.panel.updatedAt, state } });
+      assert.deepEqual([whole.status, whole.json.panel.state], [200, state]);
+      assert.deepEqual((await call("GET", `/${saved.id}`)).json.panel.state, state);
+    }
+  });
+});
+
 describe("a panel nested very deep", () => {
   it("is refused or saved without its extra parts, at any depth, and never answers 500", async () => {
     const good = JSON.stringify(panel(chart("w1", first)));

@@ -16,6 +16,7 @@ export const SHARE_FAILURES = [
   "conflict",
   "left-out",
   "not-found",
+  "unreadable",
   "gone",
   "profile",
   "displayName",

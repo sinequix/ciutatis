@@ -13,6 +13,7 @@ import type { Hono } from "hono";
 import { Refusal, newRoutes, readBody, signedIn, writesFromHere, type PersonVars } from "./http.js";
 import { isRestrictedId, publishedIds } from "./published.js";
 import { publishShare, type SharesEnv } from "./shares.js";
+import { readStoredPanel, unreadable } from "./stored.js";
 
 /**
  * The panels a person saves in their account: `/api/economy/me/panels`.
@@ -42,13 +43,17 @@ interface PanelRow {
   follow_latest: number;
   created_at: string;
   updated_at: string;
+  /** Null for a stored panel that cannot be read. */
+  widgets: number | null;
 }
 
-const COLUMNS = "id, title, note, state_json, follow_latest, created_at, updated_at";
+/** What the list has of a panel. The count comes from the database, which must not fail for one row that is not JSON. */
+const SUMMARY = "id, title, note, follow_latest, created_at, updated_at, CASE WHEN json_valid(state_json) THEN json_array_length(state_json, '$.widgets') END AS widgets";
+const COLUMNS = `${SUMMARY}, state_json`;
 /** The panels of a person that count: the ones that are not deleted. */
 const LIVE = "user_id = ?1 AND deleted_at IS NULL";
 
-const summary = (row: Omit<PanelRow, "state_json">, widgets: number) => ({
+const summary = (row: Omit<PanelRow, "state_json">, widgets = row.widgets ?? 0) => ({
   id: row.id,
   title: row.title,
   note: row.note,
@@ -60,15 +65,8 @@ const summary = (row: Omit<PanelRow, "state_json">, widgets: number) => ({
 
 const opened = (row: PanelRow, state: DashboardState) => ({ ...summary(row, state.widgets.length), state });
 
-/**
- * A stored panel, read again before it goes out. It was checked when it was saved, so this
- * only takes something out when a series became private after that.
- */
-function readStored(row: PanelRow): { state: DashboardState; dropped: DroppedParts } {
-  const checked = checkDashboard(JSON.parse(row.state_json), (id) => !isRestrictedId(id));
-  if (!checked) throw new Error("a stored panel does not read as one");
-  return checked;
-}
+/** A stored panel, read again before it goes out: without the series that became private after it was saved. */
+const readStored = (row: PanelRow) => readStoredPanel(row.state_json, (id) => !isRestrictedId(id));
 
 function readTitle(value: unknown): string {
   const title = typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
@@ -91,7 +89,7 @@ function readFollow(value: unknown): boolean {
 }
 
 /** The panel to store: refused whole when it names a private series, and otherwise with a count of what was taken out. */
-async function readState(value: unknown, raw: R2Bucket | undefined): Promise<{ json: string; dropped: DroppedParts }> {
+async function readState(value: unknown, raw: R2Bucket | undefined): Promise<{ json: string; state: DashboardState; dropped: DroppedParts }> {
   const refuseRestricted = (candidate: unknown) => {
     if (restrictedSeriesIn(candidate).length > 0) throw new Refusal(400, "restricted-series", "the panel uses a series that cannot be stored");
   };
@@ -117,7 +115,7 @@ async function readState(value: unknown, raw: R2Bucket | undefined): Promise<{ j
   refuseRestricted(checked.state);
   const json = JSON.stringify(checked.state);
   if (new TextEncoder().encode(json).byteLength > MAX_PANEL_STATE_BYTES) throw new Refusal(413, "too-large", "too large");
-  return { json, dropped: checked.dropped };
+  return { json, ...checked };
 }
 
 /** A date after `before`, also for two writes in the same millisecond: it is the version of the panel. */
@@ -149,12 +147,11 @@ export function panelRoutes(env: PanelsEnv): Hono<PersonVars> {
 
   app.get("/", async (c) => {
     const { results } = await env.DB.prepare(
-      `SELECT id, title, note, follow_latest, created_at, updated_at, json_array_length(state_json, '$.widgets') AS widgets
-       FROM economy_panels WHERE ${LIVE} ORDER BY updated_at DESC, id LIMIT ${MAX_SAVED_PANELS}`,
+      `SELECT ${SUMMARY} FROM economy_panels WHERE ${LIVE} ORDER BY updated_at DESC, id LIMIT ${MAX_SAVED_PANELS}`,
     )
       .bind(c.get("userId"))
-      .all<Omit<PanelRow, "state_json"> & { widgets: number }>();
-    return c.json({ panels: results.map((row) => summary(row, row.widgets)), limit: MAX_SAVED_PANELS });
+      .all<Omit<PanelRow, "state_json">>();
+    return c.json({ panels: results.map((row) => summary(row)), limit: MAX_SAVED_PANELS });
   });
 
   app.post("/", async (c) => {
@@ -162,7 +159,7 @@ export function panelRoutes(env: PanelsEnv): Hono<PersonVars> {
     const title = readTitle(body.title);
     const note = readNote(body.note);
     const follow = readFollow(body.followLatest ?? false);
-    const { json, dropped } = await readState(body.state, env.RAW);
+    const { json, state, dropped } = await readState(body.state, env.RAW);
     const now = nextVersion();
     // The count and the write are one statement, so two tabs saving at once cannot both take the last place.
     const [inserted] = await env.DB.batch<PanelRow>([
@@ -175,7 +172,7 @@ export function panelRoutes(env: PanelsEnv): Hono<PersonVars> {
     ]);
     const row = inserted!.results[0];
     if (!row) throw full();
-    return c.json({ panel: opened(row, readStored(row).state), dropped }, 201);
+    return c.json({ panel: opened(row, state), dropped }, 201);
   });
 
   const find = (userId: string, id: string) =>
@@ -184,8 +181,9 @@ export function panelRoutes(env: PanelsEnv): Hono<PersonVars> {
   app.get("/:id", async (c) => {
     const row = await find(c.get("userId"), c.req.param("id"));
     if (!row) throw notFound();
-    const { state, dropped } = readStored(row);
-    return c.json({ panel: opened(row, state), dropped });
+    const read = readStored(row);
+    if (!read) throw unreadable(row.id, row.title);
+    return c.json({ panel: opened(row, read.state), dropped: read.dropped });
   });
 
   // Any of the parts may be missing: a new name alone is a rename. `updatedAt` never is. It says which version was edited.
@@ -212,8 +210,9 @@ export function panelRoutes(env: PanelsEnv): Hono<PersonVars> {
       if (!stored) throw notFound();
       throw new Refusal(409, "conflict", "the panel changed since it was opened", { updatedAt: stored.updated_at });
     }
-    const read = readStored(row);
-    return c.json({ panel: opened(row, read.state), dropped: state?.dropped ?? read.dropped });
+    // The write is done. A panel that got a new name and cannot be read is answered without its state, and not as a failure.
+    const read = state ?? readStored(row);
+    return c.json(read ? { panel: opened(row, read.state), dropped: read.dropped } : { panel: summary(row) });
   });
 
   app.delete("/:id", async (c) => {
@@ -236,7 +235,7 @@ export function panelRoutes(env: PanelsEnv): Hono<PersonVars> {
     )
       .bind(c.get("userId"), c.req.param("id"))
       .first<PanelRow>();
-    if (row) return c.json({ panel: summary(row, readStored(row).state.widgets.length) });
+    if (row) return c.json({ panel: summary(row) });
     const deleted = await env.DB.prepare("SELECT id FROM economy_panels WHERE user_id = ?1 AND id = ?2 AND deleted_at IS NOT NULL")
       .bind(c.get("userId"), c.req.param("id"))
       .first<{ id: string }>();

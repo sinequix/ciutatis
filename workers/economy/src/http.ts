@@ -21,7 +21,7 @@ export type PersonVars = { Variables: { userId: string; emailVerified: boolean }
 
 export class Refusal extends Error {
   constructor(
-    readonly status: 400 | 403 | 404 | 409 | 410 | 413 | 415 | 429 | 503,
+    readonly status: 400 | 403 | 404 | 409 | 410 | 413 | 415 | 422 | 429 | 503,
     readonly reason: string,
     message: string,
     readonly extra: Record<string, unknown> = {},
