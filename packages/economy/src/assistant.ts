@@ -42,7 +42,10 @@ import {
   type WidgetSpec,
 } from "./dashboard.js";
 import { coarsest } from "./analysis.js";
-import { defaultPairForm, pairOf, pairRef } from "./bands.js";import { AUCTION_RESULTS_FROM } from "./auction-results.js";
+import { defaultPairForm, pairOf, pairRef } from "./bands.js";
+import { accruedNote, answerCard, nextQuestions, readCardQuestion, withoutSlips, type CardSeries, type DatesSaid, type Stretch } from "./card-answer.js";
+import { DEFINITION_TEXT_ES } from "./definitions-es.js";
+import { AUCTION_RESULTS_FROM } from "./auction-results.js";
 import { AUCTION_COVERAGE_FROM } from "./auctions.js";
 import { BOND_TERMS, BOND_YIELD_SOURCE_ID } from "./bonds.js";
 import { carriesNothing, operationsSaid, readComposition, saysOnlyOperations, type ComposeName, type Composition } from "./compose.js";
@@ -53,7 +56,7 @@ import { POLICY_EVENTS, eventById } from "./events.js";
 import { TERMS } from "./milestones.js";
 import { dayNumber, isoDay, type SeriesIndex } from "./pack.js";
 import { matchSeriesNames, matchSibling, namingWordCount, narrowsTitle, normalizeText, type NameChoice } from "./series-names.js";
-import { combineColumns, combineLag, sliceColumn, valueAt, type Column } from "./transform.js";
+import { combineColumns, combineLag, sliceColumn, transformColumn, valueAt, type Column } from "./transform.js";
 import { DEFINITION_GROUPS, MAX_GUIDE_CHARS, type Citation, type DefinitionGroup, type Frequency, type SeriesMeta } from "./types.js";
 import { EconomyInputError, addDays } from "./validate.js";
 
@@ -1559,6 +1562,13 @@ const T = {
     aboutOften: (names: string) => `Frecuencia: ${names}.`,
     aboutValue: (value: string, date: string) => `Último valor: ${value} (${date}).`,
     aboutMore: (count: number) => `Dibuja ${count} series más.`,
+    aboutInEnglish: "Su definición está publicada en inglés: la tiene la información de la tarjeta.",
+    cardNoWords: (name: string, kind: string) => `${name}: ${kind}. Esta tarjeta todavía no tiene una lectura en palabras: puedo decir qué muestra y de dónde sale.`,
+    cardNoData: (name: string, from: string, to: string) => `${name}: no hay datos entre ${from} y ${to}, así que no hay nada que leer en palabras.`,
+    cardUnit: (asked: string | null) => `Leí la tarjeta en su unidad.${asked ? ` Para leerla en otra, pedí primero «pasala a ${asked === "terminos reales" || asked === "real terms" ? "términos reales" : "dólares"}» y volvé a preguntar.` : ""}`,
+    cardNominal: "Son pesos de cada momento: el cambio incluye la inflación.",
+    askWhat: "¿Qué muestra esto?",
+    askSource: "¿De dónde sale esto?",
     bridgeAdded: "Agregué el puente de reservas: de las reservas brutas a lo que queda, restando cada pasivo línea por línea. Lo que queda es una cuenta sobre series publicadas, no un dato oficial.",
     flowsAdded: "Agregué las compras frente al stock: cuánto compró el Banco Central en el rango elegido y cuánto cambiaron las reservas.",
     sourcesAdded: "Agregué la lista de fuentes, cada una con su licencia.",
@@ -1860,6 +1870,13 @@ const T = {
     aboutOften: (names: string) => `Frequency: ${names}.`,
     aboutValue: (value: string, date: string) => `Last value: ${value} (${date}).`,
     aboutMore: (count: number) => `It draws ${count} more series.`,
+    aboutInEnglish: "",
+    cardNoWords: (name: string, kind: string) => `${name}: ${kind}. This card has no reading in words yet: the guide can say what it shows and where it comes from.`,
+    cardNoData: (name: string, from: string, to: string) => `${name}: there are no data from ${from} to ${to}, so there is nothing to read in words.`,
+    cardUnit: (asked: string | null) => `The card was read in its own unit.${asked ? ` To read it in another one, ask first for it «in ${asked === "terminos reales" || asked === "real terms" ? "real terms" : "dollars"}» and ask again.` : ""}`,
+    cardNominal: "These are pesos of each moment: the change includes inflation.",
+    askWhat: "What does this show?",
+    askSource: "What is the source of this?",
     bridgeAdded: "Added the reserves bridge: from gross reserves to what is left, taking out each liability line by line. What is left is a calculation over published series, not an official figure.",
     flowsAdded: "Added the purchases against the stock: how much the Central Bank bought over the selected range and how much reserves changed.",
     sourcesAdded: "Added the list of sources, each with its license.",
@@ -3377,6 +3394,13 @@ export async function assistWithModel(
     // `asked: false` tells the page that the model was left out on purpose, not that it failed to answer.
     if (direct) return { reply: withRoom(now, direct), answered: false, asked: false };
   }
+  // A question about the card in focus is answered from its own data: there is no option for a model to pick, and the
+  // answer does not wait for one. The panel is read for it before the model, as for a formula.
+  if (asksSomething(text)) {
+    const now = typeof panel === "function" ? panel() : panel;
+    const answered = focusAnswer(now, text) ?? askedThenOrdered(now, text);
+    if (answered) return { reply: withRoom(now, answered), answered: false, asked: false };
+  }
   // The whole message is asked about at once with its shape: most messages are one request, and it is the reading to fall back to.
   const [whole, shape] = await Promise.all([model.decide(text), model.shape(text)]);
   // A list also breaks by its shape, which takes the catalog and nothing else of the panel. A message with no place to
@@ -3508,9 +3532,10 @@ function readMessage(context: AssistantContext, message: string, decision?: Deci
   const raw = message.trim();
   if (raw.length === 0) throw new EconomyInputError("message is empty");
   if (raw.length > MAX_GUIDE_CHARS) throw new EconomyInputError(`message is longer than ${MAX_GUIDE_CHARS} characters`);
-  const direct = writtenReply(context, raw);
+  // Before the message is split: "¿está subiendo o bajando?" and "entre 2021 y 2024" are one question each.
+  const direct = writtenReply(context, raw) ?? focusAnswer(context, raw) ?? askedThenOrdered(context, raw);
   if (direct) return direct;
-  const reading = decision && !Array.isArray(decision) && "steps" in decision ? decision : null;
+  const reading =decision && !Array.isArray(decision) && "steps" in decision ? decision : null;
   const given = reading ? reading.answers : (decision as DecisionAnswers | Array<DecisionAnswers | null> | null | undefined);
   // The page says where the message splits when it asked the model. Otherwise the words do.
   const parts = [...(reading && reading.steps.length > 0 ? reading.steps : messageSteps(raw, null, context.index, (part) => drawsAlone(context, part)))];
@@ -5671,8 +5696,13 @@ function aboutReply(context: AssistantContext, raw: string): AssistantReply | nu
       const parts: string[] = [];
       if (what) {
         const [meta] = metas;
-        const definition = meta && "id" in item ? (DEFINITIONS.find((entry) => entry.seriesId === meta.id)?.formula ?? meta.formula) : null;
-        parts.push(definition ?? t.aboutAccount);
+        const entry = meta && "id" in item ? DEFINITIONS.find((one) => one.seriesId === meta.id) : undefined;
+        const definition = meta && "id" in item ? (entry?.formula ?? meta.formula) : null;
+        // The definitions are published in English. The ones with a Spanish text are given in it, and of the rest a Spanish
+        // reply says where they are: it does not go from one language to the other.
+        const inSpanish = entry ? DEFINITION_TEXT_ES[entry.id]?.formula : undefined;
+        if (!definition) parts.push(...("id" in item ? [] : [t.aboutAccount]));
+        else parts.push(locale === "es" ? (inSpanish ?? t.aboutInEnglish) : definition);
       }
       if (what || only(unit)) parts.push(t.aboutUnit(refUnit(index, item) === FORMULA_UNIT ? t.aboutNoUnit : unitShown(refUnit(index, item)).unit));
       if (what || only(source)) parts.push(t.aboutSource([...new Set(metas.map((meta) => meta.publisher))].join(", ")));
@@ -5682,6 +5712,13 @@ function aboutReply(context: AssistantContext, raw: string): AssistantReply | nu
         parts.push(t.aboutValue(`${formatValue(found.value * shown.scale, locale)}${shown.unit.startsWith("%") ? "%" : ""}`, isoDay(found.day)));
       }
       lines.push(`${title}. ${parts.join(" ")}`);
+      // A running total has two figures, the one on the card and its last datum. Each is told as what it is.
+      if ((what || value) && widget.transform === "cumsum") {
+        const range = cardRange(context, widget);
+        const read = seriesOfCard(context, widget, item, range);
+        if (read) lines.push(accruedNote(read, range, widget.period != null, locale));
+        if (reply.suggestions.length === 0) reply.suggestions = nextQuestions(null, read?.adds ?? false, locale);
+      }
       for (const meta of metas) {
         const cited = cite(index, meta.id, dayNumber(today));
         if (cited) reply.citations.push(cited);
@@ -5690,6 +5727,312 @@ function aboutReply(context: AssistantContext, raw: string): AssistantReply | nu
     if (widget.series.length > 4) lines.push(t.aboutMore(widget.series.length - 4));
   }
   return finish(reply, lines, context);
+}
+
+// ── A question about the card in focus ─────────────────────────────────────
+
+/** Series whose data are what moved in each period. Every other one is a level, a price, a rate or an index. */
+const PERIOD_AMOUNTS =
+  /^(?:sfin\.debt\.(?:flow|paid)\.|bcra\.monetarias\.(?:78|79|80|81|82|46|47|48|49|5\d)$|sspm\.(?:142\.3|172\.3|452|373\.9|74\.3|349\.2|160\.2|182\.1|185\.1|330\.3|367\.3)_?|wb\.DT\.TDS)/;
+/** Published as the change of each month: one datum says little of a year, and they do not add up. */
+const PERIOD_CHANGES = new Set(["bcra.monetarias.27"]);
+
+/** The opening of a question with no question mark. */
+const OPENS_QUESTION = /^(?:(?:y|e|and|pero|but|entonces|so) )*(?:que(?! (?:use|siga|vuelva|tenga|quede|muestre) )|cual|cuales|cuant[oa]s?|como|por ?que|cuando|donde|de donde|quien|quiere decir|significa que|es decir que|what|which|how|why|where|who|when|is|are|was|were|did|does|do|has|have|will|so) /;
+const ORDER_STEMS = "agrega|anadi|pone|saca|quita|borra|elimina|dibuja|grafica|hace|pasa|cambia|converti|move|mueve|manda|lleva|corre|duplica|compara|cruza|marca|arma|trae|carga|junta|agranda|achica|ensancha|suma|usa|deja|proyecta|titula|renombra|extende";
+const opensQuestion = (raw: string): boolean => OPENS_QUESTION.test(`${normalizeText(raw)} `);
+/**
+ * A question written with no sign and no question word: "antes pagabamos menos que ahora", "esta subiendo o bajando", "el
+ * maximo", "decime si subió". The words are close to those of an order ("ahora más ancho", "bajo Macri"), so they are few,
+ * and such a message is only answered when a reading fits it.
+ */
+const QUESTION_UNMARKED = new RegExp(
+  "^(?:(?:y|e|and|pero|but|entonces|so|o sea|osea|creo que|me parece que|i think) )*(?:" +
+    "(?:decime|contame|explicame|quiero saber|quisiera saber|necesito saber|me gustaria saber|no entiendo|tell me|explain|i want to know) .+|" +
+    "(?:antes|ahora)(?: se| le| les| nos| ya)? (?:pag|deb|gast|cobr|compr|vend|era|es|hay|habia|val|vale|cost|cuest|esta|sub|baj|crec)[a-z]* .+|" +
+    "(?:se )?(?:pag|deb|gast|cobr|compr|vend)[a-z]* (?:[a-z]+ ){0,3}(?:mas|menos) .+|" +
+    "(?:subio|subieron|bajaron|crecio|crecieron|cayo|cayeron|aumentaron|bajo(?! (?:el|la|los|las|un|una|macri|milei|alberto|cristina)(?![a-z]))|sube o baja|baja o sube)(?: .+)?|" +
+    "(?:esta|estan|viene|vienen|sigue|siguen) (?:subiendo|bajando|creciendo|cayendo|aumentando|disminuyendo|en alza|en baja)(?: .+)?|" +
+    "(?:(?:el|la|su|the|its) )?(?:maximo|minimo|pico|promedio|total|average|high|low|highest|lowest|maximum|minimum|peak)(?: .+)?|" +
+    "(?:we|it|they) (?:used to|pay|paid|were|was|went|is|are|rose|fell|has been|have been) .+" +
+    ")$",
+);
+const asksUnmarked = (raw: string): boolean => QUESTION_UNMARKED.test(withoutSlips(normalizeText(raw).replace(/[.]+(?= |$)/g, "").trim()));
+const marksQuestion = (raw: string): boolean => /[¿?]/.test(raw) || opensQuestion(raw);
+/** Whether a message may be a question, whatever it is about. Only those read the panel before a model is asked. */
+const asksSomething = (raw: string): boolean => marksQuestion(raw) || asksUnmarked(raw);
+/** An order says who does it or to what: "¿lo pasás?", "agregale", "ponerlo". The bare "¿qué pasa?", "¿baja?", "¿cuánto suma?" ask. */
+const ORDER_SAID = `(?:${ORDER_STEMS})(?:s|r|me|le|les|lo|la|los|las|melo|mela|melos|melas|selo|sela|rle|rles|rlo|rla|rlos|rlas|rme)|(?:can|could|would) you(?! (?:please )?(?:tell|say|explain))|(?:add|put|remove|delete|draw|plot|turn|switch|convert|set|move|rename|duplicate|resize|widen) (?:it|this|that|the|a|an|to|me)|(?:make|change) (?:it|this|that)(?! (?:rise|fall|go|move|change))`;
+const ORDER_OPENS = `^(?:(?:y|and|ahora|now|then|despues|please|por favor) )*(?!hace (?:un|\\d|mucho|poco|dos|tres|cuanto))(?:${ORDER_STEMS}|mostra(?:me)?|add|show|put|make|remove|delete|draw|plot|compare|turn) `;
+const ORDER_AFTER = `(?:\\?|[.,;] ?| y | and )\\s*(?:y |and )?(?:${ORDER_STEMS}|mostra(?:me)?|add|show me|put|make it|remove|delete|draw|plot)(?:[a-z]*) `;
+/** A new widget asked for with a question: "¿me mostrás un gráfico de…?", "¿hay una tabla…?". */
+const WIDGET_ASKED = `(?:un|una|otro|otra|nuev[oa]|a|an|another|new) (?:nuev[oa] |new )?(?:${CHART_NOUN}|${WIDGET_NOUN}|tablas?|tables?)`;
+/** The guide or the panel. */
+const NOT_THE_CARD = "podes|puedes|sabes|ayuda\\w*|help|can i|do i|puedo|panel|tablero|dashboard|vistas?|views?|widgets|graficos|charts|fuentes|sources";
+/** What other cards are about: the maturities, the auctions. */
+const OTHER_SUBJECT = "venc\\w*|falls? due|maturit\\w*|licitacion\\w*|auctions?";
+/** The words a question about any card is asked with. A series is not named by them, though some title has them. */
+const QUESTION_WORDS =
+  "antes|ahora|hoy|mas|menos|mayor|menor|mucho|poco|tanto|promedio|media|maximo|minimo|total|suma|tendencia|cambio|cambia|variacion|subio|sube|suba|bajo|baja|subiendo|bajando|crecio|crece|pag\\w+|deb(?:e|en|emos|iamos)|gast\\w+|cobr\\w+|vale|valia|mes|meses|mensual(?:es)?|ano|anos|anual(?:es)?|dia|dias|trimestre|ultim[oa]s?|primer[oa]?|alto|alta|decir|significa|problema|interanual|" +
+  "pay\\w*|paid|month(?:s|ly)?|years?|yearly|day|days|average|total|high|low|highest|lowest|more|less|than|before|rate|mean|means|value|last|latest|rise|rose|fall|fell|much|now|current|does|did|used|change|changed|trend";
+const UNIT_ASKED = "(?:en|in) (?:millones de )?(dolares|usd|pesos|ars|dollars|terminos reales|real terms)";
+
+const datesOutOf = (text: string, dates: DateHit[]): string => dates.reduce((current, hit) => `${current.slice(0, hit.index)}${" ".repeat(hit.length)}${current.slice(hit.index + hit.length)}`, text);
+const stemOf = (word: string): string => word.replace(/(?:es|s)$/, "");
+
+/** The words that name the card: its title, the titles of its series and its unit. */
+function cardWords(context: AssistantContext, widget: WidgetSpec): Set<string> {
+  const { index, locale } = context;
+  const units = widget.series.map((item) => normalizeText(refUnit(index, item))).join(" ");
+  const money = `${/usd|dolar/.test(units) ? " dolar dolares dollar dollars usd" : ""}${/ars|pesos/.test(units) ? " peso pesos ars" : ""}`;
+  const said = normalizeText([widgetName(context, widget), ...widget.series.flatMap((item) => [refTitle(index, item), ...seriesRefIds(item).map((id) => index.get(id)?.title ?? "")]), units].join(" ")).replace(/[./%+-]/g, " ");
+  const asEnglish: Array<[RegExp, string]> = locale === "en" ? [[/interes/, " interest"], [/capital/, " principal capital"], [/deuda/, " debt"], [/reserva/, " reserves"], [/inflacion/, " inflation"], [/base monetaria/, " monetary base"]] : [];
+  return new Set(`${said}${money}${asEnglish.map(([pattern, words]) => (pattern.test(said) ? words : "")).join("")}`.split(" ").map(stemOf));
+}
+
+/** Whether a question names a series, or something the panel knows by a name, that is not on the card. */
+function namesAnother(context: AssistantContext, widget: WidgetSpec, text: string): boolean {
+  const { index } = context;
+  const own = cardWords(context, widget);
+  const keys = new Set(widget.series.flatMap((item) => [seriesRefKey(item), ...seriesRefIds(item)]));
+  const ofCard = (word: string) => own.has(stemOf(word)) || carriesNothing(word) || has(word, QUESTION_WORDS) || /^\d+$/.test(word);
+  const words = (from: number, to: number) => text.slice(from, to).split(/[^a-z0-9]+/).filter(Boolean);
+  const subject = new RegExp(`(?<![a-z0-9])(?:${OTHER_SUBJECT})(?![a-z0-9])`).exec(text)?.[0];
+  if (subject && ![...own].some((word) => word.slice(0, 4) === subject.slice(0, 4)) && widget.kind !== "auctions") return true;
+  const { hits, choices } = findNames(text, index);
+  // "Deuda: intereses pagados": the words before the colon are the family and not the series. "¿Bajó la deuda?" asks about
+  // the debt, and "¿bajaron los intereses de la deuda?" about the card.
+  const titles = widget.series.map((item) => normalizeText(refTitle(index, item).replace(/^[^:.]{3,30}[:.] /, "")));
+  const inTitle = new Set(titles.join(" ").split(/[^a-z0-9]+/).filter((word) => !carriesNothing(word)).map(stemOf));
+  const saysSeries = words(0, text.length).some((word) => inTitle.has(stemOf(word)) && !has(word, QUESTION_WORDS));
+  const family = (from: number, to: number) => !saysSeries && !words(from, to).every((word) => inTitle.has(stemOf(word)) || carriesNothing(word) || has(word, `${QUESTION_WORDS}|usd|ars|dolar(?:es)?|pesos?|dollars?`));
+  return (
+    hits.some((hit) => {
+      const refs = hit.topic.refs ?? [];
+      if (refs.length > 0 && refs.every((item) => keys.has(seriesRefKey(item)) || seriesRefIds(item).every((id) => keys.has(id)))) return false;
+      return !words(hit.index, hit.end).every(ofCard) || family(hit.index, hit.end);
+    }) || choices.some((choice) => !words(choice.index, choice.end).every(ofCard))
+  );
+}
+
+/** The dates a question names, and what it does with them. */
+function datesOfQuestion(context: AssistantContext, text: string): DatesSaid {
+  const { today } = context;
+  const until = (stretch: Stretch): Stretch => ({ from: stretch.from, to: stretch.to > today ? today : stretch.to });
+  // "¿Qué pasó en marzo?": the last March there was. A month with its year is left as it is.
+  const monthNames = Object.keys(MONTHS).filter((name) => name.length > 3).join("|");
+  const spelled = numberWords(text).replace(new RegExp(`(?<![a-z0-9])(en|de|desde|que|hasta|in|since|from|of|than) (${monthNames})(?![a-z0-9]| (?:de |del |of )?\\d)`, "g"), (_, lead: string, name: string) => {
+    const [year, month] = [Number(today.slice(0, 4)), MONTHS[name] ?? 1];
+    return `${lead} ${name} ${month > Number(today.slice(5, 7)) ? year - 1 : year}`;
+  });
+  // "Ahora" and "hoy" are the latest data, which is what a question is read against when it gives no second date.
+  const dates = findDates(spelled, today).filter((hit) => !/^[a-z ]+$/.test(spelled.slice(hit.index, hit.index + hit.length)));
+  const [first, second] = dates.map((hit) => until({ from: hit.start, to: hit.end }));
+  const before = dates[0] ? spelled.slice(0, dates[0].index) : "";
+  const than = /(?:^|\s)(?:que|than|contra|vs|versus|respecto (?:de|a)|comparad\w+ (?:con|a)|compared (?:to|with)|against)(?: (?:en|in|el|la|de|lo|the))*\s*$/.test(before);
+  if (first && second) {
+    if (first.from > second.from) return { base: second, against: first };
+    // "¿En 2022 pagamos más que en 2024?" says more of the first year, and the change is read towards the second.
+    const between = spelled.slice(dates[0]?.index ?? 0, dates[1]?.index ?? 0);
+    return { base: first, against: second, ...(has(between, "que|than") ? { ofBase: true } : {}) };
+  }
+  if (first) {
+    if (than) return { base: first, than: true };
+    return /(?:^|\s)(?:desde|a partir de|since|from|starting)(?: (?:el|la|los|fines de|principios de|mediados de|the|in|early|late))*\s*$/.test(before) ? { base: first } : { within: first };
+  }
+  const year = Number(today.slice(0, 4));
+  if (has(spelled, "(?:el )?ano (?:pasado|anterior)|(?:than|in|to|with|since) last year")) {
+    const last = { from: `${year - 1}-01-01`, to: `${year - 1}-12-31` };
+    return has(spelled, "(?:en|durante|in|during)(?: el)? (?:ano pasado|ano anterior|last year)") && !has(spelled, "que en|than in") ? { within: last } : { base: last, than: !has(spelled, "desde|since") };
+  }
+  const ago = /(?:hace|de hace) (\d{1,2}|un) (anos?|mes(?:es)?)|(\d{1,2}|a|one) (years?|months?) ago/.exec(spelled);
+  if (ago) {
+    const said = ago[1] ?? ago[3] ?? "1";
+    const count = (/^\d+$/.test(said) ? Number(said) : 1) * (/^(?:ano|year)/.test(ago[2] ?? ago[4] ?? "") ? 12 : 1);
+    const day = new Date(`${today}T00:00:00Z`);
+    day.setUTCMonth(day.getUTCMonth() - count);
+    const iso = day.toISOString().slice(0, 10);
+    return { base: { from: iso, to: iso }, than: true };
+  }
+  if (has(spelled, "(?:(?:de|del|en|por|para) (?:el |este )?|este )ano(?! (?:pasado|anterior|que))|en lo que va del ano|(?:this|the|current) year|ytd|year to date") && !has(spelled, "ultimo ano|in the last year")) {
+    return { within: { from: `${year}-01-01`, to: today } };
+  }
+  const recent = relativeRange(spelled, today);
+  // "El último mes" is the last datum, and not a stretch.
+  if (recent && !has(spelled, "(?:ultimo|last|past) (?:mes|month|dia|day)")) return { months: Math.max(1, Math.round((dayNumber(recent.to) - dayNumber(recent.from)) / 30.4375)) };
+  if (has(spelled, "interanual|year over year|yoy|contra un ano atras")) return { months: 12 };
+  // "El promedio de 12 meses" is the one of the last twelve.
+  const long = /(?<![a-z0-9])(?:de|en|of|over|in) (?:los |las |the )?(\d{1,3}) (anos?|mes(?:es)?|years?|months?)(?![a-z])/.exec(spelled);
+  if (long) return { months: Number(long[1]) * (/^(?:ano|year)/.test(long[2] ?? "") ? 12 : 1) };
+  // A government or a measure is a date: "desde que asumió Milei", "con Macri".
+  const term = TERMS.find((entry) => entry.keys.some((key) => has(spelled, key)));
+  if (term) {
+    // "¿Con Macri pagábamos menos?" measures the whole term against now. "¿Cuánto subió con Macri?" goes from one end to the other.
+    if (has(spelled, "mas|menos|mayor|menor|more|less|higher|lower") && !has(spelled, "desde|since")) return { base: { from: term.from, to: term.to ?? today }, than: true };
+    if (has(spelled, "(?:con|durante|en el gobierno de|bajo|under|during|with)(?: [a-z]+){0,3}") && !has(spelled, "desde|since")) return { base: { from: term.from, to: term.from }, ...(term.to ? { against: { from: term.to, to: term.to } } : {}) };
+    return { base: { from: term.from, to: term.from } };
+  }
+  const event = new RegExp(EVENT_CUE.source).test(spelled) ? eventById(findEvents(spelled).ids[0] ?? "") : undefined;
+  return event ? { base: { from: event.date, to: event.date } } : {};
+}
+
+/** A series of a card as the card reads it, in the unit its figures are written in. */
+function seriesOfCard(context: AssistantContext, widget: WidgetSpec, item: SeriesRef, range: Stretch): CardSeries | null {
+  const { index, locale, today } = context;
+  const column = refColumn(index, item);
+  if (!column || column.days.length === 0) return null;
+  const frequency = refFrequency(index, item);
+  // An event chart reads from the day of its event, which is no base for the rest of the range: it is read as published.
+  const drawn: Transform = widget.kind === "event" ? "level" : widget.transform;
+  const steps: Transform = drawn === "cumsum" ? "level" : drawn;
+  const [from, to] = [dayNumber(range.from), Math.min(dayNumber(range.to), dayNumber(today))];
+  const history =
+    steps === "index"
+      ? (() => {
+          const base = sliceColumn(column, from, to).values[0];
+          const all = sliceColumn(column, 0, to);
+          return base ? { days: all.days, values: all.values.map((value) => (value / base) * 100) } : { days: [], values: [] };
+        })()
+      : transformColumn(column, steps, frequency, Math.min(column.days[0] ?? 0, from), to);
+  const published = refUnit(index, item);
+  const shown = unitShown(published === FORMULA_UNIT ? "" : published);
+  const scale = steps === "level" || steps === "diff" ? shown.scale : 1;
+  const amounts = (id: string) => PERIOD_AMOUNTS.test(id);
+  // An amount in dollars is still the amount of its month. Over the price index it is too, but its sum is in no unit.
+  const converted = "op" in item && item.op === "ratio" && amounts(item.a) && !amounts(item.b);
+  const adds =
+    drawn === "cumsum" ||
+    (steps === "level" &&
+      ("id" in item ? amounts(item.id) : "op" in item && (((item.op === "sum" || item.op === "diff") && amounts(item.a) && amounts(item.b)) || (converted && isFxRate(index.get(item.b))))));
+  const values = history.values.map((value) => value * scale);
+  const inRange = sliceColumn({ days: history.days, values }, from, to).values;
+  return {
+    title: refTitle(index, item),
+    unit: steps === "pct" || steps === "yoy" ? "%" : steps === "index" ? "" : shown.unit,
+    frequency,
+    adds,
+    averaged: adds || converted || steps === "pct" || steps === "diff" || ("id" in item && PERIOD_CHANGES.has(item.id)),
+    history: { days: history.days, values },
+    reading: steps === "level" ? null : T[locale].transforms[steps],
+    accrued: drawn === "cumsum" ? inRange.reduce((total, value) => total + value, 0) : null,
+  };
+}
+
+const cardRange = (context: AssistantContext, widget: WidgetSpec): Stretch => {
+  const range = widgetRange(widget.period, context.state.range);
+  return range.to > context.today ? { from: range.from, to: context.today } : range;
+};
+
+/**
+ * "¿Está subiendo?", "¿cuándo fue el máximo?", "¿antes pagábamos menos que ahora?" with a card in focus: answered in words
+ * from the data of the card, and nothing on the panel changes. A question none of the readings fits gets a summary that
+ * says so. Null for what is not such a question: an order in the form of one ("¿lo pasás a barras?", "¿y en dólares?"),
+ * one that names another series or asks for a widget, and one about the guide or the panel. Those keep their reading.
+ */
+export function focusAnswer(context: AssistantContext, raw: string): AssistantReply | null {
+  const { index, locale } = context;
+  const say = T[locale];
+  const inFocus = focused(context);
+  // After "agregá el riesgo país y…", what is asked is about the widget just drawn.
+  if (!inFocus || (context.touched ?? []).some((id) => id !== inFocus.id) || raw.length > MAX_GUIDE_CHARS || !asksSomething(raw)) return null;
+  // The signs are taken out first: they tell a second request from the first.
+  const signs = raw.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f¿¡]/g, "");
+  const text = withoutSlips(normalizeText(raw).replace(/[.]+(?= |$)/g, "").trim());
+  const opens = opensQuestion(raw);
+  if (has(text, ORDER_SAID) || new RegExp(ORDER_OPENS).test(`${text} `) || new RegExp(ORDER_AFTER).test(`${signs} `) || has(text, WIDGET_ASKED)) return null;
+  // The points of a comparison, the bands and the forecast of a chart have their own answers.
+  const points = comparePoints(context.state.compare).length > 0 || /(?<![a-z0-9])[a-d](?![a-z0-9])/.test(text) ? compareReply(context, raw, null) : null;
+  if (points && points.actions.length === 0) return null;
+  if (has(text, BAND_NOUN) || has(text, FORECAST_NOUN)) return null;
+  const placed = targetOf(context, text, false);
+  const widget = placed && (placed.by === "place" || placed.by === "title") && placed.widgets.length === 1 ? (placed.widgets[0] as WidgetSpec) : inFocus;
+  const dates = findDates(text, context.today);
+  const named = datesOutOf(text, dates).replace(new RegExp(`(?<![a-z0-9])${UNIT_ASKED}(?![a-z0-9])`, "g"), " ");
+  if (namesAnother(context, widget, named)) return null;
+  // "El promedio de 200 ruedas", "¿y su volatilidad?": an operation to draw, unless it is asked what it is.
+  const windowed = new RegExp(WINDOW_SAID.source).exec(text);
+  // "¿Y la tendencia?" asks where it is going, and is read. "¿Con la tendencia?" asks for the line.
+  const heading = has(text, "tendencia|trend") && !has(text, "con|sin|with|without|recta|linea|line");
+  const operation = (windowed != null && !/ultim|last/.test(windowed[1] ?? "") && (!opens || /rued|dia|day|session|semana|week/.test(windowed[2] ?? ""))) || has(text, `${WINDOW_WORD}|volatilidad|volatility`) || (!heading && statisticIn(text) != null);
+  if (operation && !opens) return null;
+  // Its last figure, its unit, its source and what it is. An operation it does not hold has no reading, and is said so.
+  const question = operation ? null : readCardQuestion(withoutUnit(text), datesOfQuestion(context, text));
+  // "¿Y interanual?", "¿en barras?": the way it is drawn and nothing asked of it.
+  const draws = cutMark(text) != null || readingSaid(text) != null;
+  if (!opens && draws && question?.claim == null && !heading) return null;
+  // With no sign of a question, what no reading fits is left as it was.
+  if (!question && !marksQuestion(raw)) return null;
+  const asked = question && question.reading !== "last" ? null : aboutReply(context, raw);
+  if (asked) return { ...asked, read: "words", settled: true };
+  if (!question) {
+    if (has(text, NOT_THE_CARD)) return null;
+    const present = panelReply(context, raw);
+    // An edit said as a question, or an answer about something the panel has a text for. What the words would only add to
+    // the panel, or move on it, was not asked for: nothing in them names another series or a widget.
+    if (present.understood && (present.actions.length === 0 || present.actions.some((action) => action.type === "updateWidget"))) return null;
+    // "¿Me explicás qué significa?" asks what the card is.
+    const meant = !operation && has(text, "signific\\w*|expli\\w+|que es|de que se trata|de que va|meaning|explain\\w*|what (?:is|does) (?:this|it)") ? aboutReply(context, say.askWhat) : null;
+    if (meant) return { ...meant, read: "words", settled: true };
+  } else if (question.reading === "last" && has(text, NOT_THE_CARD)) return null;
+  const reply = plainReply("");
+  const range = cardRange(context, widget);
+  const chosen = askedSeries(context, widget, named);
+  const all = chosen.flatMap((item) => {
+    const read = seriesOfCard(context, widget, item, range);
+    return read && sliceColumn(read.history, dayNumber(range.from), dayNumber(range.to)).days.length > 0 ? [{ item, read }] : [];
+  });
+  if (all.length === 0) {
+    reply.suggestions = [say.askWhat, say.askSource];
+    return finish(reply, [widget.series.length === 0 ? say.cardNoWords(widgetName(context, widget), ABOUT_KIND[locale][widget.kind]) : say.cardNoData(widgetName(context, widget), range.from, range.to)], context);
+  }
+  const series = all.slice(0, 4);
+  const answered = question ?? { reading: "summary" as const, high: false, low: false, averages: false, claim: null, dates: {} };
+  const { lines, step } = answerCard(series.map(({ read }) => read), answered, range, widget.period != null, locale);
+  if (all.length > series.length) lines.push(say.aboutMore(all.length - series.length));
+  const asUnit = new RegExp(`(?<![a-z0-9])${UNIT_ASKED}(?![a-z0-9])`).exec(text)?.[1];
+  const units = normalizeText(series.map(({ read }) => read.unit).join(" "));
+  if (asUnit && !(/^(?:dolares|usd|dollars)$/.test(asUnit) ? /usd|dolar/.test(units) : /^(?:pesos|ars)$/.test(asUnit) && /ars|pesos/.test(units))) lines.push(say.cardUnit(/^(?:pesos|ars)$/.test(asUnit) ? null : asUnit));
+  // Pesos of each moment grow with prices: a rise in them is not yet a rise.
+  else if (answered.reading !== "last" && !(answered.reading === "at" && answered.dates.within) && series.some(({ item, read }) => "id" in item && read.reading == null && isPesoUnit(read.unit) && !/de \d{4}/.test(read.unit))) lines.push(say.cardNominal);
+  for (const { item } of series) {
+    for (const id of seriesRefIds(item)) {
+      const cited = cite(index, id, dayNumber(range.to));
+      if (cited) reply.citations.push(cited);
+    }
+  }
+  const lead = series[0];
+  reply.suggestions = nextQuestions(answered.reading, lead?.read.adds ?? false, locale);
+  if (step && lead && "id" in lead.item) reply.suggestions = [...reply.suggestions.slice(0, 2), say.eventAround(refTitle(index, lead.item), step)];
+  return finish(reply, lines, context);
+}
+
+/** "¿Cuándo fue el máximo? y pasalo a barras": the question is answered and what follows its sign is carried out. */
+function askedThenOrdered(context: AssistantContext, raw: string): AssistantReply | null {
+  const said = /^([^?]+\?)\s*(?:[,.;]\s*)?(?:(?:y|and)\s+)?(\S[\s\S]*)$/i.exec(raw);
+  const answered = said?.[1] && focused(context) ? focusAnswer(context, said[1]) : null;
+  if (!answered || !said?.[2]) return null;
+  const order = readMessage(context, said[2]);
+  if (!order.understood) return null;
+  return { ...order, text: `${answered.text}\n${order.text}`, citations: [...answered.citations, ...order.citations], settled: true, read: "words" };
+}
+
+const withoutUnit = (text: string): string => text.replace(new RegExp(`(?<![a-z0-9])${UNIT_ASKED}(?![a-z0-9])`, "g"), " ").replace(/\s+/g, " ").trim();
+
+/** The series of a card a question means: the ones it names with words the others do not have, or all of them. */
+function askedSeries(context: AssistantContext, widget: WidgetSpec, text: string): SeriesRef[] {
+  if (widget.series.length < 2) return widget.series;
+  const titles = widget.series.map((item) => new Set(cardWords(context, { ...widget, title: refTitle(context.index, item), series: [item] })));
+  const said = [...new Set(text.split(/[^a-z0-9]+/).filter((word) => word.length > 2 && !carriesNothing(word) && !has(word, QUESTION_WORDS)).map(stemOf))];
+  const telling = said.filter((word) => titles.some((title) => title.has(word)) && !titles.every((title) => title.has(word)));
+  const scores = titles.map((title) => telling.filter((word) => title.has(word)).length);
+  const best = Math.max(...scores);
+  if (best === 0) return widget.series;
+  const named = widget.series.filter((_, place) => scores[place] === best);
+  if (named.length < 2) return named;
+  // "La deuda con el FMI", next to the whole external debt: initials name one of them, and "deuda" is said of both.
+  const initials = new Set((widget.series.map((item) => refTitle(context.index, item)).join(" ").match(/(?<![A-Za-z])[A-Z]{3,}(?![A-Za-z])/g) ?? []).map((word) => stemOf(word.toLowerCase())));
+  const exact = widget.series.filter((_, place) => telling.some((word) => initials.has(word) && titles[place]?.has(word)));
+  return exact.length > 0 ? exact : named;
 }
 
 // ── Widgets that name no series ────────────────────────────────────────────
@@ -7489,6 +7832,11 @@ function unknownSide(context: AssistantContext, raw: string, reply: AssistantRep
 }
 
 function assistOne(context: AssistantContext, raw: string, given: Hint | null = null): AssistantReply {
+  return focusAnswer(context, raw) ?? panelReply(context, raw, given);
+}
+
+/** A request read as something to do on the panel, or to say about it. */
+function panelReply(context: AssistantContext, raw: string, given: Hint | null = null): AssistantReply {
   return seriesOnFocus(context, raw) ?? compareReply(context, raw, given) ?? newWithPlace(context, raw, given) ?? editReply(context, raw) ?? aboutReply(context, raw) ?? chartAsked(context, raw, given);
 }
 

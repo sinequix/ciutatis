@@ -5,7 +5,8 @@ import { describe, it } from "node:test";
 import { assist, assistWithModel, presetLabel, type AssistantContext, type AssistantLocale, type AssistantReply } from "./assistant.js";
 import { MAX_WIDGETS, PRESET_IDS, applyActions, presetWidgets, seriesRefIds, type DashboardState, type WidgetSpec } from "./dashboard.js";
 import { assistWithWriter } from "./formula-writer.js";
-import { SeriesIndex } from "./pack.js";
+import { SeriesIndex, dayNumber } from "./pack.js";
+import { transformColumn } from "./transform.js";
 
 /** Orders about widgets that are on the panel: which one they mean, and what they change. Everything is asserted on the panel they leave. */
 
@@ -971,5 +972,351 @@ describe("a reply that needs no formula", () => {
     // The page passes the panel as a function: the focus is read when the reply is built.
     const late = await assistWithModel(() => contextOf({ focus: "w2" }), "hacelo más ancho", model);
     assert.deepEqual(late.reply.actions, [{ type: "updateWidget", id: "w2", patch: { span: 3 } }]);
+  });
+});
+
+describe("a question about the card in focus", () => {
+  const INTEREST = "sfin.debt.paid.interest";
+  const DAY = "2026-12-18";
+  const debt = applyActions({ version: 1, range: { from: "2021-12-18", to: DAY }, compare: null, widgets: [] }, [{ type: "replaceWidgets", widgets: presetWidgets("debt") }], known);
+  /** The card of that series alone, as the debt view draws it: a tile for the interest, read as a running total. */
+  const card = (id: string, kind = "stat") => debt.widgets.find((widget) => widget.kind === kind && widget.series.some((item) => "id" in item && item.id === id))?.id as string;
+  const about = (extra: Partial<AssistantContext> = {}, locale: AssistantLocale = "es"): AssistantContext => ({ index, state: debt, locale, today: DAY, extent: { from: "1992-01-01", to: DAY }, focus: card(INTEREST), ...extra });
+  const put = (widget: object, range = debt.range): Partial<AssistantContext> => {
+    const state = applyActions({ ...debt, range, widgets: [] }, [{ type: "addWidget", widget: widget as never }], known);
+    return { state, focus: state.widgets[0]?.id as string };
+  };
+  /** The reply to a question. The panel is never touched. */
+  const told = (message: string, extra: Partial<AssistantContext> = {}, locale: AssistantLocale = "es"): AssistantReply => {
+    const reply = assist(about(extra, locale), message);
+    assert.deepEqual(reply.actions, [], `${message}: ${reply.text}`);
+    assert.equal(reply.understood, true, message);
+    assert.equal(reply.read, "words", message);
+    assert.equal(reply.settled, true, message);
+    assert.doesNotMatch(reply.text, /No usé|Not used|undefined|NaN|\[object/, message);
+    return reply;
+  };
+  const has = (text: string, ...parts: string[]) => {
+    for (const part of parts) assert.ok(text.includes(part), `«${part}» is not in: ${text}`);
+  };
+
+  // The figures, from the file and by hand: nothing here goes through the code that answers.
+  const file = JSON.parse(readFileSync(new URL("../snapshots/panel.json", import.meta.url), "utf8")) as { data: Array<{ id: string; t: number[]; v: number[] }> };
+  const rows = (id: string, from: string, to: string): Array<{ month: string; date: string; value: number }> => {
+    const entry = file.data.find((item) => item.id === id);
+    assert.ok(entry, id);
+    let day = 0;
+    return entry.t
+      .map((step, position) => {
+        day += step;
+        const date = new Date(day * 86_400_000).toISOString().slice(0, 10);
+        return { date, month: date.slice(0, 7), value: entry.v[position] as number };
+      })
+      .filter((row) => row.date >= from && row.date <= to);
+  };
+  const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
+  const es = (value: number) => new Intl.NumberFormat("es-AR", { maximumFractionDigits: 2 }).format(value);
+  const en = (value: number) => new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(value);
+  const monthName = (month: string, locale: string) => {
+    const [year, number] = month.split("-").map(Number) as [number, number];
+    const name = new Intl.DateTimeFormat(locale, { month: "long", timeZone: "UTC" }).format(new Date(Date.UTC(year, number - 1, 1)));
+    return locale === "es" ? `${name} de ${year}` : `${name} ${year}`;
+  };
+  const paid = rows(INTEREST, debt.range.from, debt.range.to);
+  const values = paid.map((row) => row.value);
+  const first = mean(values.slice(0, 12));
+  const last = mean(values.slice(-12));
+  const before = mean(values.slice(-24, -12));
+  const total = values.reduce((sum, value) => sum + value, 0);
+  const latest = paid.at(-1) as (typeof paid)[number];
+  const top = paid.reduce((best, row) => (row.value > best.value ? row : best));
+  const low = paid.reduce((best, row) => (row.value < best.value ? row : best));
+  const thisYear = paid.filter((row) => row.month.startsWith("2026")).map((row) => row.value);
+
+  it("answers the nine messages with the figures of the card, and moves nothing", () => {
+    assert.ok(last > first && last > before, "the data these messages were written about");
+    for (const message of ["Quiere decir esto que antes pagabamos por mens menos intereses que ahora?", "¿Antes pagábamos menos intereses por mes que ahora?"]) {
+      const { text, citations } = told(message);
+      assert.match(text, /^Sí/, text);
+      has(text, es(first), es(last), es(last - first), `${es((last / first - 1) * 100)}%`, "por mes");
+      // The tile reads the running total and the last month is another figure: each is told as what it is.
+      has(text, es(total), es(latest.value), monthName(latest.month, "es"));
+      assert.match(text, new RegExp(`acumulad[^.]*${es(total).replace(/\./g, "\\.")}`));
+      has(text, debt.range.from, debt.range.to);
+      assert.deepEqual([...new Set(citations.map((item) => item.seriesId))], [INTEREST]);
+    }
+    const trend = told("¿está subiendo o bajando?").text;
+    assert.match(trend, /subiendo/);
+    has(trend, es(last), es(before), `${es((last / before - 1) * 100)}%`);
+    const peak = told("¿cuándo fue el máximo?").text;
+    has(peak, es(top.value), monthName(top.month, "es"));
+    const since = told("¿cuánto subió desde 2022?").text;
+    has(since, es(first), es(last), es(last - first));
+    const why = told("¿por qué subió tanto?");
+    assert.match(why.text, /no dicen por qué/);
+    const moves = paid.slice(1).map((row, position) => ({ row, by: row.value - (paid[position] as (typeof paid)[number]).value })).sort((a, b) => Math.abs(b.by) - Math.abs(a.by));
+    for (const move of moves.slice(0, 3)) has(why.text, monthName(move.row.month, "es"), es(Math.abs(move.by)));
+    assert.doesNotMatch(why.text, /por el |debido a|a causa de/);
+    const average = told("¿cuál es el promedio del año?").text;
+    has(average, es(mean(thisYear)), "2026", monthName(latest.month, "es"));
+    const shows = told("¿qué muestra esto?").text;
+    has(shows, es(latest.value), es(total));
+    assert.doesNotMatch(shows, /\b(?:Row|sheet|of the)\b/);
+    has(told("¿cuánto vale hoy?").text, es(latest.value), es(total));
+  });
+
+  it("answers them in English", () => {
+    const english = (message: string) => told(message, {}, "en").text;
+    const more = english("Does this mean we used to pay less interest per month than now?");
+    assert.match(more, /^Yes/);
+    has(more, en(first), en(last), `${en((last / first - 1) * 100)}%`, en(total), en(latest.value), "per month");
+    assert.match(english("is it going up or down?"), /going up/);
+    has(english("when was the high?"), en(top.value), monthName(top.month, "en-US"));
+    has(english("how much did it rise since 2022?"), en(first), en(last));
+    assert.match(english("why did it rise so much?"), /do not say why/);
+    has(english("what is the average for the year?"), en(mean(thisYear)), "2026");
+    has(english("what is the last value?"), en(latest.value), en(total));
+    assert.doesNotMatch(english("is it going up or down?"), /subi|baj|promedio/);
+  });
+
+  it("says no when the question has it the other way round", () => {
+    const cases: Array<[AssistantLocale, string, RegExp]> = [
+      ["es", "¿ahora pagamos menos que antes?", /^No/],
+      ["es", "¿pagamos menos ahora que antes?", /^No/],
+      ["es", "¿antes pagábamos más que ahora?", /^No/],
+      ["es", "¿ahora pagamos más que antes?", /^Sí/],
+      ["es", "¿pagamos más que antes?", /^Sí/],
+      ["es", "¿bajó?", /^No/],
+      ["es", "¿subió desde 2022?", /^Sí/],
+      ["es", "¿está bajando?", /^No/],
+      ["es", "¿era más bajo antes que ahora?", /^Sí/],
+      ["es", "¿pagamos menos que en 2022?", /^No/],
+      ["en", "are we paying less than before?", /^No/],
+      ["en", "were we paying less before than now?", /^Yes/],
+      ["en", "did it fall?", /^No/],
+      ["en", "is it higher than in 2022?", /^Yes/],
+    ];
+    for (const [locale, message, opening] of cases) assert.match(told(message, {}, locale).text, opening, message);
+    // With no direction, or with a "no" in the question, a bare yes would say two things.
+    for (const message of ["¿subió o bajó?", "¿no bajó?", "¿cuánto cambió?"]) assert.doesNotMatch(told(message).text, /^(?:Sí|No)[ ,:.]/, message);
+  });
+
+  it("reads highs, lows, averages, totals, dates and years", () => {
+    has(told("¿cuál fue el mínimo?").text, es(low.value), monthName(low.month, "es"));
+    const both = told("¿cuándo fue el máximo? ¿y el mínimo?").text;
+    has(both, es(top.value), es(low.value));
+    has(told("cuando fue el maxmo").text, es(top.value));
+    has(told("¿cuánto pagamos en total?").text, es(total));
+    const in2024 = paid.filter((row) => row.month.startsWith("2024")).map((row) => row.value);
+    has(told("¿cuánto pagamos en 2024?").text, es(in2024.reduce((sum, value) => sum + value, 0)), es(mean(in2024)));
+    const years = told("¿cuánto se pagó por año?").text;
+    for (const year of ["2022", "2023", "2024", "2025", "2026"]) has(years, year, es(paid.filter((row) => row.month.startsWith(year)).reduce((sum, row) => sum + row.value, 0)));
+    // Ten months of 2026 are not a year.
+    assert.match(years, /2026 \(hasta octubre\)/);
+    const span = told("¿cuánto cambió entre 2022 y 2024?").text;
+    has(span, es(first), es(mean(in2024)));
+    has(told("¿cuánto subió en el último año?").text, es(last), es(before));
+    // A date before the range of the panel is read all the same, and the panel stays where it is.
+    const early = told("¿cuánto subió desde 2020?").text;
+    has(early, es(mean(rows(INTEREST, "2020-01-01", "2020-12-31").map((row) => row.value))), es(last));
+    assert.match(early, /fuera del rango/);
+  });
+
+  it("reads the period a question names, and says when there is no data for it", () => {
+    const year = (name: string) => mean(rows(INTEREST, `${name}-01-01`, `${name}-12-31`).map((row) => row.value));
+    // "In 2024" is that year against the one before, and not the whole range.
+    for (const message of ["¿qué pasó en 2024?", "¿cuánto subió en 2024?"]) {
+      const { text } = told(message);
+      has(text, es(year("2024")), es(year("2023")));
+      assert.ok(!text.includes(es(first)), text);
+    }
+    // The change is read from the first year to the second, and the question can hold it of either.
+    assert.match(told("¿en 2022 pagamos más que en 2024?").text, /^No/);
+    assert.match(told("¿en 2024 pagamos más que en 2022?").text, /^Sí/);
+    // A month with no year is the last one there was.
+    const july = paid.find((row) => row.month === "2026-07") as (typeof paid)[number];
+    has(told("¿cuánto pagamos en julio?").text, es(july.value), "julio de 2026");
+    // Ten months of a year against the same ten of the year before.
+    const ten = mean(rows(INTEREST, "2025-01-01", "2025-10-31").map((row) => row.value));
+    has(told("¿por qué subió en 2026?").text, es(mean(thisYear)), es(ten));
+    // Nothing is said of 2027, or of a month not published yet, with an older figure.
+    for (const message of ["¿cuánto pagamos en 2027?", "¿hay datos de noviembre?"]) assert.match(told(message).text, /^La tarjeta no tiene datos en ese período/, message);
+    // What was paid between two years is all of it, and not how much it changed.
+    const between = paid.filter((row) => row.month >= "2022-01" && row.month <= "2024-12").reduce((all, row) => all + row.value, 0);
+    has(told("¿cuánto pagamos entre 2022 y 2024?").text, `Suma ${es(between)}`);
+    // The year with the most is a year, and not the month with the most.
+    const totals = ["2022", "2023", "2024", "2025"].map((name) => ({ name, sum: paid.filter((row) => row.month.startsWith(name)).reduce((all, row) => all + row.value, 0) }));
+    const best = totals.reduce((a, b) => (b.sum > a.sum ? b : a));
+    has(told("¿cuál fue el año con más pagos?").text, `El mayor fue ${best.name} (${es(best.sum)})`);
+  });
+
+  it("reads the same in English", () => {
+    const year = (name: string) => mean(rows(INTEREST, `${name}-01-01`, `${name}-12-31`).map((row) => row.value));
+    has(told("what happened in 2024?", {}, "en").text, en(year("2024")), en(year("2023")));
+    assert.match(told("how much did we pay in 2027?", {}, "en").text, /^The card has no data in that period/);
+    const between = paid.filter((row) => row.month >= "2022-01" && row.month <= "2024-12").reduce((all, row) => all + row.value, 0);
+    has(told("how much did we pay between 2022 and 2024?", {}, "en").text, en(between));
+    assert.match(told("which year had the most?", {}, "en").text, /^The highest was 2024/);
+    assert.match(told("what is the trend?", {}, "en").text, /^It is going up/);
+    has(told("can you tell me the high?", {}, "en").text, en(top.value));
+    assert.match(told("how come it rose?", {}, "en").text, /do not say why/);
+    assert.match(told("what does it mean?", {}, "en").text, /Unit: /);
+    assert.match(told("is it going up?", put({ kind: "chart", series: [{ id: "sspm.172.3_TL_RECAION_M_0_0_17" }] }), "en").text, /includes inflation/);
+  });
+
+  it("reads a question written with no sign, and leaves the orders close to it", () => {
+    for (const message of ["antes pagabamos menos intereses que ahora", "ahora pagamos mas que antes", "o sea pagamos mas que antes", "subio desde 2022"]) assert.match(told(message).text, /^Sí/, message);
+    has(told("esta subiendo o bajando").text, es(last), es(before));
+    has(told("el maximo").text, es(top.value));
+    has(told("promedio del año").text, es(mean(thisYear)));
+    has(told("decime cuanto subio").text, es(first), es(last));
+    assert.match(told("we used to pay less than now", {}, "en").text, /^Yes/);
+    changes("ahora más ancho", "w2", { span: 3 }, { focus: "w2" });
+    changes("interanual", "w2", { transform: "yoy" }, { focus: "w2" });
+    for (const message of ["desde 2022", "agregá el dólar blue", "promedio móvil de 200 ruedas", "antes y después del cepo"]) assert.doesNotMatch(assist(about(), message).text, /dato de cada mes/, message);
+  });
+
+  it("says the running total that the tile draws, whatever the range", () => {
+    // `StatBody` writes the last point of this same transform over the range of the panel.
+    for (const from of ["2021-12-18", "2020-12-18", "2024-03-10"]) {
+      const drawn = transformColumn(index.column(INTEREST) as NonNullable<ReturnType<typeof index.column>>, "cumsum", "M", dayNumber(from), dayNumber(DAY)).values.at(-1) as number;
+      has(told("¿subió?", { state: { ...debt, range: { from, to: DAY } } }).text, `acumulado de ese rango, ${es(drawn)}`);
+    }
+  });
+
+  it("reads the one series that initials name", () => {
+    const focus = debt.widgets.find((widget) => widget.series.some((item) => "id" in item && item.id === "wb.DT.DOD.DIMF.CD.ARG"))?.id as string;
+    assert.deepEqual([...new Set(told("¿subió la deuda con el FMI?", { focus }).citations.map((item) => item.seriesId))], ["wb.DT.DOD.DIMF.CD.ARG"]);
+  });
+
+  it("tells the card from the family its title names", () => {
+    // "Deuda: intereses pagados" is about the interest. The debt is another series, and its question keeps its reading.
+    assert.doesNotMatch(assist(about(), "¿es cierto que bajó la deuda?").text, /intereses pagados/);
+    assert.match(told("¿bajaron los intereses de la deuda?").text, /^No/);
+    assert.doesNotMatch(assist(about(), "¿cuánto vence en 2027?").text, /intereses pagados/);
+  });
+
+  it("changes nothing for an operation it is asked about and does not have", () => {
+    for (const message of ["¿cuál es la volatilidad?", "¿cuál es el promedio de 200 ruedas?"]) assert.match(told(message).text, /No tengo una lectura/, message);
+    // The months of an average are the last ones.
+    has(told("¿cuál es el promedio de 12 meses?").text, es(last));
+    // Where it is going is a reading. The line is drawn when the line is asked for.
+    for (const message of ["¿y la tendencia?", "¿cuál es la tendencia?"]) assert.match(told(message).text, /^Está subiendo/, message);
+    assert.equal(assist(about(), "¿y con la tendencia?").actions.length, 1);
+    // What it means is what it is.
+    assert.match(told("¿me explicás qué significa?").text, /Unidad: /);
+  });
+
+  it("says that pesos of each moment carry inflation", () => {
+    const revenue = put({ kind: "chart", series: [{ id: "sspm.172.3_TL_RECAION_M_0_0_17" }] });
+    assert.match(told("¿está subiendo?", revenue).text, /incluye la inflación/);
+    assert.match(told("¿cuánto subió en dólares?", revenue).text, /en su unidad/);
+    assert.doesNotMatch(told("¿está subiendo?").text, /inflación/);
+  });
+
+  it("reads a stock by its ends, never as a sum, and a rate in points", () => {
+    const GROSS = "sfin.debt.gross";
+    const owed = rows(GROSS, debt.range.from, debt.range.to);
+    const [from, to] = [owed[0], owed.at(-1)] as [(typeof owed)[number], (typeof owed)[number]];
+    const focus = card(GROSS);
+    const grew = told("¿antes debíamos menos que ahora?", { focus }).text;
+    assert.match(grew, /^Sí/);
+    has(grew, es(from.value), es(to.value), es(to.value - from.value), monthName(from.month, "es"));
+    const sum = told("¿cuánto suma en total?", { focus }).text;
+    assert.match(sum, /no se suma/);
+    assert.ok(!sum.includes(es(owed.reduce((all, row) => all + row.value, 0))));
+    const rate = put({ kind: "stat", series: [{ id: "bcra.monetarias.7" }] });
+    const badlar = rows("bcra.monetarias.7", debt.range.from, debt.range.to);
+    const fell = told("¿bajó?", rate).text;
+    has(fell, `${es(Math.abs((badlar.at(-1)?.value ?? 0) - (badlar[0]?.value ?? 0)))} puntos`, badlar[0]?.date as string);
+  });
+
+  it("reads each series of a card, or the one that is named", () => {
+    const focus = card("sfin.debt.paid.principal", "chart");
+    const both = told("¿cuándo fue el máximo?", { focus });
+    has(both.text, "capital pagado", "intereses pagados", es(top.value));
+    assert.equal(new Set(both.citations.map((item) => item.seriesId)).size, 2);
+    const one = told("¿cuándo fue el máximo de los intereses?", { focus });
+    has(one.text, es(top.value));
+    assert.deepEqual([...new Set(one.citations.map((item) => item.seriesId))], [INTEREST]);
+    // Seven series: four are read, and the reply says how many are left.
+    const seven = told("¿está subiendo?", { focus: debt.widgets.find((widget) => widget.series.length === 7)?.id as string });
+    assert.match(seven.text, /3 series más/);
+    // A series no public body publishes says so here too.
+    assert.match(told("¿está subiendo?", put({ kind: "chart", series: [{ id: BLUE }] })).text, /No es un dato oficial/);
+  });
+
+  it("says what a card with no series is, and that it is not read in words yet", () => {
+    for (const kind of ["auctions", "sankey"]) {
+      const focus = debt.widgets.find((widget) => widget.kind === kind)?.id as string;
+      const { text } = told("¿está subiendo o bajando?", { focus });
+      assert.match(text, /en palabras/, kind);
+      assert.match(told("is it going up?", { focus }, "en").text, /in words/, kind);
+    }
+  });
+
+  it("says what it cannot answer, and sums the card up", () => {
+    for (const message of ["¿es mucho?", "¿los intereses son un problema?", "¿conviene?", "¿qué onda con esto?"]) {
+      const { text } = told(message);
+      assert.match(text, /No tengo una lectura para esa pregunta/, message);
+      has(text, es(top.value), es(low.value), es(latest.value));
+    }
+    assert.match(told("¿va a seguir subiendo?").text, /no dicen qué va a pasar/);
+  });
+
+  it("offers questions it can answer", () => {
+    for (const locale of ["es", "en"] as const) {
+      for (const message of locale === "es" ? ["¿está subiendo?", "¿cuándo fue el máximo?", "¿es mucho?", "¿por qué subió?"] : ["is it going up?", "when was the high?", "why did it rise?"]) {
+        const { suggestions } = told(message, {}, locale);
+        assert.ok(suggestions.length >= 2 && suggestions.length <= 3, message);
+        for (const next of suggestions.filter((item) => item.endsWith("?"))) assert.doesNotMatch(told(next, {}, locale).text, /No tengo una lectura|I have no reading/, next);
+      }
+    }
+    // After a "why", the before and after that the panel already draws.
+    const chip = told("¿por qué subió tanto?").suggestions.find((item) => !item.endsWith("?")) as string;
+    const drawn = assist(about(), chip).actions;
+    assert.deepEqual(drawn.map((action) => (action.type === "addWidget" ? [action.widget.kind, action.widget.series] : action.type)), [["event", [{ id: INTEREST }]]]);
+  });
+
+  it("is answered before any model is asked", async () => {
+    const never = async (): Promise<never> => assert.fail("a model was asked");
+    const model = { decide: never, shape: never, formula: never };
+    const nine = ["Quiere decir esto que antes pagabamos por mens menos intereses que ahora?", "¿Antes pagábamos menos intereses por mes que ahora?", "¿está subiendo o bajando?", "¿cuándo fue el máximo?", "¿cuánto subió desde 2022?", "¿por qué subió tanto?", "¿cuál es el promedio del año?", "¿qué muestra esto?", "¿cuánto vale hoy?"];
+    for (const message of [...nine, "¿cuánto cambió entre 2022 y 2024?", "¿es mucho?", "antes pagabamos menos intereses que ahora"]) {
+      const read = await assistWithWriter(() => about(), message, model);
+      assert.equal(read.asked, false, message);
+      assert.deepEqual(read.reply.actions, [], message);
+      assert.equal(read.reply.settled, true, message);
+      assert.ok(read.reply.citations.length > 0, message);
+      assert.deepEqual(read.reply, assist(about(), message), message);
+    }
+    // The order after a question is carried out with the words, as the question is answered.
+    const mixed = await assistWithWriter(() => about(), "¿cuándo fue el máximo? Y pasalo a barras", model);
+    assert.match(mixed.reply.text, /^El máximo fue/);
+    assert.deepEqual(mixed.reply.actions.map((action) => action.type), ["updateWidget"]);
+    // With no card in focus nothing changes: the model is asked.
+    let asked = 0;
+    const counts = { decide: async () => ((asked += 1), null), shape: async () => null, formula: async () => null };
+    await assistWithWriter(about({ focus: undefined }), "¿está subiendo o bajando?", counts);
+    assert.ok(asked > 0);
+  });
+
+  it("leaves the orders with the form of a question, and the questions about something else", () => {
+    const focus = "w2";
+    changes("¿lo pasás a barras?", "w2", { mark: "bars" }, { focus });
+    changes("¿podés hacerlo más ancho?", "w2", { span: 3 }, { focus });
+    changes("¿y interanual?", "w2", { transform: "yoy" }, { focus });
+    // This one adds a chart beside the card, as before: it is an order all the same, and it is carried out.
+    assert.equal(send("¿le agregás el blue?", { focus }).reply.actions.length, 1);
+    assert.match(JSON.stringify(send("¿y en dólares?", { focus }).reply.actions), /"updateWidget".*"ratio"/);
+    // Another series, or a widget asked for.
+    assert.equal(send("¿me mostrás un gráfico de las exportaciones?", { focus }).reply.actions[0]?.type, "addWidget");
+    assert.match(send("¿qué es la inflación núcleo?", { focus }).reply.text, /núcleo/i);
+    // A question and an order in one message: both are done.
+    const mixed = send("¿cuándo fue el máximo? y pasalo a barras", { focus });
+    assert.equal(find(mixed.state, "w2").mark, "bars");
+    assert.match(mixed.reply.text, /máximo/i);
+    // Help is still help.
+    assert.match(send("¿qué podés hacer?", { focus }).reply.text, /Puedo cambiar el rango/);
   });
 });
