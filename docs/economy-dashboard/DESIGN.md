@@ -832,7 +832,7 @@ Publicar un panel guardado que no se puede leer responde 422 (`unreadable`), igu
 
 Topes: 100 enlaces activos por persona, 20 por día (los retirados cuentan) y 5 denuncias por conexión cada 10 minutos.
 
-**Publicar dos veces.** La página le pone un nombre a cada publicación (`requestId`) y lo repite si no llegó la respuesta y se manda lo mismo otra vez. El servidor contesta entonces con el enlace que ya había hecho, antes de cualquier otro control. Si la persona cambia algo, es otra publicación, y puede quedar un segundo enlace: el diálogo avisa que mire antes en "Mis publicaciones". El nombre se pierde al recargar la página.
+**Publicar dos veces.** La página le pone un nombre a cada publicación (`requestId`) y lo repite si no llegó la respuesta y se manda lo mismo otra vez. El servidor contesta entonces con el enlace que ya había hecho, antes de cualquier otro control. El nombre vale para una persona y un panel. Con otro panel es otra publicación: pasa por todos los controles y contesta 201 con su propio enlace, o el error que corresponda. Si la persona cambia algo, es otra publicación, y puede quedar un segundo enlace: el diálogo avisa que mire antes en "Mis publicaciones". El nombre se pierde al recargar la página.
 
 **Los textos.** Título, nota, firma y todo lo que está escrito dentro del panel (títulos de widgets, etiquetas y notas de los gráficos) sale en una línea, sin caracteres invisibles ni de los que dan vuelta el texto. Ninguno puede llevar una dirección web. La lista de nombres reservados es `RESERVED_NAMES`, en `packages/economy/src/share.ts`:
 

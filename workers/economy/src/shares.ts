@@ -342,10 +342,15 @@ export async function publishShare(env: SharesEnv, c: Context<PersonVars>, panel
   if (requestId !== null && !(typeof requestId === "string" && REQUEST_ID.test(requestId))) throw new Refusal(400, "invalid", "requestId is not one");
 
   const iso = new Date(now).toISOString();
-  /** The link this same request made, when its answer did not reach the page. It goes before every check: it was published already. */
+  /**
+   * The link this same request made, when its answer did not reach the page. It goes before every check: it was published already.
+   * The name of a request is of one panel. With another panel it is another publication, with its own checks and its own link.
+   */
   const already = async () => {
     if (requestId === null) return null;
-    const row = await env.DB.prepare(`SELECT ${COLUMNS} FROM economy_shares WHERE user_id = ?1 AND request_id = ?3 AND ${LIVE}`).bind(userId, iso, requestId).first<ShareRow>();
+    const row = await env.DB.prepare(`SELECT ${COLUMNS} FROM economy_shares WHERE user_id = ?1 AND panel_id = ?4 AND request_id = ?3 AND ${LIVE}`)
+      .bind(userId, iso, requestId, panelId)
+      .first<ShareRow>();
     return row && !isOver(row, iso) ? c.json({ share: summary(row, iso) }) : null;
   };
   const before = await already();
@@ -388,7 +393,7 @@ export async function publishShare(env: SharesEnv, c: Context<PersonVars>, panel
       `INSERT INTO economy_shares (user_id, created_at, id, panel_id, title, note, state_json, locale, vintage, data_key, source_ids_json, has_unofficial, report_salt, expires_at, request_id)
        SELECT ?1, ?2, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16
        WHERE ${LIVE_COUNT} < ${MAX_LIVE_SHARES} AND ${DAY_COUNT} < ${MAX_SHARES_PER_DAY}
-         AND NOT EXISTS (SELECT 1 FROM economy_shares WHERE id = ?4 OR (user_id = ?1 AND request_id = ?16 AND ${LIVE}))
+         AND NOT EXISTS (SELECT 1 FROM economy_shares WHERE id = ?4 OR (user_id = ?1 AND panel_id = ?5 AND request_id = ?16 AND ${LIVE}))
        RETURNING ${COLUMNS}`,
     )
       .bind(

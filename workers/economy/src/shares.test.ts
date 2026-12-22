@@ -496,6 +496,25 @@ describe("the same publication sent twice", () => {
     assert.equal((await visit(answers[0]!.json.share.id, "/data")).status, 200);
   });
 
+  it("is another one for another panel, which goes through every check", async () => {
+    await profile();
+    const one = await save();
+    const other = await save();
+    const { share } = (await publish(one, { requestId })).json;
+    assert.deepEqual(refusal(await publish({ ...other, updatedAt: "2020-01-01T00:00:00.000Z" }, { requestId })), [409, "conflict"]);
+    assert.deepEqual(refusal(await publish({ ...other, id: "00000000-0000-4000-8000-000000000000" }, { requestId })), [404, "not-found"]);
+    const next = await publish(other, { requestId });
+    assert.equal(next.status, 201, next.text);
+    assert.deepEqual([next.json.share.panelId, share.panelId], [other.id, one.id]);
+    // Each one still has its own when it is sent again.
+    for (const [panelOf, id] of [[one, share.id], [other, next.json.share.id]] as const) {
+      const again = await publish(panelOf, { requestId });
+      assert.deepEqual([again.status, again.json.share.id], [200, id]);
+    }
+    assert.equal(await count("economy_shares"), 2);
+    assert.equal(bucket.files.size, 2);
+  });
+
   it("is another one for another person, for another request, and once the first was retired", async () => {
     await profile();
     await profile("beto", { displayName: "Beto" });
