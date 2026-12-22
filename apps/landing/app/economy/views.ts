@@ -100,7 +100,8 @@ export function panelRules(known: (id: string) => boolean, limits: Range): Panel
 
 /**
  * The panel is the reader's own work, so another one does not take its place without asking. An untouched view is
- * published and an empty panel holds nothing. The one rule for a press on a view and for an address that names one.
+ * published and an empty panel holds nothing. The one rule for a press on a view, for a view the chat loads and for an
+ * address that names one.
  */
 export function hasOwnWork(widgets: WidgetSpec[], rules: PanelRules): boolean {
   return widgets.length > 0 && rules.viewOf(widgets) == null;
@@ -109,7 +110,7 @@ export function hasOwnWork(widgets: WidgetSpec[], rules: PanelRules): boolean {
 export interface KeptPanel {
   state: DashboardState;
   view: PresetId | null;
-  /** What opened in its place: a panel from a link, or a view, by its address or by a press on its tab. */
+  /** What opened in its place: a panel from a link, or a view, by its address, by a press on its tab or by the chat. */
   over: "panel" | "view";
   /** The view that opened with it. The reader can go on to another one before they choose. */
   opened: PresetId | null;
@@ -195,6 +196,8 @@ function lastOf(history: PanelHistory, view: PresetId | null): PanelEntry | null
 function applied(history: PanelHistory, actions: DashboardAction[], rules: PanelRules): PanelHistory {
   let entry = history.present;
   let next = history.nextSerial;
+  /** The published view the batch put in place of the whole panel, whatever it did to it after. */
+  let loaded: PresetId | null = null;
   for (const action of actions) {
     const state = applyActions(entry.state, [action], rules.known);
     if (state === entry.state) continue;
@@ -214,11 +217,22 @@ function applied(history: PanelHistory, actions: DashboardAction[], rules: Panel
     next = given.next;
     // A panel changed by hand still belongs to its view. An empty one, or one put together whole, belongs to none.
     const kept = whole || state.widgets.length === 0 ? null : entry.view;
-    entry = { ...entry, state, view: rules.viewOf(state.widgets) ?? kept, serials: given.serials };
+    const published = rules.viewOf(state.widgets);
+    if (action.type === "replaceWidgets") loaded = published ?? loaded;
+    entry = { ...entry, state, view: published ?? kept, serials: given.serials };
   }
   const state = withinLimits(entry.state, rules.limits);
   if (state !== entry.state) entry = { ...entry, state };
-  return entry === history.present || state === history.present.state ? history : pushed(history, entry, next);
+  if (entry === history.present || state === history.present.state) return history;
+  // A view the chat loads goes over the reader's own panel as a press on its tab does, also when the same message adds a
+  // card to it. An edit that happens to leave a view as published (a card added and taken out again), or the undo of a
+  // reply, loads none: it is the reader's panel.
+  const { present } = history;
+  if (loaded && !entry.kept && hasOwnWork(present.state.widgets, rules)) {
+    // The panel before the whole batch: a reset replaces the widgets first and takes the comparison out after.
+    entry = { ...entry, kept: { state: present.state, view: present.view, over: "view", opened: loaded } };
+  }
+  return pushed(history, entry, next);
 }
 
 /** The panel that was set aside, back whole: its widgets, its range and its comparison. What was over it stays in the history. */

@@ -2,7 +2,7 @@
 // Run: cd packages/economy && pnpm exec tsx --test ../../apps/landing/app/economy/views.test.ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { presetWidgets, type DashboardState, type PresetId } from "@ciutatis/economy";
+import { presetWidgets, type DashboardAction, type DashboardState, type PresetId } from "@ciutatis/economy";
 import { isModified, openPanel, panelHistoryReducer, panelRules, shownInstead, storedPanel, viewSearch, type PanelHistory, type PanelHistoryAction } from "./views";
 
 const limits = { from: "2003-01-01", to: "2026-12-18" };
@@ -203,9 +203,175 @@ test("a reset is a choice: the view as published is saved", () => {
   assert.equal(clean.stored, storedPanel(clean.history.present));
 });
 
-test("a view the chat loads is saved, as before", () => {
-  const loaded = run(custom(), { type: "apply", actions: [{ type: "replaceWidgets", widgets: presetWidgets("forecasts") }] });
-  assert.equal(loaded.history.present.view, "forecasts");
-  assert.ok(!kept(loaded));
-  assert.equal(loaded.stored, storedPanel(loaded.history.present));
+// What the chat sends: "cargá la vista de deuda", "reiniciá", "vaciá el panel" and the "Deshacer" of a reply.
+const load = (view: PresetId): Loose => ({ type: "apply", actions: [{ type: "replaceWidgets", widgets: presetWidgets(view) }] });
+const restart: Loose = { type: "apply", actions: [{ type: "replaceWidgets", widgets: presetWidgets("overview") }, { type: "clearCompare" }] };
+const clear: Loose = { type: "apply", actions: [{ type: "replaceWidgets", widgets: [] }] };
+const undoReply = (before: Page): Loose => ({ type: "apply", actions: [{ type: "load", state: before.history.present.state }] });
+
+test("a view the chat loads over a customised panel leaves the storage alone", () => {
+  for (const own of [custom(), changed("fx")]) {
+    const debt = run(own, load("debt"));
+    assert.equal(debt.stored, own.stored);
+    assert.equal(debt.history.present.view, "debt");
+    assert.deepEqual(widgets(debt), rules.widgetsOf("debt"));
+    const aside = kept(debt);
+    assert.ok(aside);
+    assert.equal(aside.over, "view");
+    assert.equal(aside.opened, "debt");
+    assert.equal(aside.state, own.history.present.state);
+    assert.equal(aside.view, own.history.present.view);
+    assert.equal(shownInstead(aside, debt.history.present.view), "debt");
+
+    // What is done there is not saved either, and closing the page without choosing loses nothing.
+    const edited = run(debt, drop("w2"));
+    assert.equal(kept(edited), aside);
+    assert.equal(edited.stored, own.stored);
+    assert.deepEqual(widgets(open("", edited.stored)), widgets(own));
+  }
+});
+
+test("a view the chat loads over an untouched view, or over an empty panel, is saved", () => {
+  for (const nothing of [open("", null), run(open("", null), range("2024-01-01")), run(custom(), clear)]) {
+    const debt = run(nothing, load("debt"));
+    assert.ok(!kept(debt));
+    assert.equal(debt.history.present.view, "debt");
+    assert.equal(debt.stored, storedPanel(debt.history.present));
+  }
+});
+
+test("undo after a view the chat loaded gives the panel back, and redo sets it aside again", () => {
+  for (const own of [custom(), changed("fx")]) {
+    const debt = run(own, load("debt"));
+    // The panel's button, the browser's back button and the button under the reply.
+    for (const back of [{ type: "undo" } as const, tab(own.history.present.view), undoReply(own)]) {
+      const returned = run(debt, back);
+      assert.ok(!kept(returned));
+      assert.equal(returned.history.present.view, own.history.present.view);
+      assert.deepEqual(returned.history.present.state, own.history.present.state);
+      assert.deepEqual(returned.history.present.serials, own.history.present.serials);
+      const edited = run(returned, drop("w3"));
+      assert.equal(edited.stored, storedPanel(edited.history.present));
+      assert.notEqual(edited.stored, own.stored);
+    }
+    const again = run(debt, { type: "undo" }, { type: "redo" });
+    assert.equal(again.history.present.view, "debt");
+    assert.equal(kept(again)?.state, own.history.present.state);
+    assert.equal(again.stored, own.stored);
+  }
+});
+
+test("a view the chat loads with a panel already set aside keeps that panel", () => {
+  const own = changed("fx");
+  // The first one by the chat, by a tab and by the address, with changes of its own.
+  for (const first of [run(own, load("debt")), run(own, tab("debt")), open("?vista=deuda", own.stored)]) {
+    const aside = kept(first);
+    assert.ok(aside);
+    const on = run(first, drop("w2"), load("markets"));
+    assert.equal(kept(on), aside);
+    assert.equal(on.stored, own.stored);
+    assert.equal(shownInstead(aside, on.history.present.view), "markets");
+    // The view the panel was on: the chat shows it as published, because its reply says so. The tab gives the panel back.
+    const same = run(on, load("fx"));
+    assert.equal(kept(same), aside);
+    assert.deepEqual(widgets(same), rules.widgetsOf("fx"));
+    assert.equal(same.stored, own.stored);
+    assert.deepEqual(widgets(run(same, tab("fx"))), widgets(own));
+  }
+});
+
+test("the chat loads the published view over the reader's changes to it", () => {
+  const own = changed("debt");
+  const debt = run(own, load("debt"));
+  assert.equal(kept(debt)?.state, own.history.present.state);
+  assert.equal(debt.stored, own.stored);
+  assert.deepEqual(widgets(debt), rules.widgetsOf("debt"));
+  // The cards are new ones, so the chat's links to the old ones do not point at them.
+  const old = new Set(Object.values(own.history.present.serials));
+  assert.ok(Object.values(debt.history.present.serials).every((serial) => !old.has(serial)));
+  assert.deepEqual(widgets(run(debt, tab("debt"))), widgets(own));
+});
+
+test("the chat's reset sets the panel aside with its comparison", () => {
+  const compared: Loose = { type: "apply", actions: [{ type: "setCompare", a: "2023-12-01", b: "2024-12-01" }] };
+  for (const own of [run(custom(), compared), run(changed("overview"), compared)]) {
+    assert.ok(own.history.present.state.compare);
+    const reset = run(own, restart);
+    assert.equal(reset.history.present.view, "overview");
+    assert.equal(reset.history.present.state.compare, null);
+    assert.equal(kept(reset)?.state, own.history.present.state);
+    assert.equal(reset.stored, own.stored);
+    assert.deepEqual(run(reset, { type: "own" }).history.present.state, own.history.present.state);
+  }
+});
+
+test("a message that loads a view and does more sets the panel aside too", () => {
+  const view: DashboardAction = { type: "replaceWidgets", widgets: presetWidgets("debt") };
+  const card: DashboardAction = { type: "addWidget", widget: presetWidgets("fx")[0]! };
+  const mixed: Record<string, DashboardAction[]> = {
+    "an added card": [view, card],
+    "a changed card": [view, { type: "updateWidget", id: "w1", patch: { span: 4 } }],
+    "a removed card": [view, { type: "removeWidget", id: "w1" }],
+    "a range": [view, { type: "setRange", from: "2024-01-01", to: "2025-01-01" }],
+    "a card added before the view": [card, view],
+  };
+  for (const own of [custom(), changed("fx"), changed("debt")]) {
+    for (const [name, actions] of Object.entries(mixed)) {
+      const page = run(own, { type: "apply", actions });
+      const aside = kept(page);
+      assert.ok(aside, name);
+      assert.equal(page.stored, own.stored, name);
+      // The panel before the whole message, and the notice names the view that was loaded.
+      assert.equal(aside.state, own.history.present.state, name);
+      assert.equal(aside.view, own.history.present.view, name);
+      assert.equal(shownInstead(aside, page.history.present.view), "debt", name);
+      assert.deepEqual(run(page, { type: "own" }).history.present.state, own.history.present.state, name);
+      // With a panel already set aside, that one stays.
+      assert.equal(kept(run(page, { type: "apply", actions })), aside, name);
+    }
+  }
+  // Nothing to lose: saved, with what the message added.
+  const page = run(open("", null), { type: "apply", actions: [view, card] });
+  assert.ok(!kept(page));
+  assert.equal(page.stored, storedPanel(page.history.present));
+});
+
+test("a panel the chat empties or builds whole is the reader's own, and is saved", () => {
+  const built: Loose = { type: "apply", actions: [{ type: "replaceWidgets", widgets: presetWidgets("debt").slice(0, 3) }] };
+  const builtAndMore: Loose = { type: "apply", actions: [{ type: "replaceWidgets", widgets: [] }, { type: "addWidget", widget: presetWidgets("debt")[0]! }] };
+  for (const action of [clear, built, builtAndMore]) {
+    const page = run(changed("fx"), action);
+    assert.ok(!kept(page));
+    assert.equal(page.history.present.view, null);
+    assert.equal(page.stored, storedPanel(page.history.present));
+  }
+});
+
+test("both buttons of the notice, after a view the chat loaded", () => {
+  const own = custom();
+  const debt = run(own, load("debt"));
+  const back = run(debt, { type: "own" });
+  assert.ok(!kept(back));
+  assert.deepEqual(back.history.present.state, own.history.present.state);
+  assert.deepEqual(back.history.present.serials, own.history.present.serials);
+  assert.equal(back.stored, own.stored);
+
+  const stays = run(debt, { type: "keep" });
+  assert.ok(!kept(stays));
+  assert.equal(stays.stored, storedPanel(stays.history.present));
+  assert.ok(!kept(run(stays, { type: "undo" }, { type: "redo" })));
+});
+
+test("an edit that leaves a view as published again loads no view: it is saved", () => {
+  const start = open("", null);
+  const added = run(start, { type: "apply", actions: [{ type: "addWidget", widget: presetWidgets("debt")[0]! }] });
+  assert.ok(isModified(added.history.present, rules));
+  const extra = widgets(added).at(-1)!.id;
+  // Taken out by hand, and with the button under the chat's reply that added it.
+  for (const back of [drop(extra), undoReply(start)]) {
+    const page = run(added, back);
+    assert.equal(rules.viewOf(widgets(page)), "overview");
+    assert.ok(!kept(page));
+    assert.equal(page.stored, storedPanel(page.history.present));
+  }
 });
