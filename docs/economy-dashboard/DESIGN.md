@@ -716,7 +716,7 @@ Se agrega desde el menú de la tarjeta, el constructor o la guía.
 
 ### 6.4 Paneles guardados en la cuenta
 
-Escrito y desplegado el 2026-12-22 (`main` en `9d38fc8a99`, con la migración `0013_economy_panels.sql`). Es el paso 2 de `PROPUESTA-GUARDAR-COMPARTIR.md`. Tres cambios posteriores salen con la sección 6.5 y todavía no están en el sitio: "Si la cuenta tarda", "Si se cierra la sesión en otra pestaña", y que un "Guardar" que encuentra la sesión terminada siga solo con lo que se había mandado. Los enlaces compartidos están en la sección 6.5.
+Escrito y desplegado el 2026-12-22 (`main` en `9d38fc8a99`, con la migración `0013_economy_panels.sql`). Es el paso 2 de `PROPUESTA-GUARDAR-COMPARTIR.md`. Cuatro cambios posteriores salen con la sección 6.5 y todavía no están en el sitio: "Si la cuenta tarda", "Si se cierra la sesión en otra pestaña", que un "Guardar" que encuentra la sesión terminada siga solo con lo que se había mandado, y que los cambios que el navegador no pudo conservar no se pierdan cuando ingresa otra persona. Los enlaces compartidos están en la sección 6.5.
 
 **Borrador y guardado.** Son dos cosas, y los avisos usan una palabra para cada una:
 
@@ -762,7 +762,7 @@ Qué controla el servidor antes de guardar:
 
 **Si se cierra la sesión en otra pestaña.** Cuando la pestaña vuelve a estar a la vista, o la cuenta le rechaza un pedido porque la sesión es de otra persona, lee la sesión. Si no hay nadie, guarda en el navegador los cambios de quien estaba, saca de la pantalla sus paneles, sus títulos y su lista, y queda el borrador. Cuando esa persona vuelve a ingresar, el panel que tenía abierto vuelve con sus cambios. Hay dos excepciones. Con el diálogo de ingreso abierto no saca nada: ese diálogo dice que el panel espera detrás. Si se cierra sin ingresar, o el botón Atrás se lo lleva, el panel sale en ese momento. Y si el navegador no pudo guardar los cambios, el panel queda en pantalla, porque es la única copia. Una sesión que venció se ve igual que una que se cerró. Lo que la pestaña no hace es enterarse mientras está a la vista: dos ventanas lado a lado no se avisan.
 
-**Si la cuenta tarda.** Quien tenía un panel guardado abierto, o llega con `?guardado=`, espera 1,2 segundos como mucho a que contesten la sesión y el panel. Si contestan antes, la página abre directo en el panel. Si no, abre en el borrador, avisa que lo está buscando y sigue. Cuando el panel llega, ocupa la pantalla si nadie tocó nada, sin sumar un paso para deshacer ni para el botón Atrás. Si alguien ya apretó o escribió algo, se ofrece en un aviso. Quien nunca ingresó en ese navegador no espera nada.
+**Si la cuenta tarda.** Quien tenía un panel guardado abierto, o llega con `?guardado=`, espera 1,2 segundos como mucho a que contesten la sesión y el panel. Si contestan antes, la página abre directo en el panel. Si no, abre en el borrador, avisa que lo está buscando y sigue. Cuando el panel llega, ocupa la pantalla si nadie tocó nada, sin sumar un paso para deshacer ni para el botón Atrás. Si alguien ya apretó o escribió algo, se ofrece en un aviso. (También cuenta mover la página, pegar algo o volver atrás. Si el navegador recupera solo la posición de la página al recargar, eso cuenta como moverla, y el panel se ofrece en lugar de abrirse.) Quien nunca ingresó en ese navegador no espera nada.
 
 **Paneles borrados.** Se guardan 30 días, y como mucho los últimos 50 de cada persona. Lo que pasa de ahí se borra para siempre cuando esa misma persona guarda uno nuevo o borra otro, en la misma transacción y sin tarea programada. Una persona tiene entonces 100 filas como mucho. Nadie se encuentra con ese tope: la página solo ofrece deshacer el último borrado, y borrar siempre se puede. Quien no vuelve a guardar ni a borrar conserva sus borrados más de 30 días. Lo publicado desde un panel queda.
 
@@ -772,6 +772,7 @@ Qué controla el servidor antes de guardar:
 |---|---|---|
 | Ingresó otra persona y había un panel de la anterior en pantalla | "Ingresaste con otra cuenta. El panel que estaba abierto es de la anterior, y sus cambios la esperan en este navegador." | Seguir con lo suyo |
 | Lo mismo, sin un panel de la anterior en pantalla, después de un pedido rechazado | "En este navegador ahora está abierta otra cuenta. No hicimos lo que pediste." | Pedirlo de nuevo, ya con su cuenta |
+| Ingresó otra persona, la anterior tenía cambios sin guardar, y el navegador no los pudo conservar (sin desplegar) | "Ingresaste con otra cuenta, pero en esta pestaña hay cambios sin guardar de la anterior y este navegador no los pudo conservar. Siguen acá para que no se pierdan…" El panel de la anterior sigue en pantalla, porque es la única copia. Mientras tanto no se guarda ni se comparte nada con ninguna de las dos cuentas | "Descartar esos cambios", y la pestaña pasa a su cuenta. O usar otra pestaña. Si el navegador vuelve a tener lugar, la pestaña pasa sola la próxima vez que lee la sesión |
 | Se cerró la sesión en otra pestaña, o venció, y había un panel guardado en pantalla o con cambios | "Se cerró la sesión en este navegador, y los paneles guardados ya no se ven acá. Si quedaron cambios sin guardar, vuelven cuando ingrese su dueño." | Ingresar, o seguir con el borrador |
 | La cuenta tarda en contestar al abrir la página | "Estamos buscando tu panel guardado. Mientras tanto podés usar este." | Esperar, o usar el borrador. Después se le ofrece volver al panel |
 | Apretó "Guardar", ingresó, y mientras tanto cambió lo que había en pantalla: con el botón Atrás, o porque siguió editando mientras se guardaba | "No guardamos nada: cambió lo que había en pantalla. Si querés guardar lo que ves ahora, tocá «Guardar» otra vez." | Apretar "Guardar" otra vez |
@@ -783,7 +784,7 @@ Qué controla el servidor antes de guardar:
 
 Qué mirar después del paso 2, sin una cuenta: `GET /api/economy/me/panels` sin cookie da 401 (`signed-out`), y prueba que el código nuevo responde. Con una cookie cualquiera (`Cookie: x=1`) también da 401, y prueba que `ACCOUNTS` anda: un 503 (`session-unavailable`) dice que no. Un `POST` con JSON y sin `Origin` da 403 (`origin`). El encabezado se controla después de la sesión, así que sin una sesión de verdad no se ve. Con una, el mismo `GET` sin `x-ciutatis-person` tiene que dar 403 (`other-person`): el 200 lo recibe solo la página.
 
-**Las pruebas y D1.** `panels.test.ts` y `shares.test.ts` corren sobre un D1 de mentira, `workers/api/src/test-support/sqlite-d1.ts`: SQLite en memoria con las migraciones reales y un `batch` escrito a mano. Guardar y borrar leen su fila de `batch(...)[0].results[0]`, con `RETURNING`, y la documentación de Cloudflare no dice qué trae `results` en ese caso. El 2026-12-22 las 79 pruebas de los dos archivos corrieron también, sin cambios, sobre el D1 local de `workerd` (miniflare 5), y pasaron. El D1 de producción no se probó. Si ahí `results` viniera vacío, el primer guardado diría que se llegó al tope de paneles aunque la fila esté escrita, y borrar diría que el panel no está aunque quede borrado.
+**Las pruebas y D1.** `panels.test.ts` y `shares.test.ts` corren sobre un D1 de mentira, `workers/api/src/test-support/sqlite-d1.ts`: SQLite en memoria con las migraciones reales y un `batch` escrito a mano. Guardar y borrar leen su fila de `batch(...)[0].results[0]`, con `RETURNING`, y la documentación de Cloudflare no dice qué trae `results` en ese caso. El 2026-12-22 las 94 pruebas de los dos archivos corrieron también, sin cambios, sobre el D1 local de `workerd` (miniflare 5), y pasaron. El D1 de producción no se probó. Si ahí `results` viniera vacío, el primer guardado diría que se llegó al tope de paneles aunque la fila esté escrita, y borrar diría que el panel no está aunque quede borrado.
 
 ### 6.5 Paneles publicados con un enlace
 
@@ -821,7 +822,7 @@ Tiene `noindex`, no está en el sitemap y no declara imagen. `canonical` es la d
 | Ruta | Qué hace |
 |---|---|
 | `GET` y `PUT /api/economy/me/profile` | La firma, y si el email está confirmado |
-| `POST /api/economy/me/panels/:id/shares` | Publica. `{ title, note, locale, expiresInDays, updatedAt, accepts }`. `accepts` son los widgets que la persona vio que quedan afuera |
+| `POST /api/economy/me/panels/:id/shares` | Publica. `{ title, note, locale, expiresInDays, updatedAt, accepts, requestId }`. `accepts` son los widgets que la persona vio que quedan afuera |
 | `GET /api/economy/me/shares` | "Mis publicaciones" |
 | `PATCH /api/economy/me/shares/:id` | Retira (`{ retire: true }`) o cambia el vencimiento (`{ expiresInDays }`, contado desde hoy) |
 | `GET /api/economy/shares/:id` y `/data` | El panel y sus números. 404, 410 si se retiró o venció, 403 si está en revisión |
@@ -829,17 +830,48 @@ Tiene `noindex`, no está en el sitemap y no declara imagen. `canonical` es la d
 
 Publicar un panel guardado que no se puede leer responde 422 (`unreadable`), igual que abrirlo.
 
-Topes: 100 enlaces activos por persona, 20 por día (los retirados cuentan) y 5 denuncias por conexión cada 10 minutos. Los textos no pueden llevar direcciones web, y la firma no puede usar el nombre de un organismo ni el de Ciutatis.
+Topes: 100 enlaces activos por persona, 20 por día (los retirados cuentan) y 5 denuncias por conexión cada 10 minutos.
 
-**Retirar y vencer.** Retirar corta el enlace en el momento, borra el archivo de los números y no se deshace. Un enlace vencido deja de abrir ese día, y su archivo se borra la próxima vez que alguien lo pide o que su autor ve la lista. Borrar un panel no retira lo que se publicó con él: la lista lo dice.
+**Publicar dos veces.** La página le pone un nombre a cada publicación (`requestId`) y lo repite si no llegó la respuesta y se manda lo mismo otra vez. El servidor contesta entonces con el enlace que ya había hecho, antes de cualquier otro control. Si la persona cambia algo, es otra publicación, y puede quedar un segundo enlace: el diálogo avisa que mire antes en "Mis publicaciones". El nombre se pierde al recargar la página.
 
-**Denuncias.** Tres denuncias de conexiones distintas ocultan el enlace hasta que alguien lo revise. De quien denuncia se guarda una marca corta de su conexión, con una sal distinta en cada enlace. No se guarda la dirección IP. No hay pantalla de moderación: se hace desde la consola de D1, en `ciutatis-db`.
+**Los textos.** Título, nota, firma y todo lo que está escrito dentro del panel (títulos de widgets, etiquetas y notas de los gráficos) sale en una línea, sin caracteres invisibles ni de los que dan vuelta el texto. Ninguno puede llevar una dirección web. La lista de nombres reservados es `RESERVED_NAMES`, en `packages/economy/src/share.ts`:
 
-Qué hay para revisar (solo lee):
+- La firma no puede usarlos de ninguna forma.
+- Los demás textos pueden hablar de ellos y no firmar como ellos. "Reservas del BCRA" y "según el INDEC" pasan. "BCRA" solo, "INDEC: informe" y "por el INDEC" no. Una serie con la etiqueta "BCRA" y nada más tampoco: hay que escribir "Reservas del BCRA".
+
+El nombre se busca también con separadores ("B.C.R.A.", "Banco-Central"), pegado a otra palabra ("BCRAoficial") y con letras que se ven iguales. **Es un filtro y no una prueba.** Reconoce acentos, letras de ancho completo, las letras parecidas más comunes del cirílico y del griego, las versalitas, y 0 por o, 1 y l por i. No reconoce otros alfabetos, "rn" por "m", otros números por letras, ni nombres que no están en la lista. Lo que se le escape lo cubren las denuncias. Puede equivocarse al revés: una consultora "Bcrama" no puede firmar así.
+
+**Retirar y vencer.** Retirar corta el enlace en el momento, borra el archivo de los números y no se deshace. Un enlace vencido deja de abrir ese día. Si una fuente sale de `SHARE_TERMS`, los enlaces que la usan dejan de abrir en el momento y quedan retirados: no vuelven aunque la fuente vuelva. Borrar un panel no retira lo que se publicó con él: la lista lo dice.
+
+**Qué se borra, y cuándo.** No hay una tarea programada. La limpieza la hace el servidor cuando la persona publica o abre "Mis publicaciones", y solo con lo suyo:
+
+- Borra los archivos de sus enlaces retirados o vencidos. También se borra el de un enlace cuando alguien lo abre y ya terminó.
+- Borra los archivos de su carpeta que no son de ningún enlace y tienen más de una hora. Quedan así si el servidor se corta en medio de una publicación.
+- Borra de la base los enlaces que terminaron hace más de 30 días, con sus denuncias. Desde entonces la dirección responde 404 y no 410.
+
+Queda sin borrar lo de quien no vuelve a entrar, hasta que alguien abra el enlace, y los archivos de una cuenta que se dio de baja, porque sus filas se van con ella. Cada archivo se llama `shares/<id de la persona>/<al azar>.json`. Para encontrar los que sobran, este comando lista el bucket (no se probó: `wrangler` 4.171 no tiene uno para listar, y este es el de la documentación de `cf`, el otro cliente de Cloudflare):
+
+```bash
+cf r2 objects list --bucket-name ciutatis-economy-shares --prefix shares/
+```
+
+Sobra todo archivo que no esté en `SELECT data_key FROM economy_shares WHERE data_key IS NOT NULL`, salvo los de la última hora.
+
+**Denuncias.** Tres denuncias de conexiones distintas ocultan el enlace hasta que alguien lo revise. De quien denuncia se guarda una marca corta de su conexión, con una sal distinta en cada enlace. No se guarda la dirección IP. Después de una revisión, la misma conexión puede denunciar otra vez: queda anotado para quien revise y no cuenta para ocultar, porque la foto es la misma que ya se miró. Hacen falta otras tres.
+
+**Quién cuenta para ocultar está sin decidir.** Hoy cuenta cualquier conexión, así que tres pedidos desde tres redes ocultan un enlace hasta que alguien lo devuelva a mano. La regla está en una sola función, `reporterOf`, en `workers/economy/src/shares.ts`, y cada denuncia guarda en `counts` si cuenta. Para que cuenten solo las personas con el email confirmado y las demás queden anotadas:
+
+1. `reporterOf` pregunta quién es con `whoIs(env.ACCOUNTS, …)`. Para una persona con el email confirmado devuelve una marca de su id y `counts: true`. Para todas las demás, y si las cuentas no contestan, la marca de la conexión y `counts: false`. La marca tiene que ser otra: una denuncia no cambia antes de una revisión, y quien denunció antes de confirmar el email no contaría nunca.
+2. `reportShared`, en `apps/landing/app/economy/shared-api.ts`, manda la sesión: `credentials: "same-origin"` en lugar de `"omit"`.
+3. Cambian la prueba que fija ese `"omit"` (`published.test.ts`) y las del grupo "a report" (`shares.test.ts`). La base no cambia.
+
+No hay pantalla de moderación: se hace desde la consola de D1, en `ciutatis-db`.
+
+Qué hay para revisar (solo lee). `cuentan` son las que suman para ocultar:
 
 ```sql
 SELECT s.id, s.moderation, s.title, s.note, p.display_name, s.created_at,
-       COUNT(r.reporter_key) AS denuncias, GROUP_CONCAT(DISTINCT r.reason) AS motivos
+       COUNT(r.reporter_key) AS denuncias, COALESCE(SUM(r.counts), 0) AS cuentan, GROUP_CONCAT(DISTINCT r.reason) AS motivos
 FROM economy_shares s
 LEFT JOIN economy_profiles p ON p.user_id = s.user_id
 LEFT JOIN economy_share_reports r ON r.share_id = s.id AND r.created_at > COALESCE(s.reviewed_at, '')
@@ -865,18 +897,23 @@ UPDATE economy_shares SET moderation = 'visible', reviewed_at = strftime('%Y-%m-
 
 | Paso | Qué agrega | Los paneles guardados, mientras tanto |
 |---|---|---|
-| 1. Migración `0014_economy_shares.sql` | Tres tablas: `economy_profiles`, `economy_shares` y `economy_share_reports`. No toca `economy_panels` ni copia nada | Siguen igual. El worker que está en el sitio no conoce las tablas nuevas |
+| 1. Migración `0014_economy_shares.sql` | Tres tablas: `economy_profiles`, `economy_shares` y `economy_share_reports`. No toca `economy_panels` ni copia nada. **El archivo se cambió después de escrito**, porque no estaba desplegado: sumó `economy_shares.request_id` y `economy_share_reports.counts`. Una base que ya corrió la versión anterior, como la local de `wrangler`, no las recibe y publicar da 500: hay que hacerla de nuevo | Siguen igual. El worker que está en el sitio no conoce las tablas nuevas |
 | 2. Bucket privado `ciutatis-economy-shares` | Un bucket vacío, sin dirección pública. Sin él, el despliegue del worker falla y queda el anterior | Siguen igual |
 | 3. `workers/economy` | El binding `SHARES` y las rutas de esta sección. `ACCOUNTS` ya estaba. `workers/api` no cambia | Las rutas de los paneles contestan lo mismo, así que la página que está en el sitio y las pestañas abiertas siguen guardando. "Compartir" todavía no aparece |
-| 4. La página | El binding `ECONOMY` al worker de economía, "Compartir", "Mis publicaciones", la página del enlace y los tres cambios que nombra la sección 6.4 | El borrador y los cambios sin guardar se leen igual: el formato en el navegador no cambió. Una pestaña abierta desde antes sigue con el código anterior hasta que se recarga |
+| 4. La página | El binding `ECONOMY` al worker de economía, "Compartir", "Mis publicaciones", la página del enlace y los cuatro cambios que nombra el comienzo de la sección 6.4 | El borrador y los cambios sin guardar se leen igual: el formato en el navegador no cambió. Una pestaña abierta desde antes sigue con el código anterior hasta que se recarga |
 
-`ECONOMY` es un binding porque los dos workers están en la misma zona, y ahí un `fetch` a la dirección pública no llega al otro. Está en la parte general de `wrangler.toml`: vale para el despliegue con `--env=""`.
+`ECONOMY` es un binding porque los dos workers están en la misma zona, y ahí un `fetch` a la dirección pública no llega al otro. Está en la parte general de `wrangler.toml` (`[[services]]`), y la página se despliega con `--env=""`, que usa esa parte. Con otro entorno el binding no está. Una versión de prueba que se subió así lo mostraba en su lista de bindings.
+
+Dos cosas que no son de esta sección y frenan el despliegue o lo dejan a medias:
+
+- `pnpm typecheck` en `apps/landing` lee `.next/types`. Si ahí quedó una compilación anterior, falla por archivos que ya no existen, hasta la compilación siguiente. No es un error del código: primero se compila y después se corre.
+- El envío de emails está apagado en producción. Sin eso nadie puede confirmar su email, y sin email confirmado no se publica. Hasta que el dueño del sitio lo encienda, "Compartir" se ve y explica por qué no se puede.
 
 Si la página sale antes que el worker, guardar anda y "Compartir" dice que no se pudo. Si el worker sale sin la migración, los paneles andan y las rutas de esta sección dan 500. Para volver atrás, primero la página y después el worker: los paneles guardados quedan como hoy, y los enlaces publicados dejan de abrir hasta que vuelva la versión nueva. Las tablas y el bucket pueden quedar.
 
 Qué mirar después del paso 3: `GET /api/economy/me/panels` con una cookie cualquiera sigue dando 401 (un 503 dice que `ACCOUNTS` no anda), y `GET /api/economy/shares/AAAAAAAAAA` da 404 con `reason: "not-found"`, que prueba el código nuevo y la tabla. Después del paso 4: un enlace recién publicado tiene que traer su título y su `lang` en el HTML del servidor, y un id inventado tiene que dar 404: las dos cosas prueban `ECONOMY`. El entorno `staging` de la página no hereda ese binding: ahí la página abre con un título genérico.
 
-**Qué falta.** La pantalla de moderación. La imagen de vista previa y el diálogo por red. "Basado en un panel de…" (`draft_of`). Borrar los archivos de los enlaces cuando se da de baja una cuenta: las filas se van con ella y los archivos no.
+**Qué falta.** Decidir quién cuenta para ocultar. La pantalla de moderación. La imagen de vista previa y el diálogo por red. "Basado en un panel de…" (`draft_of`). Borrar los archivos de los enlaces cuando se da de baja una cuenta: las filas se van con ella y los archivos no.
 
 ## 7. Agente
 
