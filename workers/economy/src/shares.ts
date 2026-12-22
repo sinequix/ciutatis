@@ -204,9 +204,10 @@ const COLUMNS =
   "id, user_id, panel_id, title, note, state_json, locale, vintage, data_key, source_ids_json, has_unofficial, moderation, report_salt, created_at, expires_at, revoked_at";
 
 type Status = "live" | "retired" | "expired" | "hidden";
+type StatusRow = Pick<ShareRow, "revoked_at" | "expires_at" | "moderation" | "source_ids_json">;
 
 /** `now` and the dates are ISO texts of the same length, so they compare as they are. */
-function statusOf(row: Pick<ShareRow, "revoked_at" | "expires_at" | "moderation" | "source_ids_json">, now: string): Status {
+function statusOf(row: StatusRow, now: string): Status {
   if (row.revoked_at) return "retired";
   if (row.expires_at && row.expires_at <= now) return "expired";
   // The terms of a source can change after the photo was taken. What it can no longer show is no longer published.
@@ -225,21 +226,52 @@ const summary = (row: ShareRow, now: string) => ({
   expiresAt: row.expires_at,
 });
 
+const isOver = (row: StatusRow, now: string): boolean => ["retired", "expired"].includes(statusOf(row, now));
+
 /**
- * Deletes the numbers of a link that is over. The link is closed already when this runs, so a file
- * that cannot be deleted now is not served either: `data_key` stays, and the next reading tries again.
+ * Deletes the numbers of a link that is over. Nobody can open it already when this runs, so a file that cannot be deleted now
+ * is not served either: `data_key` stays, and the next reading tries again. A link whose source can no longer be spread is
+ * retired here too, so it leaves its place to another: it does not come back, as its numbers are not kept anywhere else.
  */
-async function dropFile(env: SharesEnv, row: Pick<ShareRow, "id" | "user_id" | "data_key">): Promise<void> {
-  if (!row.data_key || !env.SHARES) return;
+async function close(env: SharesEnv, row: StatusRow & Pick<ShareRow, "id" | "user_id" | "data_key">, now: string): Promise<void> {
+  const change = (set: string) => env.DB.prepare(`UPDATE economy_shares SET ${set} WHERE user_id = ?1 AND id = ?2`);
   try {
+    if (statusOf(row, now) === "retired" && !row.revoked_at) await change("revoked_at = COALESCE(revoked_at, ?3)").bind(row.user_id, row.id, now).run();
+    if (!row.data_key || !env.SHARES) return;
     await env.SHARES.delete(row.data_key);
-    await env.DB.prepare("UPDATE economy_shares SET data_key = NULL WHERE user_id = ?1 AND id = ?2").bind(row.user_id, row.id).run();
+    await change("data_key = NULL").bind(row.user_id, row.id).run();
   } catch (error) {
     console.error("[economy] the numbers of a link were not deleted", error instanceof Error ? error.message : error);
   }
 }
 
-const isOver = (row: ShareRow, now: string): boolean => row.revoked_at != null || (row.expires_at != null && row.expires_at <= now);
+/** Where the numbers of a person's links are. Their id is in the name to find the ones that no link has; only this worker reads the bucket. */
+const folderOf = (userId: string): string => `shares/${encodeURIComponent(userId)}/`;
+/** How old numbers without a link have to be to know that nobody is publishing them right now. */
+const ORPHAN_AFTER_MS = 3_600_000;
+
+/**
+ * Nothing here runs on a schedule, so a person's own visits are when what they left behind goes: before they publish and when
+ * they open their list. It closes the links that are over, and deletes numbers that no link has, which a worker stopped in the
+ * middle of a publication leaves. What fails is tried again the next time, and never keeps them from what they came for.
+ */
+async function tidy(env: SharesEnv, userId: string, at: number): Promise<void> {
+  const now = new Date(at).toISOString();
+  try {
+    const { results } = await env.DB.prepare(
+      "SELECT id, user_id, data_key, source_ids_json, moderation, expires_at, revoked_at FROM economy_shares WHERE user_id = ?1 AND (data_key IS NOT NULL OR revoked_at IS NULL)",
+    )
+      .bind(userId)
+      .all<StatusRow & Pick<ShareRow, "id" | "user_id" | "data_key">>();
+    await Promise.all(results.filter((row) => isOver(row, now)).map((row) => close(env, row, now)));
+    const kept = new Set(results.map((row) => row.data_key));
+    const listed = await env.SHARES?.list({ prefix: folderOf(userId) });
+    const orphans = (listed?.objects ?? []).filter((file) => !kept.has(file.key) && file.uploaded.getTime() < at - ORPHAN_AFTER_MS);
+    if (orphans.length > 0) await env.SHARES?.delete(orphans.map((file) => file.key));
+  } catch (error) {
+    console.error("[economy] what a person's links left behind was not cleaned", error instanceof Error ? error.message : error);
+  }
+}
 
 const LIVE_COUNT = "(SELECT COUNT(*) FROM economy_shares WHERE user_id = ?1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?2))";
 const DAY_COUNT = "(SELECT COUNT(*) FROM economy_shares WHERE user_id = ?1 AND created_at > ?3)";
@@ -292,6 +324,8 @@ export async function publishShare(env: SharesEnv, c: Context<PersonVars>, panel
   if (panel.updated_at !== body.updatedAt) throw new Refusal(409, "conflict", "the panel changed since it was opened", { updatedAt: panel.updated_at });
   const profile = await env.DB.prepare("SELECT 1 AS one FROM economy_profiles WHERE user_id = ?1").bind(userId).first();
   if (!profile) throw new Refusal(400, "profile", "a public name is required");
+  // Before the count: a link that has to be closed leaves its place.
+  await tidy(env, userId, now);
   await checkLimits(env, userId, now);
 
   const packed = await publicSnapshot(env.RAW);
@@ -307,7 +341,7 @@ export async function publishShare(env: SharesEnv, c: Context<PersonVars>, panel
   if (writtenIn(plan.state).some(hasAddress)) throw new Refusal(400, "address", "a text of the panel has a web address", { field: "panel" });
 
   // Not named after the id: a file is never written over another one.
-  const key = `shares/${crypto.randomUUID()}.json`;
+  const key = `${folderOf(userId)}${crypto.randomUUID()}.json`;
   // The file goes first: a link that exists always has its numbers.
   await SHARES.put(key, JSON.stringify(freezeSeries(packed, new Set(plan.seriesIds))), { httpMetadata: { contentType: "application/json; charset=utf-8" } });
   // The counts and the write are one statement, so two tabs cannot both take the last place.
@@ -362,13 +396,13 @@ export function ownShareRoutes(env: SharesEnv): Hono<PersonVars> {
 
   app.get("/", async (c) => {
     const now = isoNow();
+    await tidy(env, c.get("userId"), Date.parse(now));
     const { results } = await env.DB.prepare(
       `SELECT ${COLUMNS} FROM economy_shares WHERE user_id = ?1
        ORDER BY (revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?2)) DESC, created_at DESC, id LIMIT ${LISTED}`,
     )
       .bind(c.get("userId"), now)
       .all<ShareRow>();
-    await Promise.all(results.filter((row) => isOver(row, now)).map((row) => dropFile(env, row)));
     return c.json({ shares: results.map((row) => summary(row, now)), live: results.filter((row) => !isOver(row, now)).length, limit: MAX_LIVE_SHARES });
   });
 
@@ -386,7 +420,7 @@ export function ownShareRoutes(env: SharesEnv): Hono<PersonVars> {
         .bind(...bound, iso)
         .first<ShareRow>();
       if (!row) throw notFound();
-      await dropFile(env, row);
+      await close(env, row, iso);
       return c.json({ share: summary(row, iso) });
     }
     if (!("expiresInDays" in body)) throw new Refusal(400, "invalid", "nothing to change");
@@ -396,7 +430,7 @@ export function ownShareRoutes(env: SharesEnv): Hono<PersonVars> {
     )
       .bind(...bound, readExpiry(body.expiresInDays, now), iso)
       .first<ShareRow>();
-    if (row) return c.json({ share: summary(row, iso) });
+    if (row && !isOver(row, iso)) return c.json({ share: summary(row, iso) });
     throw (await find(...bound)) ? new Refusal(410, "gone", "the link is over") : notFound();
   });
 
@@ -417,7 +451,7 @@ export function shareRoutes(env: SharesEnv, admit: (address: string | undefined)
     if (!row) throw notFound();
     const now = isoNow();
     const status = statusOf(row, now);
-    if (isOver(row, now)) await dropFile(env, row);
+    if (isOver(row, now)) await close(env, row, now);
     if (status === "retired" || status === "expired") throw new Refusal(410, status, "no longer published");
     if (status === "hidden") throw new Refusal(403, "hidden", "under review");
     return row;

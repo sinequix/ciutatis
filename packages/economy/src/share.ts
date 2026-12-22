@@ -45,7 +45,11 @@ import { EconomyInputError } from "./validate.js";
  */
 export type ShareTerms = "open" | "notice" | "cite" | "refused" | "never";
 
-/** THE table. To let a source out, or to keep it in, change its line here and nothing else. A source without a line is refused. */
+/**
+ * THE table. To let a source out, or to keep it in, change its line here and nothing else. A source without a line is refused.
+ * Taking one out is not undone: the links that use it close at once, and lose their numbers the next time somebody opens them
+ * or their author comes.
+ */
 export const SHARE_TERMS: Readonly<Record<string, ShareTerms>> = {
   "datosgobar-series": "open",
   "sspm-bond-csv": "open",

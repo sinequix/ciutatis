@@ -40,17 +40,22 @@ type Files = R2Bucket & { files: Map<string, string>; broken: boolean };
 function files(): Files {
   const bucket = {
     files: new Map<string, string>(),
+    uploaded: new Map<string, Date>(),
     broken: false,
     async put(key: string, value: string) {
       bucket.files.set(key, value);
+      bucket.uploaded.set(key, new Date(Date.now()));
+    },
+    async list({ prefix = "" }: { prefix?: string } = {}) {
+      return { objects: [...bucket.files.keys()].filter((key) => key.startsWith(prefix)).map((key) => ({ key, uploaded: bucket.uploaded.get(key)! })), truncated: false };
     },
     async get(key: string) {
       const value = bucket.files.get(key);
       return value === undefined ? null : { body: new Response(value).body };
     },
-    async delete(key: string) {
+    async delete(keys: string | string[]) {
       if (bucket.broken) throw new Error("down");
-      bucket.files.delete(key);
+      for (const key of [keys].flat()) bucket.files.delete(key);
     },
   };
   return bucket as unknown as Files;
@@ -483,6 +488,65 @@ describe("how many links", () => {
       await call("PATCH", `/me/shares/${share.id}`, { body: { retire: true } });
     }
     assert.deepEqual(refusal(await publish(saved)), [403, "share-day-limit"]);
+  });
+});
+
+describe("the numbers nobody can read", () => {
+  /** The terms of a source of theirs change: a table of the code, which a test cannot change, says so of `data912`. */
+  const outOfTerms = () => env.DB.prepare(`UPDATE economy_shares SET source_ids_json = '["bcra-monetarias","data912"]'`).run();
+
+  it("of a link that expired go when its author publishes another one", async () => {
+    const { saved, share } = await published({ expiresInDays: 7 });
+    now += 8 * DAY_MS;
+    assert.equal((await publish(saved)).status, 201);
+    assert.equal(bucket.files.size, 1);
+    assert.deepEqual(refusal(await visit(share.id)), [410, "expired"]);
+  });
+
+  it("go when a source of theirs is taken out of the table, for whoever comes first", async () => {
+    for (const come of [(id: string) => visit(id), () => call("GET", "/me/shares")]) {
+      const { share } = await published();
+      await outOfTerms();
+      assert.equal(bucket.files.size, 1);
+      await come(share.id);
+      assert.equal(bucket.files.size, 0);
+      assert.deepEqual(refusal(await visit(share.id)), [410, "retired"]);
+      assert.equal((await call("GET", "/me/shares")).json.live, 0);
+      assert.deepEqual(refusal(await call("PATCH", `/me/shares/${share.id}`, { body: { expiresInDays: 30 } })), [410, "gone"]);
+    }
+  });
+
+  it("leave their place to another link when a source is taken out", async () => {
+    const { saved } = await published();
+    await env.DB.prepare(
+      `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${MAX_LIVE_SHARES - 1})
+       INSERT INTO economy_shares (id, user_id, title, state_json, vintage, source_ids_json, report_salt, created_at)
+       SELECT printf('copy%06d', i), user_id, title, state_json, vintage, source_ids_json, report_salt, '2026-01-01T00:00:00.000Z' FROM economy_shares, n`,
+    ).run();
+    assert.deepEqual(refusal(await publish(saved)), [403, "share-limit"]);
+    await outOfTerms();
+    assert.equal((await publish(saved)).status, 201);
+  });
+
+  it("and that no link has go at their owner's next visit, and not while they can be of one that is being published", async () => {
+    const { share } = await published();
+    const [live] = [...bucket.files.keys()];
+    const folder = live!.slice(0, live!.lastIndexOf("/") + 1);
+    await bucket.put(`${folder}lost.json`, "{}");
+    await bucket.put("shares/beto/lost.json", "{}");
+    await call("GET", "/me/shares");
+    assert.equal(bucket.files.size, 3);
+    now += DAY_MS;
+    await call("GET", "/me/shares");
+    assert.deepEqual([...bucket.files.keys()], [live, "shares/beto/lost.json"]);
+    assert.equal((await visit(share.id, "/data")).status, 200);
+  });
+
+  it("do not keep anybody from publishing or from their list when the bucket cannot say what it has", async () => {
+    const { saved } = await published();
+    bucket.list = () => Promise.reject(new Error("down"));
+    assert.equal((await publish(saved)).status, 201);
+    assert.equal((await call("GET", "/me/shares")).json.shares.length, 2);
   });
 });
 
