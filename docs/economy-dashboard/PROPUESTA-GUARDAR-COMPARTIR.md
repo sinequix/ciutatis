@@ -2,6 +2,8 @@
 
 Fecha: 2026-12-21. Es una propuesta para elegir. No hay nada implementado, desplegado ni cambiado.
 
+Actualización del 2026-12-22: se eligió la opción "Recomendada" y se escribió su paso 1, las cuentas (configuración en `workers/api/README.md`). La baja de cuenta está para decidir en [BAJA-DE-CUENTA.md](BAJA-DE-CUENTA.md).
+
 Las citas `archivo:línea` valen para el commit `9b13d7b4f1`. Ese día otras sesiones estaban editando `dashboard.ts`, `Widgets.tsx` y `lib.ts`, así que en la copia de trabajo esas líneas ya se corrieron.
 
 Las maquetas están en `workfiles/economy-consolidation/share/`. Esa carpeta no entra en git en esta máquina (la excluye el `.gitignore` global), así que no van a viajar con un commit de este documento:
