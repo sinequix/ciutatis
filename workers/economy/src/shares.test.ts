@@ -9,6 +9,7 @@ import {
   MAX_SHARE_NOTE,
   MAX_SHARE_TITLE,
   MemoryStore,
+  PERSON_HEADER,
   RESTRICTED_SERIES,
   SERIES,
   isShareId,
@@ -104,7 +105,7 @@ async function call(method: string, path: string, { who = "ana", body, headers =
   const response = await createEconomyApp(new MemoryStore(), env).fetch(
     new Request(`${SITE}${API}${path}`, {
       method,
-      headers: { ...(write ? { origin: SITE, "content-type": "application/json" } : {}), ...(who ? { cookie: `session=${who}` } : {}), ...headers },
+      headers: { ...(write ? { origin: SITE, "content-type": "application/json" } : {}), ...(who ? { cookie: `session=${who}`, [PERSON_HEADER]: who } : {}), ...headers },
       ...(write ? { body: JSON.stringify(body ?? {}) } : {}),
     }),
   );
@@ -225,6 +226,26 @@ describe("publishing", () => {
     assert.deepEqual(refusal(await call("POST", `/me/panels/${saved.id}/shares`, { who: null })), [401, "signed-out"]);
     assert.deepEqual(refusal(await call("POST", `/me/panels/${saved.id}/shares`, { headers: { origin: "https://evil.example" } })), [403, "origin"]);
     await nothingWritten();
+  });
+
+  it("is refused from a page that was opened by somebody else, and so is everything about one's links", async () => {
+    const { saved, share } = await published();
+    await profile("beto", { displayName: "Beto" });
+    const stale = { who: "beto", headers: { [PERSON_HEADER]: "ana" } };
+    const rows = async () => JSON.stringify([(await env.DB.prepare("SELECT * FROM economy_shares").all()).results, (await env.DB.prepare("SELECT * FROM economy_profiles").all()).results]);
+    const before = await rows();
+    for (const [method, path, body] of [
+      ["GET", "/me/profile", undefined],
+      ["PUT", "/me/profile", { displayName: "Ana Pérez" }],
+      ["GET", "/me/shares", undefined],
+      ["PATCH", `/me/shares/${share.id}`, { retire: true }],
+      ["POST", `/me/panels/${saved.id}/shares`, { title: "x", updatedAt: saved.updatedAt }],
+    ] as const) {
+      assert.deepEqual(refusal(await call(method, path, { ...stale, body })), [403, "other-person"], `${method} ${path}`);
+    }
+    assert.equal(await rows(), before);
+    // Whoever only reads a link is not asked who they are.
+    assert.equal((await visit(share.id)).status, 200);
   });
 
   it("needs a verified email, and takes nothing but true as one", async () => {

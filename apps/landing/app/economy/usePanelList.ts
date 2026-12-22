@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { SHELF_KEY, readShelf, shelfRenamed, shelfWith, shelfWithout, type PanelCopy, type SavedSummary } from "./saved";
 import { changePanel, deletePanel, listPanels, restorePanel, type Failure, type PanelList } from "./saved-api";
 
@@ -29,6 +29,8 @@ export interface PanelListEvents {
   onRestored?: (id: string) => void;
   onRenamed?: (panel: SavedSummary, from: string) => void;
   onSignedOut?: () => void;
+  /** The session is another person's by now, and the account did nothing. The page has to ask who is here. */
+  onOtherPerson?: () => void;
 }
 
 /** The list of panels of the person who is signed in, and what can be done from it. The panel and the account page share it. */
@@ -46,18 +48,44 @@ export function usePanelList(owner: string | null, events: PanelListEvents = {})
     setWhose(owner);
     setList(null);
     setFailure(null);
+    setBusy(null);
     setGone(null);
     setSaid(null);
   }
+  // What an answer that took a while finds when it arrives: whose list this is, and what the page does with it.
+  const latest = useRef({ owner, events });
+  useLayoutEffect(() => {
+    latest.current = { owner, events };
+  });
+  /** Somebody else came while the answer to `owner` was on its way: what it says is stored for them, and not drawn. */
+  const replaced = () => latest.current.owner !== owner;
 
-  const refresh = useCallback(async () => {
-    const turn = ++asked.current;
-    const answer = await listPanels();
-    // A later question already has a later answer.
-    if (turn !== asked.current) return;
-    if (answer.ok) setList(answer.data);
-    setFailure(answer.ok ? null : answer.failure);
+  const failed = useCallback((reason: Failure) => {
+    setFailure(reason);
+    if (reason === "signed-out") latest.current.events.onSignedOut?.();
+    if (reason !== "other-person") return;
+    // Whoever is here now has no business with these titles.
+    setList(null);
+    setGone(null);
+    latest.current.events.onOtherPerson?.();
   }, []);
+
+  /** `person` is given right after a sign-in, before the page has drawn it. */
+  const refresh = useCallback(
+    async (person = owner) => {
+      if (!person) return;
+      const turn = ++asked.current;
+      const answer = await listPanels(person);
+      // A later question already has a later answer, and the list of one person is not for another.
+      if (turn !== asked.current || latest.current.owner !== person) return;
+      if (answer.ok) {
+        setList(answer.data);
+        setFailure(null);
+      } else if (answer.failure === "other-person") failed(answer.failure);
+      else setFailure(answer.failure);
+    },
+    [owner, failed],
+  );
 
   const start = (id: string) => {
     asked.current += 1;
@@ -66,14 +94,15 @@ export function usePanelList(owner: string | null, events: PanelListEvents = {})
     setSaid(null);
   };
 
-  const failed = (reason: Failure) => {
-    setFailure(reason);
-    if (reason === "signed-out") events.onSignedOut?.();
-  };
-
   async function rename(panel: SavedSummary, title: string): Promise<boolean> {
+    if (!owner) return false;
     start(panel.id);
-    const answer = await changePanel(panel.id, { updatedAt: panel.updatedAt, title });
+    const answer = await changePanel(owner, panel.id, { updatedAt: panel.updatedAt, title });
+    if (answer.ok) {
+      const next = shelfRenamed(readKey(SHELF_KEY), owner, panel.id, answer.data.panel.title, panel.updatedAt, answer.data.panel.updatedAt);
+      if (next) writeKey(SHELF_KEY, next);
+    }
+    if (replaced()) return false;
     setBusy(null);
     if (!answer.ok) {
       if (answer.failure === "conflict" || answer.failure === "not-found") await refresh();
@@ -82,28 +111,28 @@ export function usePanelList(owner: string | null, events: PanelListEvents = {})
     }
     const { state: _state, ...changed } = answer.data.panel;
     setList((now) => now && { ...now, panels: now.panels.map((item) => (item.id === panel.id ? changed : item)) });
-    if (owner) {
-      const next = shelfRenamed(readKey(SHELF_KEY), owner, panel.id, changed.title, panel.updatedAt, changed.updatedAt);
-      if (next) writeKey(SHELF_KEY, next);
-    }
     events.onRenamed?.(changed, panel.updatedAt);
     setSaid({ kind: "renamed", title: changed.title });
     return true;
   }
 
   async function remove(panel: SavedSummary): Promise<boolean> {
+    if (!owner) return false;
     start(panel.id);
     events.onRemoving?.();
-    const answer = await deletePanel(panel.id);
-    setBusy(null);
+    const answer = await deletePanel(owner, panel.id);
     // Already deleted from somewhere else is what was asked for.
     if (!answer.ok && answer.failure !== "not-found") {
+      if (replaced()) return false;
+      setBusy(null);
       failed(answer.failure);
       return false;
     }
     const stored = readKey(SHELF_KEY);
-    const copy = owner ? (readShelf(stored, owner).copies[panel.id] ?? null) : null;
-    if (owner) writeKey(SHELF_KEY, shelfWithout(stored, owner, panel.id));
+    const copy = readShelf(stored, owner).copies[panel.id] ?? null;
+    writeKey(SHELF_KEY, shelfWithout(stored, owner, panel.id));
+    if (replaced()) return false;
+    setBusy(null);
     setList((now) => now && { ...now, panels: now.panels.filter((item) => item.id !== panel.id) });
     setGone({ panel, copy });
     events.onRemoved?.(panel.id);
@@ -112,15 +141,16 @@ export function usePanelList(owner: string | null, events: PanelListEvents = {})
 
   /** Takes back the last deletion, with the edits that were not saved. */
   async function restore(): Promise<boolean> {
-    if (!gone) return false;
+    if (!owner || !gone) return false;
     start(gone.panel.id);
-    const answer = await restorePanel(gone.panel.id);
+    const answer = await restorePanel(owner, gone.panel.id);
+    if (answer.ok && gone.copy) writeKey(SHELF_KEY, shelfWith(readKey(SHELF_KEY), owner, gone.panel.id, gone.copy));
+    if (replaced()) return false;
     setBusy(null);
     if (!answer.ok) {
       failed(answer.failure);
       return false;
     }
-    if (owner && gone.copy) writeKey(SHELF_KEY, shelfWith(readKey(SHELF_KEY), owner, gone.panel.id, gone.copy));
     setList((now) => now && { ...now, panels: [...now.panels, answer.data].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) });
     setGone(null);
     events.onRestored?.(answer.data.id);

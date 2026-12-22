@@ -1,3 +1,4 @@
+import { PERSON_HEADER } from "@ciutatis/economy";
 import { Hono, type MiddlewareHandler } from "hono";
 
 import { whoIs, type AccountsService } from "./session.js";
@@ -60,11 +61,17 @@ export function writesFromHere(env: PersonEnv): MiddlewareHandler<PersonVars> {
   };
 }
 
+/**
+ * Who is asking, and that it is who the page thinks it is. A page open since before somebody else signed in from another tab
+ * sends their cookie: without this it would show them the panels of one person as the other's, and save the edits of one in the
+ * account of the other. It goes before any route reads or writes, and a page that does not say it is refused too.
+ */
 export function signedIn(env: PersonEnv): MiddlewareHandler<PersonVars> {
   return async (c, next) => {
     const who = await whoIs(env.ACCOUNTS, c.req.raw);
     if (who.kind === "unknown") throw new Refusal(503, "session-unavailable", "session lookup unavailable");
     if (who.kind === "nobody") return c.json({ error: "sign in required", reason: "signed-out" }, 401);
+    if (c.req.header(PERSON_HEADER) !== who.userId) throw new Refusal(403, "other-person", "another person is signed in");
     c.set("userId", who.userId);
     c.set("emailVerified", who.emailVerified);
     await next();

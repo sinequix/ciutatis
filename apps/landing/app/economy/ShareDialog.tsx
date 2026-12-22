@@ -30,20 +30,42 @@ const asTyped = (profile: PublicProfile | null): ShareFields["author"] => ({
 });
 
 /** What a person publishes is what they see here: the title, who signs, and what stays out and why. */
-export function ShareDialog({ saved, panel, locale, today, context }: { saved: SavedPanels; panel: OpenSaved; locale: Locale; /** The date of the data, in words. */ today: string; context: Pick<PanelContext, "t" | "index"> }) {
+export function ShareDialog({
+  saved,
+  person,
+  panel,
+  locale,
+  today,
+  context,
+}: {
+  saved: SavedPanels;
+  /** Who publishes: the person whose panel this is. */
+  person: string;
+  panel: OpenSaved;
+  locale: Locale;
+  /** The date of the data, in words. */
+  today: string;
+  context: Pick<PanelContext, "t" | "index">;
+}) {
   const t = SHARE_COPY[locale];
   const [me, setMe] = useState<{ profile: PublicProfile | null; emailVerified: boolean } | null>(null);
   const [failed, setFailed] = useState<ShareFailed | null>(null);
   const [asked, setAsked] = useState(false);
   const [published, setPublished] = useState<ShareSummary | null>(null);
 
+  const otherPerson = useRef(saved.otherPerson);
+  useEffect(() => {
+    otherPerson.current = saved.otherPerson;
+  });
+
   const read = useCallback(async () => {
     setFailed(null);
-    const answer = await readProfile();
+    const answer = await readProfile(person);
     if (answer.ok) setMe(answer.data);
     else setFailed(answer);
+    if (!answer.ok && answer.failure === "other-person") otherPerson.current();
     return answer;
-  }, []);
+  }, [person]);
   useEffect(() => void read(), [read]);
 
   if (published) return <Published share={published} locale={locale} onClose={saved.close} />;
@@ -97,6 +119,7 @@ export function ShareDialog({ saved, panel, locale, today, context }: { saved: S
   return (
     <ShareForm
       saved={saved}
+      person={person}
       panel={panel}
       locale={locale}
       today={today}
@@ -169,6 +192,7 @@ function Unverified({
 
 function ShareForm({
   saved,
+  person,
   panel,
   locale,
   today,
@@ -179,6 +203,7 @@ function ShareForm({
   onPublished,
 }: {
   saved: SavedPanels;
+  person: string;
   panel: OpenSaved;
   locale: Locale;
   today: string;
@@ -214,6 +239,7 @@ function ShareForm({
   function refused(answer: ShareFailed, publishing: boolean) {
     const { failure, field } = answer;
     if (failure === "signed-out") return saved.shareSignedOut(fields);
+    if (failure === "other-person") saved.otherPerson();
     if (failure === "email-unverified") return onUnverified();
     if (failure === "conflict" && answer.updatedAt) return saved.shareConflict(panel.id, answer.updatedAt);
     if ((failure === "left-out" || failure === "nothing-to-share") && answer.leftOut) {
@@ -237,6 +263,7 @@ function ShareForm({
     setWorking(true);
     if (signing) {
       const signed = await writeProfile(
+        person,
         { displayName: author.displayName.trim(), handle: author.handle.trim() || null, role: author.role.trim() || null, organization: author.organization.trim() || null },
         locale,
       );
@@ -248,7 +275,7 @@ function ShareForm({
       sign(asTyped(signed.data));
       setSigning(false);
     }
-    const answer = await publishPanel(panel.id, { title, note: fields.note.trim(), locale, expiresInDays: fields.days || null, updatedAt: panel.updatedAt, accepts: leftOut.map((item) => item.id) });
+    const answer = await publishPanel(person, panel.id, { title, note: fields.note.trim(), locale, expiresInDays: fields.days || null, updatedAt: panel.updatedAt, accepts: leftOut.map((item) => item.id) });
     setWorking(false);
     if (answer.ok) onPublished(answer.data);
     else refused(answer, true);

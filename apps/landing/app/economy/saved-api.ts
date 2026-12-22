@@ -1,4 +1,4 @@
-import { MAX_SAVED_PANELS, NOTHING_DROPPED, type DashboardState, type DroppedParts } from "@ciutatis/economy";
+import { MAX_SAVED_PANELS, NOTHING_DROPPED, PERSON_HEADER, type DashboardState, type DroppedParts } from "@ciutatis/economy";
 import { DECIDE_BASE } from "./model";
 import type { SavedPanel, SavedSummary } from "./saved";
 
@@ -16,6 +16,7 @@ export const FAILURES = [
   "offline",
   "timeout",
   "signed-out",
+  "other-person",
   "conflict",
   "not-found",
   "panel-limit",
@@ -75,8 +76,11 @@ function panelFrom(body: unknown): { panel: SavedPanel; dropped: DroppedParts } 
 /** What came back, or that nothing did. `body` is null when it was not JSON: something in front of the worker answered. */
 export type AccountResponse = { reached: true; ok: boolean; status: number; body: unknown } | { reached: false; failure: "timeout" | "offline" };
 
-/** A request with the session to the routes of the person who is signed in, `/api/economy/me/*`. */
-export async function askAccount(method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<AccountResponse> {
+/**
+ * A request with the session to the routes of the person who is signed in, `/api/economy/me/*`. `person` is the one whose
+ * things this page has on screen. The session can be somebody else's by now, and the worker then refuses with "other-person".
+ */
+export async function askAccount(person: string, method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<AccountResponse> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
@@ -84,7 +88,7 @@ export async function askAccount(method: "GET" | "POST" | "PUT" | "PATCH" | "DEL
       method,
       credentials: "same-origin",
       // The worker takes no write without this type: a form of another site cannot send it.
-      headers: method === "GET" ? undefined : { "content-type": "application/json" },
+      headers: { [PERSON_HEADER]: person, ...(method === "GET" ? {} : { "content-type": "application/json" }) },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: controller.signal,
     });
@@ -97,8 +101,8 @@ export async function askAccount(method: "GET" | "POST" | "PUT" | "PATCH" | "DEL
   }
 }
 
-async function call<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body: unknown, read: (body: unknown) => T | null): Promise<Answer<T>> {
-  const answer = await askAccount(method, `/panels${path}`, body);
+async function call<T>(person: string, method: "GET" | "POST" | "PUT" | "DELETE", path: string, body: unknown, read: (body: unknown) => T | null): Promise<Answer<T>> {
+  const answer = await askAccount(person, method, `/panels${path}`, body);
   if (!answer.reached) return { ok: false, failure: answer.failure };
   if (!answer.ok) return failureFrom(answer.status, answer.body);
   const data = read(answer.body);
@@ -112,20 +116,20 @@ export interface PanelList {
 
 const at = (id: string, rest = "") => `/${encodeURIComponent(id)}${rest}`;
 
-export const listPanels = () =>
-  call<PanelList>("GET", "", undefined, (body) => {
+export const listPanels = (person: string) =>
+  call<PanelList>(person, "GET", "", undefined, (body) => {
     const { panels, limit } = record(body);
     return Array.isArray(panels) ? { panels: panels.map(summaryFrom).filter((item) => item != null), limit: count(limit) || MAX_SAVED_PANELS } : null;
   });
 
-export const readPanel = (id: string) => call("GET", at(id), undefined, panelFrom);
+export const readPanel = (person: string, id: string) => call(person, "GET", at(id), undefined, panelFrom);
 
-export const createPanel = (body: { title: string; note: string; followLatest: boolean; state: DashboardState }) => call("POST", "", body, panelFrom);
+export const createPanel = (person: string, body: { title: string; note: string; followLatest: boolean; state: DashboardState }) => call(person, "POST", "", body, panelFrom);
 
 /** `updatedAt` is the version the change was made on. The account refuses it when it has another one. */
-export const changePanel = (id: string, body: { updatedAt: string; title?: string; note?: string; followLatest?: boolean; state?: DashboardState }) =>
-  call("PUT", at(id), body, panelFrom);
+export const changePanel = (person: string, id: string, body: { updatedAt: string; title?: string; note?: string; followLatest?: boolean; state?: DashboardState }) =>
+  call(person, "PUT", at(id), body, panelFrom);
 
-export const deletePanel = (id: string) => call("DELETE", at(id), undefined, (body) => (record(body).deleted === true ? true : null));
+export const deletePanel = (person: string, id: string) => call(person, "DELETE", at(id), undefined, (body) => (record(body).deleted === true ? true : null));
 
-export const restorePanel = (id: string) => call("POST", at(id, "/restore"), {}, (body) => summaryFrom(record(body).panel));
+export const restorePanel = (person: string, id: string) => call(person, "POST", at(id, "/restore"), {}, (body) => summaryFrom(record(body).panel));

@@ -1,11 +1,45 @@
 // What each answer of the account means, and that there are words for it in both languages.
 // Run: cd packages/economy && pnpm exec tsx --test ../../apps/landing/app/economy/saved-api.test.ts
 import assert from "node:assert/strict";
-import { test } from "node:test";
-import { FAILURES, failureFrom, summaryFrom } from "./saved-api";
+import { mock, test } from "node:test";
+import { PERSON_HEADER, type DashboardState } from "@ciutatis/economy";
+import { FAILURES, changePanel, createPanel, deletePanel, failureFrom, listPanels, readPanel, restorePanel, summaryFrom } from "./saved-api";
 import { SAVED_COPY, savedDate } from "./saved-copy";
+import { changeShare, listShares, publishPanel, readProfile, writeProfile } from "./share-api";
 import { SHELL_COPY } from "./shell-copy";
 import { COPY } from "./lib";
+
+test("every request to the account says who the page believes is signed in, and a refusal for that is told apart", async () => {
+  const sent: { what: string; person: string | null }[] = [];
+  mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    sent.push({ what: `${init.method} ${url}`, person: new Headers(init.headers).get(PERSON_HEADER) });
+    return Response.json({ error: "another person is signed in", reason: "other-person" }, { status: 403 });
+  });
+  const hadWindow = "window" in globalThis;
+  if (!hadWindow) Object.assign(globalThis, { window: globalThis });
+  try {
+    const state: DashboardState = { version: 1, range: { from: "2024-01-01", to: "2026-12-18" }, compare: null, widgets: [] };
+    const answers = await Promise.all([
+      listPanels("ana"),
+      readPanel("ana", "p"),
+      createPanel("ana", { title: "x", note: "", followLatest: true, state }),
+      changePanel("ana", "p", { updatedAt: "v1", state }),
+      deletePanel("ana", "p"),
+      restorePanel("ana", "p"),
+      readProfile("ana"),
+      writeProfile("ana", { displayName: "Ana", handle: null, role: null, organization: null }, "es"),
+      publishPanel("ana", "p", { title: "x", note: "", locale: "es", expiresInDays: null, updatedAt: "v1", accepts: [] }),
+      listShares("ana"),
+      changeShare("ana", "s", { retire: true }),
+    ]);
+    for (const answer of answers) assert.deepEqual(answer, { ok: false, failure: "other-person" });
+    assert.equal(sent.length, answers.length);
+    for (const { what, person } of sent) assert.equal(person, "ana", what);
+  } finally {
+    if (!hadWindow) Reflect.deleteProperty(globalThis, "window");
+    mock.restoreAll();
+  }
+});
 
 test("every answer of the worker that is not a panel has its own reason", () => {
   const reason = (status: number, body: unknown) => failureFrom(status, body).failure;

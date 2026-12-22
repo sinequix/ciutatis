@@ -340,10 +340,10 @@ export function SavedDialogs({
 
   if (dialog.kind === "share") {
     // The browser's Back button can have changed the panel behind the dialog, and it was of the other one.
-    if (panel?.id !== dialog.id) return null;
+    if (panel?.id !== dialog.id || !saved.owner) return null;
     return (
       <Dialog key="share" title={share.title} closeLabel={t.close} onClose={saved.close}>
-        <ShareDialog saved={saved} panel={panel} locale={locale} today={formatDay(dayNumber(today), locale)} context={context} />
+        <ShareDialog saved={saved} person={saved.owner} panel={panel} locale={locale} today={formatDay(dayNumber(today), locale)} context={context} />
       </Dialog>
     );
   }
@@ -396,7 +396,7 @@ export function SavedDialogs({
         onOpen={(item) => void saved.open(item.id, { seen: item.updatedAt })}
       />
       <div className="mt-6">
-        <MyShares locale={locale} />
+        {saved.owner ? <MyShares key={saved.owner} person={saved.owner} locale={locale} onOtherPerson={saved.otherPerson} /> : null}
       </div>
       <p className="mt-4 text-xs">
         <a href={routePath(locale, "account")} className={`inline-flex items-center gap-1.5 rounded font-medium underline ${FOCUS_RING}`}>

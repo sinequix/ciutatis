@@ -11,6 +11,7 @@ export const SHARE_FAILURES = [
   "offline",
   "timeout",
   "signed-out",
+  "other-person",
   "email-unverified",
   "conflict",
   "left-out",
@@ -111,17 +112,19 @@ export function shareSummaryFrom(value: unknown): ShareSummary | null {
   };
 }
 
-async function call<T>(method: "GET" | "POST" | "PUT" | "PATCH", path: string, body: unknown, read: (body: unknown) => T | null): Promise<ShareAnswer<T>> {
-  const answer = await askAccount(method, path, body);
+async function call<T>(person: string, method: "GET" | "POST" | "PUT" | "PATCH", path: string, body: unknown, read: (body: unknown) => T | null): Promise<ShareAnswer<T>> {
+  const answer = await askAccount(person, method, path, body);
   if (!answer.reached) return { ok: false, failure: answer.failure };
   if (!answer.ok) return shareFailureFrom(answer.status, answer.body);
   const data = read(answer.body);
   return data == null ? { ok: false, failure: "unavailable" } : { ok: true, data };
 }
 
-export const readProfile = () => call("GET", "/profile", undefined, (body) => ({ profile: profileFrom(record(body).profile), emailVerified: record(body).emailVerified === true }));
+export const readProfile = (person: string) =>
+  call(person, "GET", "/profile", undefined, (body) => ({ profile: profileFrom(record(body).profile), emailVerified: record(body).emailVerified === true }));
 
-export const writeProfile = (profile: PublicProfile, locale: Locale) => call("PUT", "/profile", { ...profile, locale }, (body) => profileFrom(record(body).profile));
+export const writeProfile = (person: string, profile: PublicProfile, locale: Locale) =>
+  call(person, "PUT", "/profile", { ...profile, locale }, (body) => profileFrom(record(body).profile));
 
 export interface ShareRequest {
   title: string;
@@ -134,12 +137,15 @@ export interface ShareRequest {
   accepts: string[];
 }
 
-export const publishPanel = (panelId: string, body: ShareRequest) => call("POST", `/panels/${encodeURIComponent(panelId)}/shares`, body, (answer) => shareSummaryFrom(record(answer).share));
+export const publishPanel = (person: string, panelId: string, body: ShareRequest) =>
+  call(person, "POST", `/panels/${encodeURIComponent(panelId)}/shares`, body, (answer) => shareSummaryFrom(record(answer).share));
 
-export const listShares = () =>
-  call<ShareList>("GET", "/shares", undefined, (body) => {
+export const listShares = (person: string) =>
+  call<ShareList>(person, "GET", "/shares", undefined, (body) => {
     const { shares, live, limit } = record(body);
     return Array.isArray(shares) ? { shares: shares.map(shareSummaryFrom).filter((item) => item != null), live: count(live), limit: count(limit) } : null;
   });
 
-export const changeShare = (id: string, body: { retire: true } | { expiresInDays: number | null }) => call("PATCH", `/shares/${encodeURIComponent(id)}`, body, (answer) => shareSummaryFrom(record(answer).share));
+export type ShareChange = { retire: true } | { expiresInDays: number | null };
+
+export const changeShare = (person: string, id: string, body: ShareChange) => call(person, "PATCH", `/shares/${encodeURIComponent(id)}`, body, (answer) => shareSummaryFrom(record(answer).share));

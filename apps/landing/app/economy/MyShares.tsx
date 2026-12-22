@@ -3,7 +3,7 @@ import { CalendarClock, Check, Link2, Unlink } from "lucide-react";
 import { SHARE_EXPIRY_DAYS } from "@ciutatis/economy";
 import { sharePath, type Locale } from "../../lib/routes";
 import { savedDate } from "./saved-copy";
-import { changeShare, listShares, type ShareFailure, type ShareList, type ShareSummary } from "./share-api";
+import { changeShare, listShares, type ShareChange, type ShareFailure, type ShareList, type ShareSummary } from "./share-api";
 import { SHARE_COPY, type ShareCopy } from "./share-copy";
 import { FOCUS_RING } from "./shell";
 
@@ -44,7 +44,19 @@ export function CopyButton({ url, label, t, solid }: { url: string; label?: stri
 }
 
 /** "Mis publicaciones": the same list in the panel's dialog and in the account page. It asks for itself when it is drawn. */
-export function MyShares({ locale, onSignedOut }: { locale: Locale; onSignedOut?: () => void }) {
+export function MyShares({
+  locale,
+  person,
+  onSignedOut,
+  onOtherPerson,
+}: {
+  locale: Locale;
+  /** Whose links these are. Whoever draws this gives it the same `key`: the list of one person is not for the next one. */
+  person: string;
+  onSignedOut?: () => void;
+  /** The session is another person's by now: the page has to ask who is here. */
+  onOtherPerson: () => void;
+}) {
   const t = SHARE_COPY[locale];
   const heading = useId();
   const root = useRef<HTMLElement>(null);
@@ -58,11 +70,23 @@ export function MyShares({ locale, onSignedOut }: { locale: Locale; onSignedOut?
   /** What takes the focus when the control that had it goes away. */
   const next = useRef<string | null>(null);
 
-  const refresh = useCallback(async () => {
-    const answer = await listShares();
-    if (answer.ok) setList(answer.data);
-    setFailure(answer.ok ? null : answer.failure);
+  const changedPerson = useRef(onOtherPerson);
+  useEffect(() => {
+    changedPerson.current = onOtherPerson;
+  });
+  const failed = useCallback((reason: ShareFailure) => {
+    setFailure(reason);
+    if (reason !== "other-person") return;
+    setList(null);
+    changedPerson.current();
   }, []);
+
+  const refresh = useCallback(async () => {
+    const answer = await listShares(person);
+    if (!answer.ok) return failed(answer.failure);
+    setList(answer.data);
+    setFailure(null);
+  }, [person, failed]);
   useEffect(() => void refresh(), [refresh]);
 
   useEffect(() => {
@@ -73,12 +97,12 @@ export function MyShares({ locale, onSignedOut }: { locale: Locale; onSignedOut?
     target.focus();
   });
 
-  async function change(share: ShareSummary, body: Parameters<typeof changeShare>[1]) {
+  async function change(share: ShareSummary, body: ShareChange) {
     if (busy) return;
     setBusy(share.id);
     setFailure(null);
     setSaid("");
-    const answer = await changeShare(share.id, body);
+    const answer = await changeShare(person, share.id, body);
     setBusy(null);
     setAsking(null);
     setExpiring(null);
@@ -86,7 +110,7 @@ export function MyShares({ locale, onSignedOut }: { locale: Locale; onSignedOut?
     next.current = retiring ? (answer.ok ? "shares" : `retire-${share.id}`) : `expiry-${share.id}`;
     if (!answer.ok) {
       if (answer.failure === "gone" || answer.failure === "not-found") await refresh();
-      setFailure(answer.failure);
+      failed(answer.failure);
       if (answer.failure === "signed-out") onSignedOut?.();
       return;
     }

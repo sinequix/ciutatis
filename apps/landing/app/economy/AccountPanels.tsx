@@ -22,6 +22,7 @@ export default function AccountPanels({
   onReady,
   onLeave,
   onStay,
+  onOtherPerson,
 }: {
   locale: Locale;
   owner: string;
@@ -30,9 +31,11 @@ export default function AccountPanels({
   onReady: () => void;
   onLeave: () => void;
   onStay: () => void;
+  /** The session is another person's by now. The account page asks who is here, and draws theirs. */
+  onOtherPerson: () => void;
 }) {
   const t = SAVED_COPY[locale];
-  const panels = usePanelList(owner);
+  const panels = usePanelList(owner, { onOtherPerson });
   const { refresh, list, gone } = panels;
 
   useEffect(() => {
@@ -63,7 +66,7 @@ export default function AccountPanels({
       </div>
       <MyPanels locale={locale} panels={panels} unsaved={unsaved} href={(id) => `${economy}${viewSearch("", null, locale, id)}`} />
       <div className="mt-8">
-        <MyShares key={owner} locale={locale} />
+        <MyShares key={owner} person={owner} locale={locale} onOtherPerson={onOtherPerson} />
       </div>
       {asks ? (
         <Dialog title={t.signOutTitle} closeLabel={t.close} onClose={onStay}>
