@@ -24,6 +24,7 @@ export const LIMITS = {
   signInByAccount: { name: "sign-in-account", max: 10, windowSeconds: 15 * 60 },
   resetByConnection: { name: "reset-ip", max: 10, windowSeconds: 60 * 60 },
   resetByAccount: { name: "reset-account", max: 3, windowSeconds: 60 * 60 },
+  verifyByConnection: { name: "verify-ip", max: 10, windowSeconds: 60 * 60 },
   verifyByAccount: { name: "verify-account", max: 3, windowSeconds: 60 * 60 },
   confirmByConnection: { name: "confirm-ip", max: 30, windowSeconds: 60 * 60 },
 } as const satisfies Record<string, Limit>;

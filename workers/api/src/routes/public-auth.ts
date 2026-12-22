@@ -5,7 +5,7 @@ import type { AppContext, AppEnv } from "../lib/types.js";
 import { hashPassword, verifyPassword } from "better-auth/crypto";
 import { accountEmail, accountLink, accountLocale, type AccountLocale } from "../auth/account-emails.js";
 import { parseAuthCookie, serializeAuthCookie } from "../auth/cookies.js";
-import { consumeToken, issueToken, tokenOwner, type TokenPurpose } from "../auth/one-time-tokens.js";
+import { consumeToken, issueToken, purgeExpired, tokenOwner, type TokenPurpose } from "../auth/one-time-tokens.js";
 import { LIMITS, clearAttempts, connectionOf, countAttempt, type Limit } from "../auth/rate-limit.js";
 import { forgetSessionCopies, isOperator, openSession, renewCitizenSession } from "../auth/sessions.js";
 import { emailAvailable, sendEmail, type EmailOutcome } from "../lib/email.js";
@@ -127,7 +127,12 @@ export function publicAuthRoutes() {
   app.get("/session", async (c) => {
     const user = await currentUser(c);
     if (!user) return c.json({ user: null });
-    await renewCitizenSession(c, user.id);
+    try {
+      await renewCitizenSession(c, user.id);
+    } catch (error) {
+      // The session is still good: a failed write must not look like being signed out.
+      console.error("[public-auth] session not renewed", error instanceof Error ? error.message : error);
+    }
     return c.json({ user: publicUser(user) });
   });
 
@@ -148,6 +153,7 @@ export function publicAuthRoutes() {
 
     const limited = await overLimit(c, [[LIMITS.signUpByConnection, connectionOf(c)]]);
     if (limited) return limited;
+    await afterResponse(c, purgeExpired(c.get("db")));
 
     if (turnstileSiteKey(c.env)) {
       const check = await checkTurnstile(c.env, body.turnstileToken, SIGN_UP_ACTION, c.req.header("cf-connecting-ip"));
@@ -260,7 +266,10 @@ export function publicAuthRoutes() {
     if (user.emailVerified) return c.json({ verificationEmail: "already_verified" });
     if (!emailAvailable(c.env)) return c.json({ verificationEmail: "unavailable" });
 
-    const limited = await overLimit(c, [[LIMITS.verifyByAccount, user.id]]);
+    const limited = await overLimit(c, [
+      [LIMITS.verifyByConnection, connectionOf(c)],
+      [LIMITS.verifyByAccount, user.id],
+    ]);
     if (limited) return limited;
 
     const body = await readBody(c);

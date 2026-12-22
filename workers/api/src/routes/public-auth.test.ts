@@ -210,6 +210,18 @@ describe("sessions", () => {
     expect(await sessionOf(cookie)).not.toBeNull();
   });
 
+  it("still says who is signed in when the renewal cannot be written", async () => {
+    const { cookie } = await signUp();
+    vi.setSystemTime(START.getTime() + 2 * DAY);
+    const prepare = env.DB.prepare.bind(env.DB);
+    env.DB.prepare = (query: string) => {
+      if (/^update "session"/i.test(query)) throw new Error("D1 is read-only");
+      return prepare(query);
+    };
+    expect(await sessionOf(cookie)).toMatchObject({ email: "ana@example.com" });
+    expect(console.error).toHaveBeenCalledWith("[public-auth] session not renewed", expect.anything());
+  });
+
   it("signs out", async () => {
     const { cookie } = await signUp();
     expect((await call("POST", "/sign-out", { cookie })).maxAge).toBe(0);
@@ -360,6 +372,33 @@ describe("password recovery", () => {
     for (const { status, json } of answers) expect({ status, json }).toEqual({ status: 200, json: { requested: true } });
   });
 
+  it("answers before the email is sent, as in the Workers runtime", async () => {
+    await signUp();
+    outbox = [];
+    let release = () => {};
+    sendMail = async (message) => {
+      await new Promise<void>((resolve) => (release = resolve));
+      outbox.push(message);
+    };
+    const pending: Promise<unknown>[] = [];
+    const context = { waitUntil: (work: Promise<unknown>) => pending.push(work), passThroughOnException() {} };
+    const response = await app.request(
+      "https://ciutatis.com/api/public/auth/password-reset",
+      { method: "POST", headers: { "content-type": "application/json" }, body: '{"email":"ana@example.com"}' },
+      env,
+      context as unknown as ExecutionContext,
+    );
+    expect(response.status).toBe(200);
+    expect(pending).toHaveLength(1);
+    expect(outbox).toHaveLength(0);
+
+    await vi.waitFor(() => {
+      release();
+      expect(outbox).toHaveLength(1);
+    });
+    await Promise.all(pending);
+  });
+
   it("refuses the link of someone who became an operator after asking for it", async () => {
     const { json } = await signUp();
     await request("ana@example.com");
@@ -455,6 +494,24 @@ describe("attempt limits", () => {
     for (let i = 0; i < 9; i++) expect((await signUp()).status).toBe(409);
     expect((await signUp()).status).toBe(429);
     expect((await signUp(undefined, {}, "198.51.100.7")).status).toBe(409);
+  });
+
+  it("limits verification emails per connection, across accounts", async () => {
+    const statuses = [];
+    for (let i = 0; i < 4; i++) {
+      const { cookie } = await signUp(`p${i}@example.com`, {}, `198.51.100.${i}`);
+      for (let j = 0; j < 3; j++) statuses.push((await call("POST", "/verify-email/send", { cookie, body: {} })).status);
+    }
+    expect(statuses).toEqual([...Array(10).fill(200), 429, 429]);
+  });
+
+  it("deletes expired counters on sign-up, also when sending is off", async () => {
+    env.EMAIL = undefined;
+    for (let i = 0; i < 5; i++) await signIn(`p${i}@example.com`, "wrong", `198.51.100.${i}`);
+    expect(await db.select().from(authVerifications)).toHaveLength(10);
+    vi.setSystemTime(START.getTime() + HOUR);
+    await signUp();
+    expect(await db.select().from(authVerifications)).toHaveLength(1);
   });
 
   it("stores neither the connection nor the email", async () => {
