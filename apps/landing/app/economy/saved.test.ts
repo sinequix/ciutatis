@@ -6,15 +6,19 @@ import { test } from "node:test";
 import { presetWidgets, type DashboardAction, type DashboardState, type PresetId } from "@ciutatis/economy";
 import {
   asksAboutDraft,
+  draftAfter,
   isUnsaved,
   onScreen,
   readShelf,
   sameContent,
   saveBody,
   settled,
+  settledAlone,
   shelfAfter,
   shelfAsked,
   shelfHolds,
+  shelfRenamed,
+  shelfWith,
   shelfWithout,
   unsavedIn,
   type SavedPanel,
@@ -456,6 +460,63 @@ test("a discarded draft comes back whole, from the draft and from a panel", () =
   }
 });
 
+test("a draft discarded from a view that is over it leaves the view on screen", () => {
+  const view = run(reader(), tab("fiscal"));
+  const gone = run(view, { type: "discard" });
+  assert.equal(gone.history.present.view, "fiscal");
+  assert.equal(gone.history.present.kept, null);
+  assert.ok(sameContent(state(run(gone, { type: "recover", draft: view.history.draft! })), view.history.draft!.state));
+});
+
+test("back to what is saved: the open panel's own version, also when a copy shares its steps", () => {
+  const edited = run(openSaved(newcomer(), "p1"), drop("w1"));
+  const reverted = run(edited, { type: "revert" });
+  assert.equal(isUnsaved(onScreen(reverted.history)!), false);
+  assert.ok(sameContent(state(run(reverted, undo)), state(edited)));
+  const again = run(saveNew(openSaved(newcomer(), "p1"), "p9"), { type: "panel", id: "p1" }, drop("w1"), { type: "revert" });
+  assert.equal(onScreen(again.history)?.id, "p1");
+});
+
+test("a new name moves the version of the edits made on it, and only of those", () => {
+  const edited = run(openSaved(newcomer(), "p1"), drop("w1"));
+  const from = onScreen(edited.history)!.updatedAt;
+  const name = { type: "renamed", id: "p1", title: "Otro", note: "" } as const;
+  const same = run(edited, { ...name, from, updatedAt: "v2" });
+  assert.deepEqual([onScreen(same.history)?.title, onScreen(same.history)?.updatedAt, onScreen(same.history)?.newer], ["Otro", "v2", null]);
+  // Another tab saved in between: the edits are still on the old version, and saving them asks.
+  const older = run(edited, { ...name, from: "v2", updatedAt: "v3" });
+  assert.deepEqual([onScreen(older.history)?.updatedAt, onScreen(older.history)?.newer], [from, "v3"]);
+  // The same for edits that are only stored.
+  const stored = (at: string) => readShelf(shelfRenamed(edited.shelf, ANA, "p1", "Otro", at, "v3"), ANA).copies.p1;
+  assert.deepEqual([stored(from)?.title, stored(from)?.updatedAt, stored("v2")?.updatedAt], ["Otro", "v3", from]);
+  assert.equal(shelfRenamed(edited.shelf, ANA, "p2", "Otro", from, "v3"), null);
+});
+
+test("the edits of a deleted panel come back with it, or open on their own when it was deleted elsewhere", () => {
+  const edited = run(openSaved(newcomer(), "p1"), drop("w1"));
+  const copy = readShelf(edited.shelf, ANA).copies.p1!;
+  const gone = shelfWithout(edited.shelf, ANA, "p1");
+  assert.deepEqual(unsavedIn(gone, ANA), []);
+  assert.deepEqual(readShelf(shelfWith(gone, ANA, "p1", copy), ANA).copies.p1, copy);
+  const alone = settledAlone("p1", copy, rules, TODAY);
+  assert.ok(alone && isUnsaved(alone.panel) && sameContent(alone.panel.work, state(edited)));
+  assert.equal(settledAlone("p1", { ...copy, state: 3 }, rules, TODAY), null);
+});
+
+test("a tab writes the draft only when it changed it, and takes away only the one it saved", () => {
+  const draft = reader().history.draft!;
+  const text = storedPanel(draft)!;
+  // On a panel of the account: the draft is the one it opened with, whatever another tab did to the key.
+  assert.equal(draftAfter("another", { draft, text }, draft), undefined);
+  assert.equal(draftAfter("another", { draft, text }, { ...draft }), undefined);
+  // The first time, and after an edit.
+  assert.equal(draftAfter(null, { draft: undefined, text: null }, draft), text);
+  assert.equal(draftAfter(text, { draft: { ...draft, view: "fx" }, text }, draft), text);
+  // Saved in the account.
+  assert.equal(draftAfter(text, { draft, text }, null), null);
+  assert.equal(draftAfter("another", { draft, text }, null), undefined);
+});
+
 test("the question about the draft is asked once for each person, and only when there is work in it", () => {
   const world = reader();
   assert.equal(asksAboutDraft(world.shelf, ANA, world.history.draft, rules), true);
@@ -530,13 +591,16 @@ test("in any order: the account changes only with Guardar, and no step loses the
     for (let step = 0; step < 30; step += 1) {
       const before = world;
       const panel = onScreen(before.history);
-      const what = pick(["edit", "edit", "edit", "tab", "tab", "chat", "empty", "build", "open", "open", "panel", "draft", "undo", "undo", "redo", "own", "keep", "reload", "leave", "save", "new", "other"]);
+      const what = pick(["edit", "edit", "edit", "tab", "tab", "chat", "empty", "build", "open", "open", "panel", "draft", "undo", "undo", "redo", "reply", "revert", "own", "keep", "reload", "leave", "save", "new", "other"]);
       const widget = pick(["w1", ...state(before).widgets.map((item) => item.id)]);
       if (what === "edit") world = run(before, pick([drop(widget), range(pick(["2020-01-01", "2022-01-01", "2024-01-01"]))]));
       if (what === "tab") world = run(before, tab(pick([...views, null])));
       if (what === "chat") world = run(before, chat(chatView(pick(views))));
       if (what === "empty") world = run(before, chat({ type: "replaceWidgets", widgets: [] }));
       if (what === "build") world = run(before, chat({ type: "replaceWidgets", widgets: own.slice(pick([0, 1, 2])) }));
+      // The "Deshacer" of any reply of this visit, which loads the panel from before it.
+      if (what === "reply") world = run(before, chat({ type: "load", state: pick([before.history.present, ...before.history.past]).state }));
+      if (what === "revert") world = run(before, { type: "revert" });
       if (what === "open") world = openSaved(before, pick([...before.account.keys()]));
       if (what === "panel") world = run(before, { type: "panel", id: pick([...before.account.keys()]) });
       if (what === "draft" || what === "own" || what === "keep" || what === "undo" || what === "redo" || what === "leave") world = run(before, { type: what });
@@ -561,7 +625,7 @@ test("in any order: the account changes only with Guardar, and no step loses the
       const crossed = panel != null && now == null;
       if (draft && hasOwnWork(draft.state.widgets, rules) && world.draft !== before.draft) {
         const onIt = panel == null && before.history.present.kept == null;
-        assert.ok((onIt && [...EDITS, "new"].includes(what)) || what === "keep" || ((what === "undo" || what === "redo") && (crossed || before.history.present.kept != null)), `the draft changed. ${where}`);
+        assert.ok((onIt && [...EDITS, "new"].includes(what)) || what === "keep" || (["undo", "redo", "reply"].includes(what) && (crossed || onIt || before.history.present.kept != null)), `the draft changed. ${where}`);
       }
       // And while it is not on screen, the page offers it: the notice over a view, or the line under a panel.
       if (world.history.draft && hasOwnWork(world.history.draft.state.widgets, rules)) {
@@ -571,14 +635,14 @@ test("in any order: the account changes only with Guardar, and no step loses the
 
       // Unsaved edits: only an edit of that same panel, or saving it, can take them away.
       for (const id of copies(before)) {
-        if (panel?.id === id && [...EDITS, "save", "new"].includes(what)) continue;
-        if ((what === "undo" || what === "redo") && now?.id === id) continue;
+        if (panel?.id === id && [...EDITS, "revert", "save", "new"].includes(what)) continue;
+        if (["undo", "redo", "reply"].includes(what) && now?.id === id) continue;
         const held = readShelf(before.shelf, ANA).copies[id]!;
         const kept = readShelf(world.shelf, ANA).copies[id];
         assert.ok(kept && sameContent(kept.state as DashboardState, held.state as DashboardState), `the edits of ${id} were lost. ${where}`);
       }
       // And a panel with edits that leaves the screen is named by what comes after it.
-      if (panel && isUnsaved(panel) && now?.id !== panel.id && !["reload", "new", "undo", "redo"].includes(what)) assert.equal(world.history.present.left?.id, panel.id, `the panel is not offered. ${where}`);
+      if (panel && isUnsaved(panel) && now?.id !== panel.id && !["reload", "new"].includes(what)) assert.equal(world.history.present.left?.id, panel.id, `the panel is not offered. ${where}`);
 
       // Nothing of one place is ever in the other.
       if (now) assert.equal(world.history.present.view, null, where);

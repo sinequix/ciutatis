@@ -202,8 +202,10 @@ export type PanelHistoryAction =
   | { type: "draft"; rules: PanelRules }
   /** The account took the panel. `sent` is what was on screen then, and `whole` is false when the server left something out. */
   | { type: "saved"; panel: OpenSaved; sent: DashboardState; whole: boolean }
-  /** The name and the note changed, and with them the version. */
-  | { type: "renamed"; id: string; title: string; note: string; updatedAt: string }
+  /** Puts the open panel back as the account has it. Undo is the way back to the edits. */
+  | { type: "revert"; rules: PanelRules }
+  /** The name and the note changed, and with them the version: from `from` to `updatedAt`. */
+  | { type: "renamed"; id: string; title: string; note: string; from: string; updatedAt: string }
   /** The account has a newer version than the one these edits were made on. */
   | { type: "newer"; id: string; updatedAt: string }
   /** The panel was deleted. Its steps go, so an undo cannot bring it back as a draft. */
@@ -256,6 +258,12 @@ function leaving(history: PanelHistory, chosen: boolean): LeftPanel | null {
   return { id: panel, title: history.panels[panel]?.title ?? "", chosen };
 }
 
+/** A step of this visit that comes back on screen. When it takes the place of a panel of the account, it says which one. */
+function arriving(history: PanelHistory, entry: PanelEntry): PanelEntry {
+  const { panel } = history.present;
+  return panel != null && entry.panel !== panel ? { ...entry, left: leaving(history, true) } : entry;
+}
+
 /**
  * The reader's own draft, when a view is about to open over it. From a panel of the account the draft is not on screen,
  * and the view would be saved in its place all the same.
@@ -280,9 +288,10 @@ function applied(history: PanelHistory, actions: DashboardAction[], rules: Panel
     const state = applyActions(entry.state, [action], rules.known);
     if (state === entry.state) continue;
     // Going back to a panel of this visit brings its view and its numbers back too.
-    const source = action.type === "load" ? [...history.past, history.present, ...history.future].find((item) => item.state === action.state) : undefined;
+    const known = action.type === "load" ? [...history.past, history.present, ...history.future].filter((item) => item.state === action.state) : [];
+    const source = known.find((item) => item.panel === from.panel) ?? known[0];
     if (source) {
-      entry = source;
+      entry = arriving(history, source);
       continue;
     }
     if (state.widgets === entry.state.widgets) {
@@ -472,7 +481,14 @@ function stepped(history: PanelHistory | null, action: PanelHistoryAction): Pane
     if (!panel) return history;
     const { title, note, updatedAt } = action;
     const named = everyStep(history, (entry) => (entry.left?.id === action.id ? { ...entry, left: { ...entry.left, title } } : entry));
-    return { ...named, panels: { ...history.panels, [action.id]: { ...panel, title, note, updatedAt } } };
+    // The name went on a version these edits were not made on: they are still on the older one, and saving them has to ask.
+    const version = panel.updatedAt === action.from ? { updatedAt } : { newer: updatedAt };
+    return { ...named, panels: { ...history.panels, [action.id]: { ...panel, title, note, ...version } } };
+  }
+  if (action.type === "revert") {
+    const { panel: id, left } = history.present;
+    const panel = id == null ? undefined : history.panels[id];
+    return panel ? shown(history, { state: panel.saved, view: null, panel: panel.id, left }, action.rules) : history;
   }
   if (action.type === "newer") {
     const panel = history.panels[action.id];
@@ -487,17 +503,19 @@ function stepped(history: PanelHistory | null, action: PanelHistoryAction): Pane
   if (action.type === "discard") {
     // With a panel of the account on screen the draft is not there to be taken off it.
     const without = { ...history, draft: null };
-    return history.present.panel == null ? toDraft(without, action.rules) : without;
+    if (history.present.panel != null) return without;
+    // Nor over it: the view on screen stays, and is the draft now.
+    return history.present.kept ? everyStep(without, (entry) => (entry.kept ? { ...entry, kept: null } : entry)) : toDraft(without, action.rules);
   }
   if (action.type === "recover") return history.present.panel == null ? restored(history, action.draft, action.rules) : { ...history, draft: action.draft };
   if (action.type === "undo") {
     const previous = history.past[history.past.length - 1];
     if (!previous) return history;
-    return { ...history, past: history.past.slice(0, -1), present: previous, future: [history.present, ...history.future] };
+    return { ...history, past: history.past.slice(0, -1), present: arriving(history, previous), future: [history.present, ...history.future] };
   }
   const [next, ...rest] = history.future;
   if (!next) return history;
-  return { ...history, past: [...history.past, history.present], present: next, future: rest };
+  return { ...history, past: [...history.past, history.present], present: arriving(history, next), future: rest };
 }
 
 /** The reader changed the widgets of the view the panel is on. */

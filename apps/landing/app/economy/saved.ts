@@ -161,12 +161,47 @@ export function shelfAfter(stored: string | null, owner: string, history: PanelH
   return canonicalJson(next) === canonicalJson(own) ? null : written(shelf, owner, next);
 }
 
-/** Without the edits of a panel: the reader deleted it, or took the version of the account. */
+/** Without the edits of a panel: the reader deleted it. */
 export function shelfWithout(stored: string | null, owner: string, id: string): string {
   const shelf = readAll(stored);
   const own = shelf[owner] ?? EMPTY;
   const copies = Object.fromEntries(Object.entries(own.copies).filter(([key]) => key !== id));
   return written(shelf, owner, { ...own, open: own.open?.id === id ? null : own.open, copies });
+}
+
+/** With them again: the reader took the deletion back. */
+export function shelfWith(stored: string | null, owner: string, id: string, copy: PanelCopy): string {
+  const shelf = readAll(stored);
+  const own = shelf[owner] ?? EMPTY;
+  return written(shelf, owner, { ...own, copies: { ...own.copies, [id]: copy } });
+}
+
+/** The panel has another name, and with it another version. The edits made on the version that got the name follow it. */
+export function shelfRenamed(stored: string | null, owner: string, id: string, title: string, from: string, updatedAt: string): string | null {
+  const shelf = readAll(stored);
+  const own = shelf[owner] ?? EMPTY;
+  const copy = own.copies[id];
+  if (!copy && own.open?.id !== id) return null;
+  const moved = <T extends { title: string; updatedAt: string }>(item: T): T => ({ ...item, title, updatedAt: item.updatedAt === from ? updatedAt : item.updatedAt });
+  return written(shelf, owner, { ...own, open: own.open?.id === id ? moved(own.open) : own.open, copies: copy ? { ...own.copies, [id]: moved(copy) } : own.copies });
+}
+
+/** The draft as this tab last read or wrote it. */
+export interface DraftOnDisk {
+  /** Undefined until this tab writes one, when what it opened with was not the draft as it is on screen. */
+  draft: DraftPanel | null | undefined;
+  text: string | null;
+}
+
+/**
+ * What to do with the stored draft after a change on the page: the text to write, null to take it away, undefined to
+ * leave it. A tab on a panel of the account does not write the draft it opened with over the one another tab changed
+ * since, and does not take away a draft that is not the one it saved.
+ */
+export function draftAfter(stored: string | null, last: DraftOnDisk, draft: DraftPanel | null): string | null | undefined {
+  if (last.draft !== undefined && (last.draft === draft || (last.draft && draft && last.draft.state === draft.state && last.draft.view === draft.view))) return undefined;
+  if (draft) return JSON.stringify({ ...draft.state, view: draft.view });
+  return stored != null && stored === last.text ? null : undefined;
 }
 
 export function shelfAsked(stored: string | null, owner: string): string {
@@ -203,6 +238,18 @@ export function settled(panel: SavedPanel, copy: PanelCopy | null, rules: PanelR
     panel: { id, title, note, followLatest: follows, updatedAt: own && copy ? copy.updatedAt : updatedAt, saved, work, newer: own && copy && copy.updatedAt !== updatedAt ? updatedAt : null },
     dropped: plus(dropped, own && edited ? edited.dropped : checked.dropped),
   };
+}
+
+/**
+ * Edits of a panel that is no longer in the account: deleted from another tab or device. They open on their own, all of
+ * them not saved, so the reader can save them as a new panel. Null when the copy is not a panel.
+ */
+export function settledAlone(id: string, copy: PanelCopy, rules: PanelRules, latest: string): { panel: OpenSaved; dropped: DroppedParts } | null {
+  const checked = checkDashboard(copy.state, rules.known);
+  if (!checked) return null;
+  const follows = endsAtLatest(checked.state, copy.latest);
+  const work = withinLimits(followLatest(checked.state, follows, latest), rules.limits);
+  return { panel: { id, title: copy.title, note: "", followLatest: follows, updatedAt: copy.updatedAt, saved: { ...work, compare: null, widgets: [] }, work, newer: null }, dropped: checked.dropped };
 }
 
 /** What "Guardar" sends for a panel that is already in the account: the version it was edited from goes with it. */
