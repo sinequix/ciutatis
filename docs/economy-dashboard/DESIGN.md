@@ -810,6 +810,8 @@ Tiene `noindex`, no está en el sitemap y no declara imagen. `canonical` es la d
 | `GET /api/economy/shares/:id` y `/data` | El panel y sus números. 404, 410 si se retiró o venció, 403 si está en revisión |
 | `POST /api/economy/shares/:id/report` | Una denuncia, con un motivo de una lista |
 
+Publicar un panel guardado que no se puede leer responde 422 (`unreadable`), igual que abrirlo.
+
 Topes: 100 enlaces activos por persona, 20 por día (los retirados cuentan) y 5 denuncias por conexión cada 10 minutos. Los textos no pueden llevar direcciones web, y la firma no puede usar el nombre de un organismo ni el de Ciutatis.
 
 **Retirar y vencer.** Retirar corta el enlace en el momento, borra el archivo de los números y no se deshace. Un enlace vencido deja de abrir ese día, y su archivo se borra la próxima vez que alguien lo pide o que su autor ve la lista. Borrar un panel no retira lo que se publicó con él: la lista lo dice.
