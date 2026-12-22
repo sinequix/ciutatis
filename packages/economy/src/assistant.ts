@@ -44,7 +44,7 @@ import {
 import { coarsest } from "./analysis.js";
 import { defaultPairForm, pairOf, pairRef } from "./bands.js";
 import { accruedNote, answerCard, nextQuestions, readCardQuestion, withoutSlips, type CardSeries, type DatesSaid, type Stretch } from "./card-answer.js";
-import { DEFINITION_TEXT_ES } from "./definitions-es.js";
+import { DEFINITION_TEXT_ES, SERIES_FORMULA_ES } from "./definitions-es.js";
 import { AUCTION_RESULTS_FROM } from "./auction-results.js";
 import { AUCTION_COVERAGE_FROM } from "./auctions.js";
 import { BOND_TERMS, BOND_YIELD_SOURCE_ID } from "./bonds.js";
@@ -2871,6 +2871,12 @@ function widgetName(context: AssistantContext, widget: Pick<WidgetSpec, "title" 
   return t.kindNames[widget.kind];
 }
 
+/** A widget's name where a reply starts with it. The names of the kinds are written to go inside a sentence. */
+function nameAtStart(context: AssistantContext, widget: Pick<WidgetSpec, "title" | "series" | "kind" | "flow" | "group">): string {
+  const name = widgetName(context, widget);
+  return `${name.charAt(0).toLocaleUpperCase(context.locale)}${name.slice(1)}`;
+}
+
 function isPesoUnit(unit: string): boolean {
   return /ars|pesos/i.test(unit) && !/usd|por/i.test(unit);
 }
@@ -3396,7 +3402,8 @@ export async function assistWithModel(
   }
   // A question about the card in focus is answered from its own data: there is no option for a model to pick, and the
   // answer does not wait for one. The panel is read for it before the model, as for a formula.
-  if (asksSomething(text)) {
+  // A message over the limit is not read here: it goes on to the reading that refuses it.
+  if (text.length <= MAX_GUIDE_CHARS && asksSomething(text)) {
     const now = typeof panel === "function" ? panel() : panel;
     const answered = focusAnswer(now, text) ?? askedThenOrdered(now, text);
     if (answered) return { reply: withRoom(now, answered), answered: false, asked: false };
@@ -3535,7 +3542,7 @@ function readMessage(context: AssistantContext, message: string, decision?: Deci
   // Before the message is split: "¿está subiendo o bajando?" and "entre 2021 y 2024" are one question each.
   const direct = writtenReply(context, raw) ?? focusAnswer(context, raw) ?? askedThenOrdered(context, raw);
   if (direct) return direct;
-  const reading =decision && !Array.isArray(decision) && "steps" in decision ? decision : null;
+  const reading = decision &&!Array.isArray(decision) && "steps" in decision ? decision : null;
   const given = reading ? reading.answers : (decision as DecisionAnswers | Array<DecisionAnswers | null> | null | undefined);
   // The page says where the message splits when it asked the model. Otherwise the words do.
   const parts = [...(reading && reading.steps.length > 0 ? reading.steps : messageSteps(raw, null, context.index, (part) => drawsAlone(context, part)))];
@@ -5670,7 +5677,7 @@ function aboutReply(context: AssistantContext, raw: string): AssistantReply | nu
   const reply: AssistantReply = { text: "", actions: [], citations: [], understood: true, settled: true, suggestions: [], read: "words" };
   const lines: string[] = [];
   for (const widget of target.widgets.slice(0, 3)) {
-    const name = widgetName(context, widget);
+    const name = nameAtStart(context, widget);
     if (what || (!unit && !source && !value && !often)) {
       lines.push(t.aboutWidget(name, ABOUT_KIND[locale][widget.kind]));
       const how: string[] = [];
@@ -5700,7 +5707,7 @@ function aboutReply(context: AssistantContext, raw: string): AssistantReply | nu
         const definition = meta && "id" in item ? (entry?.formula ?? meta.formula) : null;
         // The definitions are published in English. The ones with a Spanish text are given in it, and of the rest a Spanish
         // reply says where they are: it does not go from one language to the other.
-        const inSpanish = entry ? DEFINITION_TEXT_ES[entry.id]?.formula : undefined;
+        const inSpanish = (entry ? DEFINITION_TEXT_ES[entry.id]?.formula : undefined) ?? (meta && "id" in item ? SERIES_FORMULA_ES[meta.id] : undefined);
         if (!definition) parts.push(...("id" in item ? [] : [t.aboutAccount]));
         else parts.push(locale === "es" ? (inSpanish ?? t.aboutInEnglish) : definition);
       }
@@ -5983,7 +5990,7 @@ export function focusAnswer(context: AssistantContext, raw: string): AssistantRe
   });
   if (all.length === 0) {
     reply.suggestions = [say.askWhat, say.askSource];
-    return finish(reply, [widget.series.length === 0 ? say.cardNoWords(widgetName(context, widget), ABOUT_KIND[locale][widget.kind]) : say.cardNoData(widgetName(context, widget), range.from, range.to)], context);
+    return finish(reply, [widget.series.length === 0 ? say.cardNoWords(nameAtStart(context, widget), ABOUT_KIND[locale][widget.kind]) : say.cardNoData(nameAtStart(context, widget), range.from, range.to)], context);
   }
   const series = all.slice(0, 4);
   const answered = question ?? { reading: "summary" as const, high: false, low: false, averages: false, claim: null, dates: {} };

@@ -181,3 +181,16 @@ export const DEFINITION_TEXT_ES: Record<string, { formula: string; gap: string |
     gap: null,
   },
 };
+
+/**
+ * Spanish text of the formula of a series that has no definition of its own, by series id. It is read after
+ * DEFINITION_TEXT_ES. A series with no text in either keeps its published formula, which is in English.
+ */
+export const SERIES_FORMULA_ES: Record<string, string> = {
+  "sfin.debt.paid.interest":
+    "Fila «INTERES» de la hoja A.5 del boletín mensual de la deuda: intereses pagados en el mes, a todos los acreedores y por todos los instrumentos.",
+  "sfin.debt.paid.principal":
+    "Fila «CAPITAL» de la hoja A.5 del boletín mensual de la deuda: capital pagado en el mes, a todos los acreedores y por todos los instrumentos.",
+  "sfin.debt.paid.total":
+    "Fila «TOTAL PAGADO POR MONEDA» de la hoja A.5 del boletín mensual de la deuda: total pagado en el mes, capital e intereses, en todas las monedas.",
+};

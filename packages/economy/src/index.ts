@@ -244,7 +244,7 @@ export type {
   UpsertCounts,
   ViewState,
 } from "./types.js";
-export { DEFINITION_TEXT_ES } from "./definitions-es.js";
+export { DEFINITION_TEXT_ES, SERIES_FORMULA_ES } from "./definitions-es.js";
 export {
   AUCTION_RESULT_KINDS,
   AUCTION_RESULTS_FROM,
