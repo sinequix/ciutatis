@@ -30,10 +30,12 @@ ECONOMY_INGEST_ENABLED = "false"
 # the figures). Three limits apply: the zone's rate-limiting rule per address, the
 # per-isolate counter in app.ts, and the daily cap below, shared by the whole worker.
 ECONOMY_DECIDE_ENABLED = "true"
-# Model calls a day for the whole worker (src/budget.ts). A message makes 2 to 5 calls,
-# at about 0.01 USD each, so 500 calls cap a day near 5 USD. Past it the routes answer
-# 429 until 00:00 UTC and the chat reads with its fixed vocabulary.
-ECONOMY_DECIDE_DAILY_CAP = "500"
+# Model runs a day for the whole worker (src/budget.ts). A new message of one request is
+# up to 11 runs, about 0.013 USD, so 4000 runs cap a day near 5 USD (about 360 messages).
+# Past it, what is not cached answers 429 until 00:00 UTC and the chat reads with its
+# fixed vocabulary. Raised from 500 on 2026-12-22, at Jorge's request: since that day the
+# cap counts model runs, not requests, and 500 runs were about 45 messages.
+ECONOMY_DECIDE_DAILY_CAP = "4000"
 # "true" makes /api/economy/panel serve snapshots/panel-private.json, which also holds the series whose
 # terms keep them private (BYMA's indices: see docs/economy-dashboard/DESIGN.md, section 2.8). It stays
 # "false" here so that a deploy of this file cannot give them out. A local `wrangler dev` turns it on
@@ -42,7 +44,9 @@ ECONOMY_DECIDE_DAILY_CAP = "500"
 ECONOMY_PRIVATE_SERIES = "false"
 
 # Workers AI has no local simulation: `wrangler dev` calls the account too, and is billed.
-# The worker calls one model, @cf/cloudflare/clef-2, from one route.
+# The worker calls two models from three routes: @cf/cloudflare/clef-2 (the decision model)
+# from /decide, /decide/shape and /decide/formula, and the formula writer
+# (src/written.ts, @cf/meta/llama-3.3-70b-instruct-fp8-fast by default) from /decide/formula.
 [ai]
 binding = "AI"
 

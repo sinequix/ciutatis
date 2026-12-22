@@ -28,7 +28,7 @@ import { WidgetCard } from "./Widgets";
 import { COPY, clampIso, formatDay, dayNumber, type PanelContext } from "./lib";
 import { ECONOMY_SHELL, FOCUS_RING, revealCard } from "./shell";
 import { SHELL_COPY } from "./shell-copy";
-import { hasSharedPanel, isModified, openPanel, panelHistoryReducer, panelRules, readView, shownInstead, storedPanel, viewSearch, type KeptPanel, type PanelRules } from "./views";
+import { hasSharedPanel, isModified, openPanel, panelHistoryReducer, panelRules, readView, shownInstead, storedPanel, viewSearch, type PanelRules } from "./views";
 
 type Range = { from: string; to: string };
 
@@ -59,6 +59,16 @@ const DOCK_GAP = 64;
 const DOCK_MIN = 256;
 /** How long a card stays marked after a chat link: longer than the ring's own animation. */
 const HIGHLIGHT_MS = 3000;
+
+function save(panel: Parameters<typeof storedPanel>[0]): void {
+  const stored = storedPanel(panel);
+  if (stored == null) return;
+  try {
+    window.localStorage.setItem(STORAGE_KEY, stored);
+  } catch {
+    // Storage can be full or blocked. The panel still works for this visit.
+  }
+}
 
 function shiftMonths(iso: string, months: number): string {
   const date = new Date(`${iso}T00:00:00Z`);
@@ -111,8 +121,6 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
   const [dockOpen, setDockOpen] = useState(true);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [copied, setCopied] = useState<"" | "ok" | "failed" | "tooLong">("");
-  // The reader's saved panel while the address shows another one. Nothing is saved until they choose.
-  const [kept, setKept] = useState<KeptPanel | null>(null);
   const [headerHeight, setHeaderHeight] = useState(0);
   /** What the timeline's bar covers while the page is scrolled: its folded row, and nothing where it does not stick. */
   const [barHeight, setBarHeight] = useState(0);
@@ -153,7 +161,6 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
           stored = null;
         }
         const opened = openPanel({ search: window.location.search, hash: window.location.hash, stored }, rules, fallback);
-        setKept(opened.kept);
         setLoaded({
           index,
           store: new IndexedStore(index),
@@ -163,7 +170,7 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
           points: packed.data.reduce((total, item) => total + item.t.length, 0),
           rules,
         });
-        send({ type: "init", state: opened.state, view: opened.view, rules });
+        send({ type: "init", state: opened.state, view: opened.view, kept: opened.kept, rules });
       })
       .catch(() => {
         if (!cancelled) setLoadFailed(true);
@@ -177,20 +184,27 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
   const present = entry?.state ?? null;
   const view = entry?.view ?? null;
   const serials = entry?.serials;
+  // The reader's own panel while another one is over it: one from the address, or a view they pressed. Nothing is saved until they choose.
+  const kept = entry?.kept ?? null;
   const modified = loaded && entry ? isModified(entry, loaded.rules) : false;
 
+  /** A change of the reader's own panel is still waiting for its turn to be saved. */
+  const unsaved = useRef(false);
   useEffect(() => {
-    // A panel that came from the address does not replace the saved one until the reader keeps it.
-    if (!entry || kept) return;
+    if (!entry) return;
+    if (entry.kept) {
+      // Set aside before its last change was saved: the storage has to hold the panel as it was left.
+      if (unsaved.current) save(entry.kept);
+      unsaved.current = false;
+      return;
+    }
+    unsaved.current = true;
     const timer = window.setTimeout(() => {
-      try {
-        window.localStorage.setItem(STORAGE_KEY, storedPanel(entry));
-      } catch {
-        // Storage can be full or blocked. The panel still works for this visit.
-      }
+      save(entry);
+      unsaved.current = false;
     }, 300);
     return () => window.clearTimeout(timer);
-  }, [entry, kept]);
+  }, [entry]);
 
   // ── The address ──────────────────────────────────────────────────────────
 
@@ -222,17 +236,9 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
 
   const openView = useCallback(
     (to: PresetId | null) => {
-      if (!loaded) return;
-      // The reader's own panel, set aside when the page opened, is on this view: it is the one to show.
-      // They only changed view, so what they did on the one they leave stays in the history.
-      if (kept && to && kept.view === to) {
-        send({ type: "init", state: kept.state, view: kept.view, step: true, rules: loaded.rules });
-        setKept(null);
-      } else {
-        send({ type: "view", view: to, rules: loaded.rules });
-      }
+      if (loaded) send({ type: "view", view: to, rules: loaded.rules });
     },
-    [loaded, kept],
+    [loaded],
   );
 
   useEffect(() => {
@@ -250,15 +256,15 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
   }
 
   function keepThisPanel() {
-    setKept(null);
+    send({ type: "keep" });
     writeAddress(view, "replace");
   }
 
   function backToOwnPanel() {
     if (!kept || !loaded) return;
-    writeAddress(kept.view, "replace");
-    send({ type: "init", state: kept.state, view: kept.view, rules: loaded.rules });
-    setKept(null);
+    // Takes the shared panel out of the address. A view leaves it like any other change of view, as a step to go back from.
+    if (kept.over === "panel") writeAddress(kept.view, "replace");
+    send({ type: "own", rules: loaded.rules });
   }
 
   // ── The chat's place ─────────────────────────────────────────────────────
