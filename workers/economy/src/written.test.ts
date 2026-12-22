@@ -147,6 +147,19 @@ describe("formula route", () => {
     assert.ok(!JSON.stringify(body).includes("Yoy("));
   });
 
+  it("does not call the writer for a request that no formula answers", async () => {
+    // A widget with no series, a chart the panel does not have, and a map it does not draw: the reading is final.
+    for (const text of ["agregá el puente de reservas", "bandas de Bollinger del dólar blue a 2 desvíos", "mapa de la pobreza por provincia"]) {
+      const calls: Asked[] = [];
+      const app = createEconomyApp(new MemoryStore(), { ...base, AI: fakeAi(calls, { writes: `[${BLUE}] / [${WHOLESALE}]` }) });
+      const response = await post(app, { message: text });
+      assert.equal(response.status, 200);
+      const body = (await response.json()) as FormulaAnswer;
+      assert.equal(body.formula, null, text);
+      assert.equal(calls.filter((call) => call.model !== DECISION_MODEL).length, 0, text);
+    }
+  });
+
   it("leaves the words' reading when Clef 2 prefers it or neither", async () => {
     for (const prefers of ["words", "neither"] as const) {
       const app = createEconomyApp(new MemoryStore(), { ...base, AI: fakeAi([], { writes: `ma([${BLUE}], 30)`, prefers }) });

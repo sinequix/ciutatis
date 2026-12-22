@@ -1,4 +1,4 @@
-import { useId, useMemo, useState, type ReactNode } from "react";
+import { useId, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import {
   MIN_PAIRS,
   alignedSeries,
@@ -32,7 +32,7 @@ import {
   type WidgetSpec,
 } from "@ciutatis/economy";
 import type { Locale } from "../../lib/routes";
-import { TimeChart, useWidth } from "./Chart";
+import { MarkFrame, TimeChart, nearestMark, useChartHeight, useMarks, useWidth, type MarkReading } from "./Chart";
 import {
   PALETTE,
   dayNumber,
@@ -165,22 +165,28 @@ function ScatterPlot({
   fit,
   frequency,
   locale,
-  xSuffix,
-  ySuffix,
+  first,
+  second,
   label,
+  hint,
 }: {
   pairs: Pair[];
   fit: { slope: number; intercept: number } | null;
   frequency: Frequency;
   locale: Locale;
-  xSuffix: string;
-  ySuffix: string;
+  first: AlignedSeries;
+  second: AlignedSeries;
   label: string;
+  hint: string;
 }) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const clip = useId();
-  const [hover, setHover] = useState<number | null>(null);
-  const height = Math.round(Math.max(170, Math.min(320, width * 0.62)));
+  const marks = useMarks(pairs.length);
+  const hover = marks.index;
+  const xSuffix = first.unit.suffix;
+  const ySuffix = second.unit.suffix;
+  const asked = Math.round(Math.max(170, Math.min(320, width * 0.62)));
+  const height = useChartHeight(asked);
   const margin = { left: width < 300 ? 38 : 46, right: 12, top: 10, bottom: 22 };
   const plotWidth = Math.max(10, width - margin.left - margin.right);
   const plotHeight = Math.max(10, height - margin.top - margin.bottom);
@@ -197,35 +203,33 @@ function ScatterPlot({
       highY = Math.max(highY, pair.y);
     }
     const ticksX = niceTicks(lowX, highX, width < 360 ? 3 : 5);
-    const ticksY = niceTicks(lowY, highY, 4);
+    const ticksY = niceTicks(lowY, highY, height > 400 ? 6 : 4);
     return { ticksX, ticksY, lowX: ticksX[0] ?? 0, highX: ticksX[ticksX.length - 1] ?? 1, lowY: ticksY[0] ?? 0, highY: ticksY[ticksY.length - 1] ?? 1 };
-  }, [pairs, width]);
+  }, [pairs, width, height]);
 
   const x = (value: number) => margin.left + ((value - scale.lowX) / (scale.highX - scale.lowX || 1)) * plotWidth;
   const y = (value: number) => margin.top + (1 - (value - scale.lowY) / (scale.highY - scale.lowY || 1)) * plotHeight;
   const last = pairs[pairs.length - 1];
   const read = hover != null ? pairs[hover] : undefined;
 
-  function onMove(event: React.PointerEvent<SVGRectElement>) {
-    const box = event.currentTarget.getBoundingClientRect();
-    const px = event.clientX - box.left + margin.left;
-    const py = event.clientY - box.top + margin.top;
-    let best = -1;
-    let distance = Number.POSITIVE_INFINITY;
-    pairs.forEach((pair, position) => {
-      const gap = (x(pair.x) - px) ** 2 + (y(pair.y) - py) ** 2;
-      if (gap < distance) {
-        distance = gap;
-        best = position;
-      }
-    });
-    setHover(best >= 0 && distance < 40 * 40 ? best : null);
-  }
+  const spot = (pair: Pair) => ({ x: x(pair.x), y: y(pair.y) });
+  const onMove = (event: React.PointerEvent<SVGRectElement>) => marks.point(nearestMark(event, margin.left, margin.top, pairs.length, (index) => spot(pairs[index] as Pair)));
+  const reading: MarkReading | null =
+    read && width > 0
+      ? {
+          ...spot(read),
+          title: formatDay(read.day, locale, frequency),
+          rows: [
+            { key: "x", label: `→ ${first.label}`, value: `${formatNumber(read.x, locale)}${xSuffix}` },
+            { key: "y", label: `↑ ${second.label}`, value: `${formatNumber(read.y, locale)}${ySuffix}` },
+          ],
+        }
+      : null;
 
   return (
-    <div ref={ref} className="relative w-full" style={{ height }}>
+    <MarkFrame ref={ref} marks={marks} reading={reading} label={label} hint={hint} width={width} height={height} asked={asked}>
       {width > 0 ? (
-        <svg width={width} height={height} role="img" aria-label={label} className="block select-none">
+        <svg width={width} height={height} aria-hidden="true" className="block select-none">
           {scale.ticksY.map((tick) => (
             <g key={`y${tick}`}>
               <line x1={margin.left} x2={margin.left + plotWidth} y1={y(tick)} y2={y(tick)} stroke={tick === 0 ? "var(--border-strong)" : "var(--border)"} />
@@ -261,19 +265,26 @@ function ScatterPlot({
               clipPath={`url(#${clip})`}
             />
           ) : null}
-          {pairs.map((pair, position) => (
+          {pairs.map((pair) => (
             <circle
               key={pair.day}
               cx={x(pair.x)}
               cy={y(pair.y)}
-              r={position === hover ? 5.5 : 4}
+              r={4}
               fill={PALETTE[0]}
-              fillOpacity={position === hover ? 1 : 0.55}
+              fillOpacity={0.55}
               stroke="var(--panel)"
               strokeWidth={1}
             />
           ))}
           {last ? <circle cx={x(last.x)} cy={y(last.y)} r={6.5} fill="none" stroke="var(--ink)" strokeWidth={1.5} /> : null}
+          {/* The point being read goes over its neighbours, with a line to each axis. */}
+          {read ? (
+            <g pointerEvents="none">
+              <path d={`M${margin.left},${y(read.y)}H${x(read.x)}V${margin.top + plotHeight}`} fill="none" stroke="var(--muted)" strokeWidth={1} strokeDasharray="2 3" />
+              <circle cx={x(read.x)} cy={y(read.y)} r={5.5} fill={PALETTE[0]} stroke="var(--panel)" strokeWidth={2} />
+            </g>
+          ) : null}
           <rect
             x={margin.left}
             y={margin.top}
@@ -282,24 +293,11 @@ function ScatterPlot({
             fill="transparent"
             onPointerMove={onMove}
             onPointerDown={onMove}
-            onPointerLeave={() => setHover(null)}
+            onPointerLeave={marks.leave}
           />
         </svg>
       ) : null}
-      {read && width > 0 ? (
-        <div
-          className="pointer-events-none absolute z-10 rounded border border-[var(--border-strong)] bg-[var(--panel)] px-2.5 py-1.5 text-xs shadow-md"
-          style={x(read.x) > width * 0.55 ? { right: width - x(read.x) + 10, top: Math.max(0, y(read.y) - 20) } : { left: x(read.x) + 10, top: Math.max(0, y(read.y) - 20) }}
-        >
-          <p className="font-semibold text-[var(--ink)]">{formatDay(read.day, locale, frequency)}</p>
-          <p className="tabular-nums text-[var(--muted-strong)]">
-            x {formatNumber(read.x, locale)}
-            {xSuffix} · y {formatNumber(read.y, locale)}
-            {ySuffix}
-          </p>
-        </div>
-      ) : null}
-    </div>
+    </MarkFrame>
   );
 }
 
@@ -393,9 +391,10 @@ export function ScatterBody({ widget, context, table = false }: { widget: Widget
         fit={fit}
         frequency={frequency}
         locale={locale}
-        xSuffix={first.unit.suffix}
-        ySuffix={second.unit.suffix}
+        first={first}
+        second={second}
         label={`${first.label} / ${second.label}. ${pairs.length} ${t.periods[frequency]}.`}
+        hint={t.chart.keys}
       />
       <p className="truncate text-right text-[11px] text-[var(--muted)]" title={`${first.label} (${first.unit.label})`}>
         {first.label} · {first.unit.label} →
@@ -420,19 +419,36 @@ const ROLLING: Record<Frequency, number> = { D: 60, M: 24, Q: 12, S: 8, A: 6 };
 function LagBars({ profile, chosen, frequency, context }: { profile: LagPoint[]; chosen: number; frequency: Frequency; context: PanelContext }) {
   const { t, locale } = context;
   const [ref, width] = useWidth<HTMLDivElement>();
-  const [hover, setHover] = useState<number | null>(null);
-  const height = 120;
+  const marks = useMarks(profile.length);
+  const hover = marks.index;
+  const asked = 120;
+  const height = useChartHeight(asked);
   const margin = { left: 30, right: 6, top: 6, bottom: 18 };
   const plotWidth = Math.max(10, width - margin.left - margin.right);
   const plotHeight = height - margin.top - margin.bottom;
   const slot = plotWidth / Math.max(1, profile.length);
   const y = (value: number) => margin.top + ((1 - value) / 2) * plotHeight;
-  const read = hover != null ? profile[hover] : profile.find((point) => point.lag === chosen);
+  const read = profile.find((point) => point.lag === chosen);
+  const pointed = hover != null ? profile[hover] : undefined;
+  const lagName = (lag: number) => (lag === 0 ? t.analysis.lagNone : `${t.analysis.lag} ${lag > 0 ? "+" : "−"}${Math.abs(lag)}`);
+  const reading: MarkReading | null =
+    pointed && hover != null && width > 0
+      ? {
+          x: margin.left + slot * (hover + 0.5),
+          y: y(pointed.r ?? 0),
+          title: lagName(pointed.lag).replace(/^./, (letter) => letter.toUpperCase()),
+          rows: [
+            { key: "r", label: t.analysis.r, value: pointed.r == null ? "—" : signed(pointed.r, locale) },
+            { key: "n", label: t.analysis.n, value: `${pointed.n} ${t.periods[frequency]}` },
+          ],
+          note: pointed.r == null ? undefined : t.analysis.strength(pointed.r),
+        }
+      : null;
   return (
     <div>
-      <div ref={ref} className="w-full" style={{ height }}>
+      <MarkFrame ref={ref} marks={marks} reading={reading} label={t.analysis.lagProfile} hint={t.chart.keys} width={width} height={height} asked={asked}>
         {width > 0 ? (
-          <svg width={width} height={height} role="img" aria-label={t.analysis.lagProfile} className="block select-none">
+          <svg width={width} height={height} aria-hidden="true" className="block select-none">
             {[-1, 0, 1].map((tick) => (
               <g key={tick}>
                 <line x1={margin.left} x2={margin.left + plotWidth} y1={y(tick)} y2={y(tick)} stroke={tick === 0 ? "var(--border-strong)" : "var(--border)"} />
@@ -469,16 +485,16 @@ function LagBars({ profile, chosen, frequency, context }: { profile: LagPoint[];
                     width={slot}
                     height={plotHeight}
                     fill="transparent"
-                    onPointerEnter={() => setHover(position)}
-                    onPointerDown={() => setHover(position)}
-                    onPointerLeave={() => setHover(null)}
+                    onPointerEnter={() => marks.point(position)}
+                    onPointerDown={() => marks.point(position)}
+                    onPointerLeave={marks.leave}
                   />
                 </g>
               );
             })}
           </svg>
         ) : null}
-      </div>
+      </MarkFrame>
       <p className="text-[11px] tabular-nums text-[var(--muted-strong)]">
         {read
           ? `${t.analysis.lag} ${read.lag > 0 ? "+" : ""}${read.lag}: r = ${read.r == null ? "—" : signed(read.r, locale)} · ${read.n} ${t.periods[frequency]}`
@@ -487,6 +503,30 @@ function LagBars({ profile, chosen, frequency, context }: { profile: LagPoint[];
       <p className="text-[11px] text-[var(--muted)]">{t.analysis.lagAxis(t.periods[frequency])}</p>
     </div>
   );
+}
+
+/** The cell being read, in a table of coloured cells. */
+const CELL_READ = "outline outline-2 -outline-offset-1 outline-[var(--ink)]";
+
+/** Where an arrow goes from one cell of a grid that has holes: the next one with a value that way, or the same cell. `cells` are in reading order. */
+function stepInGrid(cells: Array<{ row: number; column: number }>, index: number, key: string): number {
+  const from = cells[index];
+  if (!from) return index;
+  const ahead = (cell: { row: number; column: number }) => {
+    if (key === "ArrowRight") return cell.row === from.row ? cell.column - from.column : 0;
+    if (key === "ArrowLeft") return cell.row === from.row ? from.column - cell.column : 0;
+    if (key === "ArrowDown") return cell.column === from.column ? cell.row - from.row : 0;
+    return cell.column === from.column ? from.row - cell.row : 0;
+  };
+  let best = index;
+  let distance = Number.POSITIVE_INFINITY;
+  cells.forEach((cell, position) => {
+    const steps = ahead(cell);
+    if (steps <= 0 || steps >= distance) return;
+    distance = steps;
+    best = position;
+  });
+  return best;
 }
 
 /** Blue for series that move together, orange for series that move apart, a neutral grey where they do neither. */
@@ -499,7 +539,39 @@ function divergingColor(value: number, limit: number): { background: string; str
 function MatrixTable({ series, frequency, context }: { series: AlignedSeries[]; frequency: Frequency; context: PanelContext }) {
   const { t, locale } = context;
   const matrix = useMemo(() => correlationMatrix(series.map((item) => item.data)), [series]);
-  return (
+  const [ref, width] = useWidth<HTMLDivElement>();
+  const cells = useMemo(() => matrix.flatMap((row, i) => row.flatMap((cell, j) => (cell && i !== j ? [{ i, j, r: cell.r, n: cell.n }] : []))), [matrix]);
+  const marks = useMarks(cells.length, { move: (index, key) => stepInGrid(cells.map((cell) => ({ row: cell.i, column: cell.j })), index, key) });
+  const pointed = marks.index != null ? cells[marks.index] : undefined;
+  // The browser lays the table out, so where a cell is has to be asked.
+  const [spot, setSpot] = useState<{ x: number; y: number; height: number } | null>(null);
+  useLayoutEffect(() => {
+    const frame = ref.current;
+    const cell = marks.index == null ? null : frame?.querySelector(`[data-mark="${marks.index}"]`);
+    if (!frame || !cell) {
+      setSpot(null);
+      return;
+    }
+    // On a phone the table is wider than its box, and an arrow can reach a cell that is out of sight.
+    if (marks.keyed) cell.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const box = frame.getBoundingClientRect();
+    const own = cell.getBoundingClientRect();
+    setSpot({ x: own.left - box.left + own.width / 2, y: own.top - box.top + own.height / 2, height: box.height });
+  }, [ref, marks.index, marks.keyed, width]);
+  const reading: MarkReading | null =
+    pointed && spot
+      ? {
+          x: spot.x,
+          y: spot.y,
+          title: `${series[pointed.i]?.label ?? ""} × ${series[pointed.j]?.label ?? ""}`,
+          rows: [
+            { key: "r", label: t.analysis.r, value: signed(pointed.r, locale) },
+            { key: "n", label: t.analysis.n, value: `${pointed.n} ${t.periods[frequency]}` },
+          ],
+          note: t.analysis.strength(pointed.r),
+        }
+      : null;
+  const grid = (
     <div className="overflow-x-auto">
       <table className="w-full border-separate border-spacing-0.5 text-[11px]">
         <thead>
@@ -535,12 +607,18 @@ function MatrixTable({ series, frequency, context }: { series: AlignedSeries[]; 
                   );
                 }
                 const tint = divergingColor(cell.r, 1);
+                const mark = cells.findIndex((item) => item.i === i && item.j === j);
                 return (
                   <td
                     key={column.key}
-                    className={`min-w-[2.4rem] rounded-sm px-0.5 py-1.5 @md:min-w-[2.6rem] @md:px-1 text-center font-semibold tabular-nums ${tint.strong ? "text-white" : "text-[var(--ink)]"}`}
+                    data-mark={mark}
+                    className={`min-w-[2.4rem] rounded-sm px-0.5 py-1.5 @md:min-w-[2.6rem] @md:px-1 text-center font-semibold tabular-nums ${tint.strong ? "text-white" : "text-[var(--ink)]"} ${
+                      mark === marks.index ? CELL_READ : ""
+                    }`}
                     style={{ background: tint.background }}
-                    title={`${row.label} × ${column.label}: r = ${signed(cell.r, locale)}, ${cell.n} ${t.periods[frequency]}`}
+                    onPointerEnter={() => marks.point(mark)}
+                    onPointerDown={() => marks.point(mark)}
+                    onPointerLeave={marks.leave}
                   >
                     {signed(cell.r, locale)}
                   </td>
@@ -551,6 +629,11 @@ function MatrixTable({ series, frequency, context }: { series: AlignedSeries[]; 
         </tbody>
       </table>
     </div>
+  );
+  return (
+    <MarkFrame ref={ref} marks={marks} reading={reading} label={t.analysis.matrix} hint={t.chart.keys} width={width} height={spot?.height ?? 0} role="group">
+      {grid}
+    </MarkFrame>
   );
 }
 
@@ -812,10 +895,13 @@ interface PathLine {
   path: EventPath;
 }
 
-function OffsetChart({ lines, suffix, locale, label, height = 190 }: { lines: PathLine[]; suffix: string; locale: Locale; label: string; height?: number }) {
+function OffsetChart({ lines, suffix, locale, label, hint, unit, asked }: { lines: PathLine[]; suffix: string; locale: Locale; label: string; hint: string; unit: string; asked: number }) {
   const [ref, width] = useWidth<HTMLDivElement>();
-  const [hover, setHover] = useState<number | null>(null);
+  const height = useChartHeight(asked);
   const offsets = lines[0]?.path.offsets ?? [];
+  const marks = useMarks(offsets.length);
+  const at = marks.index ?? -1;
+  const hover = marks.index != null ? (offsets[marks.index] ?? null) : null;
   const margin = { left: width < 300 ? 38 : 46, right: 12, top: 12, bottom: 22 };
   const plotWidth = Math.max(10, width - margin.left - margin.right);
   const plotHeight = Math.max(10, height - margin.top - margin.bottom);
@@ -832,24 +918,36 @@ function OffsetChart({ lines, suffix, locale, label, height = 190 }: { lines: Pa
       }
     }
     if (!Number.isFinite(low)) return null;
-    const ticks = niceTicks(low, high, 4);
+    const ticks = niceTicks(low, high, height > 400 ? 6 : 4);
     return { ticks, low: ticks[0] ?? low, high: ticks[ticks.length - 1] ?? high };
-  }, [lines]);
+  }, [lines, height]);
   const x = (offset: number) => margin.left + ((offset - first) / (last - first || 1)) * plotWidth;
   const y = (value: number) => (scale ? margin.top + (1 - (value - scale.low) / (scale.high - scale.low || 1)) * plotHeight : 0);
   const step = Math.max(1, Math.ceil(offsets.length / Math.max(2, Math.floor(plotWidth / 44))));
-  const at = hover != null ? offsets.indexOf(hover) : -1;
 
   function onMove(event: React.PointerEvent<SVGRectElement>) {
     const box = event.currentTarget.getBoundingClientRect();
     const ratio = Math.max(0, Math.min(1, (event.clientX - box.left) / Math.max(1, box.width)));
-    setHover(Math.round(first + ratio * (last - first)));
+    const found = offsets.indexOf(Math.round(first + ratio * (last - first)));
+    marks.point(found < 0 ? null : found);
   }
+  const reading: MarkReading | null =
+    hover != null && scale && width > 0
+      ? {
+          x: x(hover),
+          y: margin.top,
+          title: `${hover > 0 ? "+" : hover < 0 ? "−" : ""}${Math.abs(hover)} ${unit}`,
+          rows: lines.map((line) => {
+            const value = line.path.values[at];
+            return { key: line.key, label: lines.length > 1 ? line.label : undefined, value: value == null ? "—" : `${formatNumber(value, locale)}${suffix}`, color: line.color };
+          }),
+        }
+      : null;
 
   return (
-    <div ref={ref} className="relative w-full" style={{ height }}>
+    <MarkFrame ref={ref} marks={marks} reading={reading} label={label} hint={hint} width={width} height={height} asked={asked}>
       {width > 0 && scale ? (
-        <svg width={width} height={height} role="img" aria-label={label} className="block select-none">
+        <svg width={width} height={height} aria-hidden="true" className="block select-none">
           {scale.ticks.map((tick) => (
             <g key={tick}>
               <line x1={margin.left} x2={margin.left + plotWidth} y1={y(tick)} y2={y(tick)} stroke={tick === 0 ? "var(--border-strong)" : "var(--border)"} />
@@ -898,30 +996,11 @@ function OffsetChart({ lines, suffix, locale, label, height = 190 }: { lines: Pa
             fill="transparent"
             onPointerMove={onMove}
             onPointerDown={onMove}
-            onPointerLeave={() => setHover(null)}
+            onPointerLeave={marks.leave}
           />
         </svg>
       ) : null}
-      {at >= 0 && hover != null && width > 0 ? (
-        <div
-          className="pointer-events-none absolute z-10 min-w-[8rem] max-w-[min(16rem,80%)] rounded border border-[var(--border-strong)] bg-[var(--panel)] px-2.5 py-2 text-xs shadow-md"
-          style={x(hover) > width * 0.55 ? { right: width - x(hover) + 10, top: margin.top } : { left: x(hover) + 10, top: margin.top }}
-        >
-          <p className="font-semibold tabular-nums text-[var(--ink)]">{hover > 0 ? `+${hover}` : hover}</p>
-          <ul className="mt-1 space-y-0.5">
-            {lines.map((line) => (
-              <li key={line.key} className="flex items-baseline gap-1.5 text-[var(--muted-strong)]">
-                <span className="inline-block h-2 w-2 shrink-0 translate-y-[1px] rounded-full" style={{ background: line.color }} />
-                {lines.length > 1 ? <span className="min-w-0 flex-1 truncate">{line.label}</span> : null}
-                <span className="ml-auto font-semibold tabular-nums text-[var(--ink)]">
-                  {line.path.values[at] == null ? "—" : `${formatNumber(line.path.values[at] ?? 0, locale)}${suffix}`}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-    </div>
+    </MarkFrame>
   );
 }
 
@@ -1055,7 +1134,9 @@ export function EventBody({ widget, context, table = false }: { widget: WidgetSp
                 lines={panel.lines}
                 suffix={panel.suffix}
                 locale={locale}
-                height={panels.length > 1 ? 140 : widget.span === 1 ? 150 : 200}
+                asked={panels.length > 1 ? 140 : widget.span === 1 ? 150 : 200}
+                unit={unit}
+                hint={t.chart.keys}
                 label={`${panel.lines.map((line) => line.label).join(", ")}. ${t.event.axis(unit)}.`}
               />
             </div>
@@ -1101,10 +1182,12 @@ function heatColor(value: number, min: number, max: number): { background: strin
   return { background: `color-mix(in srgb, ${PALETTE[0]} ${Math.round(10 + share * 78)}%, var(--panel))`, strong: share > 0.62 };
 }
 
+/** The sizes of the heat map at its usual height, in pixels: the names of the periods, a year and the space between cells. */
+const HEAT = { names: 34, header: 16, row: 24, gap: 1 };
+
 export function HeatmapBody({ widget, context }: { widget: WidgetSpec; context: PanelContext }) {
   const { index, t, locale, today, range } = context;
   const [ref, width] = useWidth<HTMLDivElement>();
-  const [hover, setHover] = useState<string>("");
   const built = useMemo(() => {
     const [item] = columnsOf(widget, { index, t, today });
     if (!item) return null;
@@ -1113,57 +1196,86 @@ export function HeatmapBody({ widget, context }: { widget: WidgetSpec; context: 
     return { item, frequency, grid: seasonGrid(data), label: refTitle(index, item.ref), ids: seriesRefIds(item.ref) };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [index, t, today, widget.series, widget.transform, range.from, range.to]);
+  // The cells with a value, year by year. The arrows go from one to the next.
+  const cells = useMemo(
+    () => (built?.grid?.cells ?? []).flatMap((values, row) => values.flatMap((value, column) => (value == null ? [] : [{ row, column, value }]))),
+    [built],
+  );
+  const marks = useMarks(cells.length, { move: (position, key) => stepInGrid(cells, position, key) });
+  const rows = built?.grid?.years.length ?? 0;
+  const asked = HEAT.header + rows * (HEAT.row + HEAT.gap);
+  const height = useChartHeight(asked);
 
   if (!built) return <Note>{t.noneSelected}</Note>;
   const { grid, item, frequency } = built;
   if (!grid) return <Note>{frequency === "A" ? t.heat.needsPeriods : t.noData}</Note>;
   if (grid.columns < 2) return <Note>{t.heat.needsPeriods}</Note>;
-  const cell = (width - 34) / grid.columns;
+  const cell = (width - HEAT.names) / grid.columns;
+  const tallRow = (height - HEAT.header) / rows;
   const numbers = cell >= 30;
   const names =
     grid.columns === 12
       ? PERIOD_NAMES[locale]
       : Array.from({ length: grid.columns }, (_, position) => `${grid.columns === 4 ? (locale === "es" ? "T" : "Q") : "S"}${position + 1}`);
-  const describe = (year: number, column: number, value: number) =>
-    `${formatDay(bucketDay(year * grid.columns + column, frequency), locale, frequency)}: ${formatNumber(value, locale)}${item.unit.suffix}`;
+  const pointed = marks.index != null ? cells[marks.index] : undefined;
+  const reading: MarkReading | null =
+    pointed && width > 0
+      ? {
+          x: HEAT.names + cell * (pointed.column + 0.5),
+          y: HEAT.header + tallRow * (pointed.row + 0.5),
+          title: formatDay(bucketDay((grid.years[pointed.row] ?? 0) * grid.columns + pointed.column, frequency), locale, frequency),
+          rows: [
+            { key: "value", label: built.label, value: `${formatNumber(pointed.value, locale)}${item.unit.suffix}`, color: heatColor(pointed.value, grid.min, grid.max).background },
+          ],
+        }
+      : null;
   const low = heatColor(grid.min, grid.min, grid.max);
   const high = heatColor(grid.max, grid.min, grid.max);
   return (
     <div>
       <p className="truncate text-[11px] text-[var(--muted)]">{item.unit.label}</p>
-      <div ref={ref} className="grid gap-px text-[10px]" style={{ gridTemplateColumns: `2rem repeat(${grid.columns}, minmax(0, 1fr))` }} role="table" aria-label={built.label}>
-        <span />
-        {names.map((name, position) => (
-          <span key={position} className="pb-0.5 text-center text-[var(--muted)]">
-            {name}
-          </span>
-        ))}
-        {grid.years.map((year, row) => (
-          <div key={year} className="contents" role="row">
-            <span className="self-center pr-1 text-right tabular-nums text-[var(--muted)]" role="rowheader">
-              {year}
+      <MarkFrame ref={ref} marks={marks} reading={reading} label={built.label} hint={t.chart.keys} width={width} height={height} asked={asked} role="group">
+        <div
+          className={`grid h-full gap-px ${tallRow > 34 && cell > 44 ? "text-xs" : "text-[10px]"}`}
+          style={{ gridTemplateColumns: `2rem repeat(${grid.columns}, minmax(0, 1fr))`, gridTemplateRows: `${HEAT.header - HEAT.gap}px repeat(${rows}, minmax(0, 1fr))` }}
+          role="table"
+          aria-label={built.label}
+        >
+          <span />
+          {names.map((name, position) => (
+            <span key={position} className={`text-center text-[10px] leading-none ${pointed?.column === position ? "font-semibold text-[var(--ink)]" : "text-[var(--muted)]"}`}>
+              {name}
             </span>
-            {(grid.cells[row] ?? []).map((value, column) => {
-              if (value == null) return <span key={column} className="h-6 rounded-[2px] bg-[var(--panel-strong)]" role="cell" />;
-              const tint = heatColor(value, grid.min, grid.max);
-              const text = describe(year, column, value);
-              return (
-                <span
-                  key={column}
-                  role="cell"
-                  title={text}
-                  onPointerEnter={() => setHover(text)}
-                  onPointerDown={() => setHover(text)}
-                  className={`grid h-6 place-items-center overflow-hidden rounded-[2px] tabular-nums ${tint.strong ? "text-white" : "text-[var(--ink)]"}`}
-                  style={{ background: tint.background }}
-                >
-                  {numbers ? formatCompact(value, locale) : ""}
-                </span>
-              );
-            })}
-          </div>
-        ))}
-      </div>
+          ))}
+          {grid.years.map((year, row) => (
+            <div key={year} className="contents" role="row">
+              <span className={`self-center pr-1 text-right text-[10px] tabular-nums ${pointed?.row === row ? "font-semibold text-[var(--ink)]" : "text-[var(--muted)]"}`} role="rowheader">
+                {year}
+              </span>
+              {(grid.cells[row] ?? []).map((value, column) => {
+                if (value == null) return <span key={column} className="rounded-[2px] bg-[var(--panel-strong)]" role="cell" />;
+                const tint = heatColor(value, grid.min, grid.max);
+                const point = () => marks.point(cells.findIndex((entry) => entry.row === row && entry.column === column));
+                return (
+                  <span
+                    key={column}
+                    role="cell"
+                    onPointerEnter={point}
+                    onPointerDown={point}
+                    onPointerLeave={marks.leave}
+                    className={`grid place-items-center overflow-hidden rounded-[2px] leading-none tabular-nums ${tint.strong ? "text-white" : "text-[var(--ink)]"} ${
+                      pointed?.row === row && pointed.column === column ? CELL_READ : ""
+                    }`}
+                    style={{ background: tint.background }}
+                  >
+                    {numbers ? formatCompact(value, locale) : ""}
+                  </span>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      </MarkFrame>
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--muted-strong)]">
         <span className="flex items-center gap-1.5 tabular-nums">
           {formatNumber(grid.min, locale)}
@@ -1172,7 +1284,6 @@ export function HeatmapBody({ widget, context }: { widget: WidgetSpec; context: 
           {formatNumber(grid.max, locale)}
           {item.unit.suffix}
         </span>
-        <span className="min-w-0 flex-1 truncate text-right tabular-nums text-[var(--ink)]">{hover}</span>
       </div>
       <Sources ids={built.ids} context={context} notes={item.frequency === "D" ? [t.event.monthlyRead] : []} />
     </div>

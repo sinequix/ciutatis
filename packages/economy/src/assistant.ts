@@ -1,7 +1,13 @@
 import { DEFINITIONS, MERVAL_SPLICE_SOURCE_ID, PANEL_INDEX_SOURCE_ID, SOURCES, isRestrictedSeries, isUnofficialSeries } from "./catalog.js";
 import {
+  BAND_LEVELS,
+  BAND_WINDOW,
   MAX_ANCHORS,
+  MAX_COMPARE_POINTS,
+  MAX_FORECAST,
   MAX_LAG,
+  MAX_LAYERS,
+  MAX_NOTE_CHARS,
   MAX_PROJECTION,
   MAX_REGRESSORS,
   MAX_WIDGET_SERIES,
@@ -9,25 +15,34 @@ import {
   MAX_WINDOW,
   PRESET_IDS,
   SERIES,
+  WIDGET_PERIODS,
   applyActions,
+  comparePoints,
   presetWidgets,
   seriesRefIds,
   seriesRefKey,
+  widgetRange,
+  type BandsSpec,
+  type ChartLayer,
   type DashboardAction,
   type DashboardState,
   type AuctionView,
   type FlowId,
+  type ForecastMethod,
+  type ForecastSpec,
+  type LineStyle,
   type Mark,
   type PresetId,
   type SeriesRef,
   type Transform,
   type WidgetDraft,
   type WidgetKind,
+  type WidgetPeriod,
   type WidgetSpan,
   type WidgetSpec,
 } from "./dashboard.js";
 import { coarsest } from "./analysis.js";
-import { AUCTION_RESULTS_FROM } from "./auction-results.js";
+import { defaultPairForm, pairOf, pairRef } from "./bands.js";import { AUCTION_RESULTS_FROM } from "./auction-results.js";
 import { AUCTION_COVERAGE_FROM } from "./auctions.js";
 import { BOND_TERMS, BOND_YIELD_SOURCE_ID } from "./bonds.js";
 import { carriesNothing, operationsSaid, readComposition, saysOnlyOperations, type ComposeName, type Composition } from "./compose.js";
@@ -39,14 +54,17 @@ import { TERMS } from "./milestones.js";
 import { dayNumber, isoDay, type SeriesIndex } from "./pack.js";
 import { matchSeriesNames, matchSibling, namingWordCount, narrowsTitle, normalizeText, type NameChoice } from "./series-names.js";
 import { combineColumns, combineLag, sliceColumn, valueAt, type Column } from "./transform.js";
-import { MAX_GUIDE_CHARS, type Citation, type Frequency, type SeriesMeta } from "./types.js";
+import { DEFINITION_GROUPS, MAX_GUIDE_CHARS, type Citation, type DefinitionGroup, type Frequency, type SeriesMeta } from "./types.js";
 import { EconomyInputError, addDays } from "./validate.js";
 
 /**
  * The panel's chat. It reads a message, answers in text and returns the
- * actions that change the panel. It is a fixed vocabulary matched in code: no
- * language model runs, so a message cannot make it do anything the action
- * list does not allow. What it does not recognise, it says so.
+ * actions that change the panel. The replies and the actions are always built
+ * here, by a fixed vocabulary matched in code. Two models can take part, and
+ * neither is called from this file: a decision model picks among the options
+ * of `decision.ts`, and a text model proposes a formula that `formula-writer.ts`
+ * checks. So a message cannot make the guide do anything the action list does
+ * not allow. What it does not recognise, it says so.
  */
 
 export type AssistantLocale = "es" | "en";
@@ -80,6 +98,21 @@ export interface AssistantContext {
    */
   previous?: SeriesRef[];
   /**
+   * The id of the widget the reader has selected on the panel, when there is
+   * one. A request that names no widget ("pasalo a barras", "hacelo más ancho",
+   * "¿qué muestra esto?", "sacalo", "en dólares") is about it. One that names a
+   * widget, by place, title, kind or series, is about that one instead. An id
+   * that is not on the panel counts as none. It stays in the page: nothing of
+   * it goes to the decision route.
+   */
+  focus?: string;
+  /**
+   * The widgets the requests before this one added or changed, in this same
+   * message: "hacé más ancho el último gráfico y ponele de título X" is two
+   * requests about one widget. The guide sets it; a caller leaves it out.
+   */
+  touched?: string[];
+  /**
    * The maturity schedule of the debt, when the page has loaded it. With it
    * the guide says in words what falls due in a year the request names;
    * without it the guide only adds the widget.
@@ -99,6 +132,13 @@ export interface AssistantReply {
    * decision at hand for an order to remove or edit and for several requests in one message.
    */
   read?: "model" | "words";
+  /**
+   * The reply is final as it stands: an edit of a widget, an answer about one, a widget that holds no series, or a
+   * request for a chart the panel does not have. The page does not ask the formula writer to read it again.
+   */
+  settled?: boolean;
+  /** Where the request asked for its new widget, and the line that says it. A reply that takes this one's place puts its widget there too. */
+  placed?: { at: number; line: string };
 }
 
 interface Topic {
@@ -796,11 +836,13 @@ const PRESET_WORDS: Array<{ preset: PresetId; keys: string[] }> = [
   { preset: "fiscal", keys: ["fiscal", "fiscales"] },
   { preset: "activity", keys: ["actividad", "activity"] },
   { preset: "external", keys: ["externo", "comercio exterior", "comercio", "external", "trade"] },
-  { preset: "social", keys: ["social", "empleo", "pobreza", "salarios", "labour", "labor"] },
+  { preset: "social", keys: ["social", "empleo", "pobreza", "salarios", "jobs", "labour", "labor"] },
   { preset: "debt", keys: ["deuda", "bonos", "debt", "bonds"] },
   { preset: "markets", keys: ["mercados", "mercado", "acciones", "materias primas", "commodities", "markets", "market"] },
-  { preset: "analysis", keys: ["cruces", "analisis", "correlaciones", "analysis", "correlations"] },
+  { preset: "analysis", keys: ["cruces", "analisis", "correlaciones", "analysis", "correlations", "crosses"] },
 ];
+/** The view of the forecasts. "Agregá al tablero un pronóstico" asks for a forecast, so the word has to be said of the view. */
+const FORECASTS_VIEW = "(?:(?:vista|view)|(?:vista|tablero|panel|view|dashboard) (?:de|of)) (?:(?:los|the) )?(?:pronosticos?|forecasts?)|forecasts? (?:view|dashboard)";
 
 const MONTHS: Record<string, number> = {
   enero: 1, ene: 1, january: 1, jan: 1,
@@ -871,6 +913,13 @@ function findDates(text: string, today: string): DateHit[] {
   }
   for (const match of text.matchAll(new RegExp(`(?<![a-z0-9])(\\d{1,2}) (?:de )?(${monthNames}) (?:de |del )?(\\d{4})(?![0-9])`, "g"))) {
     const [day, month, year] = [Number(match[1]), MONTHS[match[2] ?? ""] ?? 0, Number(match[3])];
+    if (!validDay(year, month, day)) continue;
+    const iso = `${year}-${pad(month)}-${pad(day)}`;
+    add(match.index, match[0].length, iso, iso);
+  }
+  // "April 14, 2025", as it is said in English.
+  for (const match of text.matchAll(new RegExp(`(?<![a-z0-9])(${monthNames}) (\\d{1,2})(?:st|nd|rd|th)?,? (\\d{4})(?![0-9])`, "g"))) {
+    const [month, day, year] = [MONTHS[match[1] ?? ""] ?? 0, Number(match[2]), Number(match[3])];
     if (!validDay(year, month, day)) continue;
     const iso = `${year}-${pad(month)}-${pad(day)}`;
     add(match.index, match[0].length, iso, iso);
@@ -1079,6 +1128,22 @@ const FOLLOW_UP_ONLY = new RegExp(
 const GROWTH_READING =/(?<![a-z0-9])crecimiento(?= (?:interanual|mensual|trimestral|anual)(?![a-z]))|(?<=(?:year[ -]over[ -]year|year on year|yoy|annual|monthly|quarterly) )growth(?![a-z])/;
 const METAL_PLATA =/(?:^| )(?:oro|metal\w*|onzas?|commodit\w+|materias primas|cobre|silver|precio de la plata|cotizacion de la plata|plata en dolares)(?![a-z])/;
 
+/** Tickers that are also ordinary words ("come", "loma", "cres") or the name of the exchange: they need more than the ticker to be named. */
+const ORDINARY_TICKERS = new Set(["come", "loma", "cres", "byma"]);
+/** The securities a message names by their ticker and TOPICS does not list: "GD29", "AL41", "TXAR". */
+function tickerHits(text: string, index: SeriesIndex, taken: TopicHit[]): TopicHit[] {
+  const found: TopicHit[] = [];
+  for (const match of text.matchAll(/(?<![a-z0-9.])[a-z]{2,5}\d{0,2}d?(?![a-z0-9])/g)) {
+    const ticker = match[0];
+    const span = { index: match.index, end: match.index + ticker.length };
+    const id = `d912.${ticker}`;
+    if (ORDINARY_TICKERS.has(ticker) || !index.has(id)) continue;
+    if (taken.some((hit) => hit.index < span.end && hit.end > span.index)) continue;
+    found.push({ ...span, topic: { keys: [], refs: [ref(id)] } });
+  }
+  return found;
+}
+
 function findNames(text: string, index: SeriesIndex): { hits: TopicHit[]; choices: NameChoice[] } {
   // A name with private series means them where this panel has them, and its public series everywhere else.
   const held = (item: SeriesRef) => seriesRefIds(item).every((id) => index.has(id));
@@ -1093,9 +1158,11 @@ function findNames(text: string, index: SeriesIndex): { hits: TopicHit[]; choice
       preferred.add(key);
       return true;
     });
+  hits.push(...tickerHits(text, index, hits));
   // "Media móvil de 3 meses de la inflación": the months are the window's. Left in, "meses" and "inflación" are two words of
   // the title "Inflación esperada a 12 meses". The length is blanked for the titles only, and the positions stay as they were.
   let titled = text.replace(WINDOW_SAID, (match: string, lead: string, length: string) => `${lead}${" ".repeat(length.length)}${match.slice(lead.length + length.length)}`);
+  if (has(text, FORECAST_WORDS)) titled = titled.replace(HORIZON, (match) => " ".repeat(match.length));
   // "PIB: crecimiento interanual": next to a series, the growth is how that series changed. It is not the growth of the
   // GDP that the IMF publishes, nor two words of that title. With no other series named, it is still that one.
   const growth = GROWTH_READING.exec(text);
@@ -1282,12 +1349,39 @@ function fuzzySeries(text: string, index: SeriesIndex): SeriesRef[] {
 
 // ── Text ───────────────────────────────────────────────────────────────────
 
+/** Said when no model answered about the message. With one that did, `assist` puts `withModel` in its place. */
+const WORDS_ONLY: Record<AssistantLocale, string> = {
+  es: "Este mensaje lo leí con un vocabulario fijo, sin un modelo.",
+  en: "This message was read with a fixed vocabulary, without a model.",
+};
+
+/** Said wherever a band is drawn or explained: what it measures, and what it is not. */
+const BANDS_ARE: Record<AssistantLocale, string> = {
+  es: "Una banda mide dispersión: no es una señal de compra ni de venta.",
+  en: "A band measures dispersion: it is not a signal to buy or sell.",
+};
+
+/** Said wherever a forecast is drawn or explained. The reply states no figure of it: the card computes it and says how good it was. */
+const FORECAST_IS: Record<AssistantLocale, string> = {
+  es: "Lo calcula Ciutatis: no es un dato publicado. La tarjeta dice qué método usó y cómo le fue contra el pasado.",
+  en: "It is calculated by Ciutatis and is not published data. The card says which method it used and how it did against the past.",
+};
+
 const T = {
   es: {
     empty: "Escribí qué querés ver.",
     range: (from: string, to: string) => `Puse la línea temporal entre ${from} y ${to}.`,
-    compare: (a: string, b: string) => `Marqué ${a} (A) y ${b} (B) para comparar. Cada widget muestra el dato publicado en cada fecha, o el último anterior.`,
+    compare: (points: string) => `Marqué ${points} para comparar. Los widgets muestran el valor en esas fechas y el cambio entre ellas en vez de la serie. Cada valor es el dato publicado en la fecha, o el último anterior.`,
     compareOff: "Saqué la comparación.",
+    compareWider: (from: string, to: string) => `Amplié el rango del panel para que entren todas: ahora va del ${from} al ${to}, y queda así cuando dejes de comparar.`,
+    compareMax: (taken: string, left: string) => `Una comparación lleva hasta cuatro fechas. Tomé las primeras cuatro que nombraste (${taken}) y dejé afuera ${left}.`,
+    compareNone: "No hay una comparación en el panel, así que no cambié nada. Para empezar una, pedí «compará diciembre 2023 con hoy».",
+    compareFull: (points: string) => `La comparación ya tiene cuatro fechas, que es el máximo: ${points}. No cambié nada: sacá una o cambiala por otra.`,
+    compareThere: (date: string, points: string) => `${date} ya está en la comparación: ${points}.`,
+    compareNotThere: (date: string, points: string) => `${date} no está en la comparación, así que no cambié nada. Las fechas son ${points}.`,
+    compareNoPoint: (letter: string, points: string) => `La comparación no tiene un punto ${letter}. Las fechas son ${points}.`,
+    compareLast: "Hacen falta dos fechas para comparar y quedaba una sola, así que saqué la comparación.",
+    compareWhich: "¿De qué serie? Nombrala o seleccioná un widget que la dibuje.",
     preset: (name: string) => `Cargué la vista ${name}. Reemplaza los widgets que había.`,
     cleared: "Vacié el panel.",
     added: (titles: string[]) => `Agregué ${titles.length === 1 ? "un widget" : `${titles.length} widgets`}: ${titles.join("; ")}.`,
@@ -1369,7 +1463,8 @@ const T = {
     neighbours: "Lo que sí tiene número en ese grupo:",
     debtPointers:
       "De deuda sí hay: las licitaciones del Tesoro desde 2021, el endeudamiento y las amortizaciones del Tesoro, la deuda externa, y los precios de AL30 y GD30. Pedí «cargá la vista deuda» o «mostrame las licitaciones del Tesoro».",
-    valueAt: (title: string, value: string, unit: string, period: string) => `${title}: ${value} ${unit} al ${period}.`,
+    valueAt: (title: string, value: string, period: string) => `${title}: ${value} al ${period}.`,
+    points: "puntos",
     change: (title: string, a: string, b: string, from: string, to: string, delta: string, pct: string) =>
       `${title}: ${a} al ${from} y ${b} al ${to}. Diferencia ${delta}${pct ? ` (${pct})` : ""}.`,
     noData: (title: string) => `${title}: no hay observaciones en esa fecha.`,
@@ -1414,15 +1509,141 @@ const T = {
       detrended: (title: string, rate: boolean) => `${title}: ${rate ? "diferencia con" : "desvío % respecto de"} su tendencia de toda la serie`,
       residual: (explained: string, explaining: string) => `${explained} sin lo que explican ${explaining}`,
     },
-    notUnderstood: "No entendí ese pedido. No uso un modelo de lenguaje: reconozco un vocabulario fijo. Probá con alguno de estos.",
-    wordsOnly: "No uso un modelo de lenguaje: reconozco un vocabulario fijo.",
-    withModel: "Un modelo de decisión lee el pedido y elige entre lo que el panel ya tiene: no escribe texto ni números.",
+    kindNames: {
+      chart: "gráfico", stat: "número", table: "tabla", scatter: "dispersión", correlation: "correlación", regression: "regresión", event: "antes y después", heatmap: "mapa de calor",
+      sankey: "rutas del dinero", auctions: "licitaciones del Tesoro", maturities: "perfil de vencimientos", bridge: "puente de reservas", flows: "compras frente al stock",
+      definitions: "definiciones", simulation: "simulación", sources: "fuentes",
+    } as Record<WidgetKind, string>,
+    groups: {
+      reserves: "reservas", fx: "dólar y tipo de cambio", prices: "precios", money: "dinero y tasas", fiscal: "cuentas fiscales", debt: "deuda", activity: "actividad",
+      external: "sector externo", social: "empleo e ingresos", markets: "mercados",
+    } as Record<DefinitionGroup, string>,
+    unusedWords: (words: string) => `No usé: ${words}. Si cambia lo que pedías, decilo de otra manera.`,
+    nameShort: (names: string, more: number) => `${names} y ${more} series más`,
+    editTitle: (title: string) => `título «${title}»`,
+    editNoTitle: "sin título propio",
+    editNoProjection: "sin la recta extendida",
+    editSeriesIn: (names: string) => `sumé ${names}`,
+    editSeriesOut: (names: string) => `saqué ${names}`,
+    editLag: (periods: number) => (periods === 0 ? "sin desfase" : `desfase de ${periods} ${Math.abs(periods) === 1 ? "período" : "períodos"}`),
+    editWindow: (before: number, after: number) => `ventana de ${before} períodos antes y ${after} después`,
+    editAnchors: (names: string) => `alrededor de ${names}`,
+    editProjection: (periods: number, name: string) => `recta de tendencia extendida ${periods} ${name}, que no es un pronóstico`,
+    editKind: (name: string) => `ahora es ${name}`,
+    editDollars: (rate: string) => `en dólares, dividido por ${rate}`,
+    editReal: "en términos reales, dividido por el IPC",
+    editRemoved: (names: string[]) => `Saqué ${names.length === 1 ? "este widget" : `${names.length} widgets`}: ${names.join("; ")}.`,
+    editChanged: (name: string, changes: string[]) => `Cambié ${name}: ${changes.join("; ")}.`,
+    editUseless: (name: string, kind: string, partly: boolean) => `${partly ? "Lo demás que pediste" : "Ese cambio"} no se aplica a ${name} (${kind}): ya está así, o ese tipo de widget no lo admite.`,
+    editDuplicated: (name: string) => `Dupliqué ${name}.`,
+    editMoved: (name: string, place: number, count: number) => `Moví ${name} al lugar ${place} de ${count}.`,
+    editMovedBy: (name: string, before: boolean, anchor: string) => `Moví ${name} ${before ? "antes" : "después"} de ${anchor}.`,
+    editInPlace: (name: string) => `${name} ya está en ese lugar.`,
+    placedAt: (place: number, count: number) => (place === 1 ? "En el primer lugar del panel." : `En el lugar ${place} de ${count} del panel.`),
+    placedBy: (before: boolean, anchor: string) => `En el panel, justo ${before ? "antes" : "después"} de ${anchor}.`,
+    compareByDates: "Una comparación de fechas se pide con las fechas: «compará diciembre 2023 con hoy».",
+    editPlace: (place: number, name: string) => `${place}. ${name}`,
+    editWhich: (names: string[], more: number) => `No cambié nada: decime cuál. ${names.join("; ")}${more > 0 ? `; y ${more} más` : ""}. Podés nombrarlo por su título, por una serie que dibuja o por su lugar («el último», «el widget 3»).`,
+    editNoPlace: (count: number) => `No hay un widget en ese lugar: el panel tiene ${count}. No cambié nada.`,
+    editNotThere: "No encontré ese widget en el panel, así que no cambié nada.",
+    editNoAnchor: (words: string) => `No encontré en el panel el widget «${words}» para ponerlo al lado, así que no moví nada.`,
+    aboutWidget: (name: string, what: string) => `${name}: ${/^l[ao]s /.test(what) ? "son" : "es"} ${what}.`,
+    aboutReading: (transform: string) => `Las series se leen en ${transform}.`,
+    aboutProjection: (periods: number) => `La recta de tendencia sigue ${periods} períodos después del último dato: no es un pronóstico.`,
+    aboutLag: (periods: number) => `Tiene un desfase de ${periods} períodos.`,
+    aboutAnchors: (names: string) => `Se lee alrededor de ${names}.`,
+    aboutAccount: "Es una cuenta del panel sobre series publicadas, no un dato oficial.",
+    aboutUnit: (unit: string) => `Unidad: ${unit}.`,
+    aboutNoUnit: "la de la cuenta, sin unidad publicada",
+    aboutSource: (names: string) => `Fuente: ${names}.`,
+    aboutOften: (names: string) => `Frecuencia: ${names}.`,
+    aboutValue: (value: string, date: string) => `Último valor: ${value} (${date}).`,
+    aboutMore: (count: number) => `Dibuja ${count} series más.`,
+    bridgeAdded: "Agregué el puente de reservas: de las reservas brutas a lo que queda, restando cada pasivo línea por línea. Lo que queda es una cuenta sobre series publicadas, no un dato oficial.",
+    flowsAdded: "Agregué las compras frente al stock: cuánto compró el Banco Central en el rango elegido y cuánto cambiaron las reservas.",
+    sourcesAdded: "Agregué la lista de fuentes, cada una con su licencia.",
+    definitionsAdded: (group: string) => `Agregué las definiciones de ${group}, cada una con su fórmula y su número.`,
+    definitionsAsk: (group: string) => `Agregá las definiciones de ${group}`,
+    definitionsNone: (group: string, groups: string) => `No hay definiciones cargadas de ${group}. Hay de: ${groups}.`,
+    definitionsWhich: (groups: string) => `¿Las definiciones de qué tema? Hay de: ${groups}.`,
+    simulationNeeds: "Para simular necesito los números. Hay tres simulaciones: qué reservas habría sin compras desde una fecha, el tipo de cambio con otro año base, y un salto del dólar sobre un stock de deuda en pesos. Es contabilidad sobre series publicadas, no un modelo causal.",
+    simulationExamples: ["Compras en cero desde 2024-01-01", "Tipo de cambio real con año base 2015", "Shock de 20% sobre un stock de 1000 a 1400"],
+    formMissing: (name: string) => `Pediste ${name}: el panel todavía no tiene eso.`,
+    formInstead: (what: string) => `En su lugar dibujé ${what}.`,
+    formNothing: "No dibujé nada: ningún widget del panel muestra lo mismo.",
+    formOf: (form: string, titles: string) => `${form} de ${titles}`,
+    formAlready: (what: string) => `Lo más parecido ya está en el panel: ${what}. Para sumar otro igual, pedí "agregá".`,
+    formReading: (transform: string) => `, en ${transform}`,
+    formProjection: (periods: number) => `, con la recta de tendencia extendida ${periods} períodos`,
+    // Both are written with no verb, so they read the same in a reply that says what would have been drawn.
+    bandsDrawn: (what: string, series: string | null) => `Con ${what}${series ? `, alrededor de la primera serie (${series})` : ""}. ${BANDS_ARE.es}`,
+    bandsAre: BANDS_ARE.es,
+    bandsWhat: (rolling: boolean, levels: string, window: number) =>
+      rolling ? `la media y bandas móviles de ${levels}, sobre las ${window} observaciones anteriores a cada punto` : `la media y bandas estáticas de ${levels}: una sola media y un solo desvío para todo el rango`,
+    bandsAnd: " y ",
+    bandsAbout: (what: string) => `Lleva ${what}. ${BANDS_ARE.es}`,
+    bandsOff: "sin bandas",
+    bandsSpread: (a: string, b: string) => `El spread es cuánto está ${a} por encima de ${b}, en porcentaje.`,
+    bandsWindow: (asked: string, used: number, min: number, max: number) => `Pediste una ventana de ${asked}: va entre ${min} y ${max} observaciones, así que quedó en ${used}.`,
+    bandsLevels: (asked: string) => `Las bandas van a 1, 2 o 3 desvíos: ${asked} no está entre esas opciones.`,
+    bandsStacked: "No dibujé las bandas: no van sobre barras apiladas, donde la primera serie es una parte del total.",
+    bandsNoChart: (kind: string) => `No dibujé las bandas: van sobre un gráfico de líneas, y esto es ${kind}.`,
+    bandsWhich: "¿Alrededor de qué serie van las bandas? No dibujé nada: nombrá una serie o un cociente, por ejemplo «dólar blue con bandas de 2 desvíos».",
+    bandsExamples: ["Dólar blue con bandas de 2 desvíos", "Ratio GD30/AL30 con su media y bandas de 1 y 2 desvíos", "Riesgo país con bandas estáticas"],
+    bandsNone: "Ningún gráfico del panel tiene bandas, así que no cambié nada.",
+    // Like the bands, a forecast and what is drawn over a chart are told with no verb.
+    forecastWhat: (ahead: string, method: string | null, level: number) => `pronóstico a ${ahead}, con intervalo del ${level}%${method ? ` y el método ${method}` : ""}`,
+    forecastRoom: (what: string) => `El pronóstico es corto para el rango del panel, así que el gráfico lleva el suyo: ${what}.`,
+    forecastDrawn: (what: string, whose: string) => `Con un ${what}${whose}. ${FORECAST_IS.es}`,
+    forecastFirst: (series: string) => `, solo de la primera serie (${series})`,
+    forecastOf: (series: string) => ` (${series})`,
+    forecastIs: FORECAST_IS.es,
+    forecastAbout: (what: string) => `Lleva un ${what}. ${FORECAST_IS.es}`,
+    forecastOff: "sin pronóstico",
+    forecastLimit: (asked: string, used: string, max: number) => `Pediste ${asked}: un pronóstico llega hasta ${max} períodos, así que quedó en ${used}.`,
+    forecastLevel: (asked: string) => `Pediste un intervalo del ${asked}%: va al 80% o al 95%, así que quedó en 80%.`,
+    forecastStacked: "No dibujé el pronóstico: no va sobre barras apiladas, donde la primera serie es una parte del total.",
+    forecastNoChart: (kind: string) => `No dibujé el pronóstico: va sobre un gráfico de líneas, y esto es ${kind}.`,
+    forecastWhich: "¿El pronóstico de qué serie? No dibujé nada: nombrá una, por ejemplo «pronóstico de la inflación mensual a 12 meses».",
+    forecastExamples: ["Pronóstico de la inflación mensual a 12 meses", "Pronosticá el dólar oficial 30 ruedas", "Pronóstico de la recaudación con Holt-Winters al 95%"],
+    forecastNone: "Ese gráfico no tiene un pronóstico, así que no cambié nada. Para sumarle uno, pedí «agregale un pronóstico».",
+    methods: {
+      auto: "automático", naive: "último valor", drift: "cambio promedio", snaive: "misma época, temporada anterior", holt: "tendencia suavizada (Holt)",
+      "holt-damped": "tendencia que se frena (Holt amortiguado)", "holt-winters": "tendencia y estacionalidad (Holt-Winters)", ar: "autorregresivo (AR)",
+    } as Record<ForecastMethod, string>,
+    layerRule: (value: string, label: string | undefined, style: string) => `línea en ${value}${label ? ` («${label}»)` : ""}${style}`,
+    layerNote: (text: string, at: string) => `nota «${text}» en ${at}`,
+    layerLine: (title: string, style: string) => `línea de ${title}${style}`,
+    layerBand: (title: string) => `banda entre ${title}`,
+    layerStyles: { solid: "continua", dashed: "a rayas", dotted: "punteada" } as Record<LineStyle, string>,
+    layersOut: (names: string) => `sin ${names}`,
+    layersDrawn: (names: string) => `Con ${names}.`,
+    layersAbout: (names: string) => `Tiene marcado: ${names}.`,
+    layersFull: (max: number, left: number) => `Un gráfico lleva hasta ${max} líneas y marcas: ${left === 1 ? "quedó una" : `quedaron ${left}`} afuera. Sacá alguna para sumar otra.`,
+    layersNone: (name: string) => `${name} no tiene líneas ni notas marcadas, así que no cambié nada.`,
+    layersMissing: (name: string, names: string) => `Eso no está marcado en ${name}, así que no cambié nada. Tiene: ${names}.`,
+    layerColour: (words: string) => `No usé: «${words}». El color de la línea lo pone el tablero.`,
+    layersWhich: "¿Sobre qué gráfico va? No dibujé nada: nombrá una serie, por ejemplo «dólar blue con una línea en 1.500», o seleccioná un gráfico del panel.",
+    layersNoChart: (kind: string) => `No lo marqué: las líneas y las notas van sobre un gráfico de series, y esto es ${kind}.`,
+    noteCut: (max: number) => `La nota lleva hasta ${max} caracteres: la corté ahí.`,
+    noteOutside: (at: string) => `${at} queda fuera del rango que muestra el gráfico: la nota se ve cuando el rango la incluye.`,
+    titleDrawn: (title: string) => `Con el título «${title}».`,
+    periodNames: { "1m": "el último mes", "3m": "los últimos 3 meses", "6m": "los últimos 6 meses", "12m": "los últimos 12 meses" } as Record<(typeof WIDGET_PERIODS)[number], string>,
+    periodDates: (from: string, to: string) => `del ${from} al ${to}`,
+    periodOwn: (what: string) => `Con su propio rango: ${what}. El del panel sigue igual.`,
+    periodAbout: (what: string) => `Tiene su propio rango: ${what}.`,
+    periodSaid: (what: string) => `con su propio rango, ${what}`,
+    periodOff: "con el rango del panel",
+    ratioUnknown: (side: string) => `No encontré una serie que se llame «${side}», así que no dibujé nada: la otra parte sola no es el cociente que pediste. Probá con el nombre de la serie o con su id.`,
+    notUnderstood: `No entendí ese pedido. ${WORDS_ONLY.es} Probá con alguno de estos.`,
+    wordsOnly: WORDS_ONLY.es,
+    withModel: "Un modelo de decisión lee el pedido y elige entre lo que el panel ya tiene. Si hace falta una cuenta, un modelo de texto puede proponer una fórmula, y el guía la comprueba antes de dibujarla. Ningún modelo escribe las respuestas ni los números.",
     nearSeries: (taken: string, other: string) => `Hay dos series con ese dato. Tomé ${taken}. La otra es ${other}: si querías esa, pedila por su nombre.`,
     published: { D: "diaria", M: "mensual", Q: "trimestral", S: "semestral", A: "anual" } as Record<Frequency, string>,
     partMissed: (parts: string[]) => `No entendí ${parts.length === 1 ? "esta parte" : "estas partes"} del pedido: ${parts.map((part) => `«${part}»`).join(", ")}. Lo demás quedó hecho.`,
     notUnderstoodRead: "No encontré en ese pedido algo que pueda hacer con el panel. Muevo la línea temporal, armo widgets con las series publicadas y leo sus valores. Probá con alguno de estos.",
     notUnderstoodOffer: "No estoy seguro de qué pedís, así que no cambié nada. Puede que busques alguna de estas series.",
-    help: "Puedo cambiar el rango de fechas, comparar dos fechas, agregar, combinar, cambiar o sacar widgets, cargar una vista, y decir el valor de una serie con su fuente. También cruzar dos series (dispersión y correlación, con desfase), mostrar una serie antes y después de un hecho como la apertura del cepo, dibujar barras y líneas en un mismo gráfico, marcar los eventos de política, abrir las licitaciones del Tesoro y los grafos de rutas del dinero. Hago cuentas entre series y sobre ellas: volatilidad, z-score, correlación móvil, beta, desvío respecto de la tendencia, regresión con varias variables y la tendencia del rango extendida unos períodos, que no es un pronóstico. Si escribís una fórmula con la notación del panel, por ejemplo ma([ad.dolar.blue], 30) / [bcra.monetarias.5] - 1, la dibujo tal cual, sin interpretarla: así se puede armar cualquier cuenta con las 22 funciones. No uso un modelo de lenguaje: reconozco un vocabulario fijo.",
+    help: `Puedo cambiar el rango de fechas, comparar hasta cuatro fechas, agregar, combinar, cambiar o sacar widgets, cargar una vista, y decir el valor de una serie con su fuente. También cruzar dos series (dispersión y correlación, con desfase), mostrar una serie antes y después de un hecho como la apertura del cepo, dibujar barras y líneas en un mismo gráfico, marcar los eventos de política, abrir las licitaciones del Tesoro y los grafos de rutas del dinero. Hago cuentas entre series y sobre ellas: volatilidad, z-score, correlación móvil, beta, desvío respecto de la tendencia, regresión con varias variables y la tendencia del rango extendida unos períodos, que no es un pronóstico. Si escribís una fórmula con la notación del panel, por ejemplo ma([ad.dolar.blue], 30) / [bcra.monetarias.5] - 1, la dibujo tal cual, sin interpretarla: así se puede armar cualquier cuenta con las ${Object.keys(FORMULA_FUNCTIONS).length} funciones. A un widget que ya está lo nombrás por su lugar («el último»), por su título, por lo que dibuja o seleccionándolo: lo puedo sacar, mover, duplicar, titular, agrandar o achicar, y cambiarle cómo se dibuja y cómo se lee. A un gráfico también le puedo poner su media con bandas de desvíos, un pronóstico calculado, un rango de fechas propio, y líneas en un valor o notas en una fecha. ${WORDS_ONLY.es}`,
     marks: { line: "líneas", area: "área", bars: "barras", stack: "barras apiladas" } as Record<Mark, string>,
     transforms: {
       level: "valores publicados",
@@ -1436,8 +1657,8 @@ const T = {
     presets: {
       overview: "Panorama", reserves: "Reservas", fx: "Dólar", prices: "Precios", money: "Dinero y tasas",
       fiscal: "Fiscal", activity: "Actividad", external: "Sector externo", social: "Empleo e ingresos", debt: "Deuda",
-      markets: "Mercados", analysis: "Cruces",
-    } as Record<PresetId, string>,
+      markets: "Mercados", analysis: "Cruces", forecasts: "Pronósticos",
+    } satisfies Record<PresetId, string>,
     suggestions: [
       "Cruzá empleo registrado con actividad económica",
       "¿Qué pasó con la recaudación cuando se abrió el cepo?",
@@ -1454,8 +1675,17 @@ const T = {
   en: {
     empty: "Type what you want to see.",
     range: (from: string, to: string) => `The timeline now runs from ${from} to ${to}.`,
-    compare: (a: string, b: string) => `Marked ${a} (A) and ${b} (B) to compare. Each widget shows the value published on each date, or the last one before it.`,
+    compare: (points: string) => `Marked ${points} to compare. The widgets show the value on those dates and the change between them instead of the series. Each value is the one published on the date, or the last one before it.`,
     compareOff: "Comparison removed.",
+    compareWider: (from: string, to: string) => `The panel's range was widened to hold them all: it now runs from ${from} to ${to}, and stays that way when you stop comparing.`,
+    compareMax: (taken: string, left: string) => `A comparison holds up to four dates. The first four you named were taken (${taken}) and ${left} was left out.`,
+    compareNone: "There is no comparison on the panel, so nothing was changed. To start one, say “compare December 2023 with today”.",
+    compareFull: (points: string) => `The comparison already holds four dates, which is the most it can: ${points}. Nothing was changed: remove one or change it for another.`,
+    compareThere: (date: string, points: string) => `${date} is already in the comparison: ${points}.`,
+    compareNotThere: (date: string, points: string) => `${date} is not in the comparison, so nothing was changed. The dates are ${points}.`,
+    compareNoPoint: (letter: string, points: string) => `The comparison has no point ${letter}. The dates are ${points}.`,
+    compareLast: "A comparison needs two dates and only one was left, so it was removed.",
+    compareWhich: "Of which series? Name it, or select a widget that draws it.",
     preset: (name: string) => `Loaded the ${name} view. It replaces the widgets that were there.`,
     cleared: "The panel is empty.",
     added: (titles: string[]) => `Added ${titles.length === 1 ? "one widget" : `${titles.length} widgets`}: ${titles.join("; ")}.`,
@@ -1534,7 +1764,8 @@ const T = {
     neighbours: "What does have a number in that group:",
     debtPointers:
       "The panel does have debt data: Treasury auctions since 2021, Treasury borrowing and repayments, external debt, and AL30 and GD30 prices. Ask “load the debt view” or “show me the Treasury auctions”.",
-    valueAt: (title: string, value: string, unit: string, period: string) => `${title}: ${value} ${unit} on ${period}.`,
+    valueAt: (title: string, value: string, period: string) => `${title}: ${value} on ${period}.`,
+    points: "points",
     change: (title: string, a: string, b: string, from: string, to: string, delta: string, pct: string) =>
       `${title}: ${a} on ${from} and ${b} on ${to}. Difference ${delta}${pct ? ` (${pct})` : ""}.`,
     noData: (title: string) => `${title}: no observations on that date.`,
@@ -1579,15 +1810,139 @@ const T = {
       detrended: (title: string, rate: boolean) => `${title}: ${rate ? "difference from" : "% deviation from"} its whole-series trend`,
       residual: (explained: string, explaining: string) => `${explained} without what ${explaining} explain`,
     },
-    notUnderstood: "That request was not recognised. No language model runs here: the guide matches a fixed vocabulary. Try one of these.",
-    wordsOnly: "No language model runs here: it matches a fixed vocabulary.",
-    withModel: "A decision model reads the request and picks among what the panel already has: it writes no text and no numbers.",
+    kindNames: {
+      chart: "chart", stat: "number", table: "table", scatter: "scatter", correlation: "correlation", regression: "regression", event: "before and after", heatmap: "heatmap",
+      sankey: "money routes", auctions: "Treasury auctions", maturities: "maturity schedule", bridge: "reserves bridge", flows: "purchases against the stock",
+      definitions: "definitions", simulation: "simulation", sources: "sources",
+    } as Record<WidgetKind, string>,
+    groups: {
+      reserves: "reserves", fx: "exchange rates", prices: "prices", money: "money and interest rates", fiscal: "fiscal accounts", debt: "debt", activity: "activity",
+      external: "external sector", social: "jobs and income", markets: "markets",
+    } as Record<DefinitionGroup, string>,
+    unusedWords: (words: string) => `Not used: ${words}. If that changes what you asked for, say it another way.`,
+    nameShort: (names: string, more: number) => `${names} and ${more} more series`,
+    editTitle: (title: string) => `title “${title}”`,
+    editNoTitle: "no title of its own",
+    editNoProjection: "without the extended line",
+    editSeriesIn: (names: string) => `${names} added to it`,
+    editSeriesOut: (names: string) => `${names} taken out of it`,
+    editLag: (periods: number) => (periods === 0 ? "no lag" : `a lag of ${periods} ${Math.abs(periods) === 1 ? "period" : "periods"}`),
+    editWindow: (before: number, after: number) => `a window of ${before} periods before and ${after} after`,
+    editAnchors: (names: string) => `around ${names}`,
+    editProjection: (periods: number, name: string) => `trend line extended ${periods} ${name}, which is not a forecast`,
+    editKind: (name: string) => `now a ${name}`,
+    editDollars: (rate: string) => `in dollars, divided by ${rate}`,
+    editReal: "in real terms, divided by the CPI",
+    editRemoved: (names: string[]) => `Removed ${names.length === 1 ? "this widget" : `${names.length} widgets`}: ${names.join("; ")}.`,
+    editChanged: (name: string, changes: string[]) => `Changed ${name}: ${changes.join("; ")}.`,
+    editUseless: (name: string, kind: string, partly: boolean) => `${partly ? "The rest of what you asked" : "That change"} does not apply to ${name} (${kind}): it is that way already, or that kind of widget does not take it.`,
+    editDuplicated: (name: string) => `Duplicated ${name}.`,
+    editMoved: (name: string, place: number, count: number) => `Moved ${name} to place ${place} of ${count}.`,
+    editMovedBy: (name: string, before: boolean, anchor: string) => `Moved ${name} ${before ? "before" : "after"} ${anchor}.`,
+    editInPlace: (name: string) => `${name} is in that place already.`,
+    placedAt: (place: number, count: number) => (place === 1 ? "In the first place of the panel." : `In place ${place} of ${count} on the panel.`),
+    placedBy: (before: boolean, anchor: string) => `On the panel, right ${before ? "before" : "after"} ${anchor}.`,
+    compareByDates: "A comparison of dates is asked for with the dates: “compare December 2023 with today”.",
+    editPlace: (place: number, name: string) => `${place}. ${name}`,
+    editWhich: (names: string[], more: number) => `Nothing was changed: say which one. ${names.join("; ")}${more > 0 ? `; and ${more} more` : ""}. You can name it by its title, by a series it draws or by its place (“the last one”, “widget 3”).`,
+    editNoPlace: (count: number) => `There is no widget in that place: the panel has ${count}. Nothing was changed.`,
+    editNotThere: "That widget is not on the panel, so nothing was changed.",
+    editNoAnchor: (words: string) => `There is no widget “${words}” on the panel to put it next to, so nothing was moved.`,
+    aboutWidget: (name: string, what: string) => `${name}: ${what}.`,
+    aboutReading: (transform: string) => `The series are read as ${transform}.`,
+    aboutProjection: (periods: number) => `The trend line goes on for ${periods} periods after the last figure: it is not a forecast.`,
+    aboutLag: (periods: number) => `It has a lag of ${periods} periods.`,
+    aboutAnchors: (names: string) => `It is read around ${names}.`,
+    aboutAccount: "It is the panel's own calculation over published series, not an official figure.",
+    aboutUnit: (unit: string) => `Unit: ${unit}.`,
+    aboutNoUnit: "that of the calculation, with no published unit",
+    aboutSource: (names: string) => `Source: ${names}.`,
+    aboutOften: (names: string) => `Frequency: ${names}.`,
+    aboutValue: (value: string, date: string) => `Last value: ${value} (${date}).`,
+    aboutMore: (count: number) => `It draws ${count} more series.`,
+    bridgeAdded: "Added the reserves bridge: from gross reserves to what is left, taking out each liability line by line. What is left is a calculation over published series, not an official figure.",
+    flowsAdded: "Added the purchases against the stock: how much the Central Bank bought over the selected range and how much reserves changed.",
+    sourcesAdded: "Added the list of sources, each with its license.",
+    definitionsAdded: (group: string) => `Added the definitions of ${group}, each with its formula and number.`,
+    definitionsAsk: (group: string) => `Add the definitions of ${group}`,
+    definitionsNone: (group: string, groups: string) => `There are no definitions of ${group}. There are for: ${groups}.`,
+    definitionsWhich: (groups: string) => `The definitions of which subject? There are for: ${groups}.`,
+    simulationNeeds: "A simulation needs its numbers. There are three: the reserves had there been no purchases since a date, the exchange rate with another base year, and a jump of the dollar over a stock of peso debt. It is arithmetic over published series, not a causal model.",
+    simulationExamples: ["Zero purchases since 2024-01-01", "Real exchange rate with base year 2015", "Shock of 20% on a stock of 1000 at 1400"],
+    formMissing: (name: string) => `You asked for ${name}: it is not available yet.`,
+    formInstead: (what: string) => `Instead I drew ${what}.`,
+    formNothing: "Nothing was drawn: no widget of the panel shows the same.",
+    formOf: (form: string, titles: string) => `${form} of ${titles}`,
+    formAlready: (what: string) => `The closest thing is already on the panel: ${what}. To add another one, say "add".`,
+    formReading: (transform: string) => `, as ${transform}`,
+    formProjection: (periods: number) => `, with the trend line extended ${periods} periods`,
+    bandsDrawn: (what: string, series: string | null) => `With ${what}${series ? `, around the first series (${series})` : ""}. ${BANDS_ARE.en}`,
+    bandsAre: BANDS_ARE.en,
+    bandsWhat: (rolling: boolean, levels: string, window: number) =>
+      rolling ? `the mean and rolling bands of ${levels}, over the ${window} observations before each point` : `the mean and static bands of ${levels}: a single mean and a single deviation for the whole range`,
+    bandsAnd: " and ",
+    bandsAbout: (what: string) => `It carries ${what}. ${BANDS_ARE.en}`,
+    bandsOff: "without bands",
+    bandsSpread: (a: string, b: string) => `The spread is how far ${a} is above ${b}, in percent.`,
+    bandsWindow: (asked: string, used: number, min: number, max: number) => `A window of ${asked} was asked for: it goes from ${min} to ${max} observations, so it is ${used}.`,
+    bandsLevels: (asked: string) => `The bands go at 1, 2 or 3 deviations: ${asked} is not one of the options.`,
+    bandsStacked: "The bands were not drawn: they do not go on stacked bars, where the first series is one part of the total.",
+    bandsNoChart: (kind: string) => `The bands were not drawn: they go on a line chart, and this is ${kind}.`,
+    bandsWhich: "Which series do the bands go around? Nothing was drawn: name a series or a ratio, for example “blue dollar with bands of 2 deviations”.",
+    bandsExamples: ["Blue dollar with bands of 2 deviations", "GD30/AL30 ratio with its mean and bands of 1 and 2 deviations", "Country risk with static bands"],
+    bandsNone: "No chart of the panel has bands, so nothing was changed.",
+    forecastWhat: (ahead: string, method: string | null, level: number) => `forecast of ${ahead}, with ${level === 80 ? "an" : "a"} ${level}% interval${method ? ` and the ${method} method` : ""}`,
+    forecastRoom: (what: string) => `The forecast is short for the panel's range, so the chart has its own: ${what}.`,
+    forecastDrawn: (what: string, whose: string) => `With a ${what}${whose}. ${FORECAST_IS.en}`,
+    forecastFirst: (series: string) => `, of the first series only (${series})`,
+    forecastOf: (series: string) => ` (${series})`,
+    forecastIs: FORECAST_IS.en,
+    forecastAbout: (what: string) => `It carries a ${what}. ${FORECAST_IS.en}`,
+    forecastOff: "without a forecast",
+    forecastLimit: (asked: string, used: string, max: number) => `${asked} were asked for: a forecast goes up to ${max} periods, so it is ${used}.`,
+    forecastLevel: (asked: string) => `An interval of ${asked}% was asked for: it goes at 80% or 95%, so it is 80%.`,
+    forecastStacked: "The forecast was not drawn: it does not go on stacked bars, where the first series is one part of the total.",
+    forecastNoChart: (kind: string) => `The forecast was not drawn: it goes on a line chart, and this is ${kind}.`,
+    forecastWhich: "A forecast of which series? Nothing was drawn: name one, for example “forecast of tax revenue for the next 12 months”.",
+    forecastExamples: ["Forecast of monthly inflation for the next 12 months", "Forecast the official dollar 30 sessions ahead", "Forecast of tax revenue with Holt-Winters at 95%"],
+    forecastNone: "That chart has no forecast, so nothing was changed. To add one, say “add a forecast”.",
+    methods: {
+      auto: "automatic", naive: "last value", drift: "average change", snaive: "same point, one season back", holt: "smoothed trend (Holt)",
+      "holt-damped": "fading trend (damped Holt)", "holt-winters": "trend and season (Holt-Winters)", ar: "autoregressive (AR)",
+    } as Record<ForecastMethod, string>,
+    layerRule: (value: string, label: string | undefined, style: string) => `line at ${value}${label ? ` (“${label}”)` : ""}${style}`,
+    layerNote: (text: string, at: string) => `note “${text}” on ${at}`,
+    layerLine: (title: string, style: string) => `line of ${title}${style}`,
+    layerBand: (title: string) => `band between ${title}`,
+    layerStyles: { solid: "solid", dashed: "dashed", dotted: "dotted" } as Record<LineStyle, string>,
+    layersOut: (names: string) => `without ${names}`,
+    layersDrawn: (names: string) => `With ${names}.`,
+    layersAbout: (names: string) => `Marked on it: ${names}.`,
+    layersFull: (max: number, left: number) => `A chart holds up to ${max} lines and marks: ${left} ${left === 1 ? "was" : "were"} left out. Remove one to add another.`,
+    layersNone: (name: string) => `${name} has no lines or notes marked on it, so nothing was changed.`,
+    layersMissing: (name: string, names: string) => `That is not marked on ${name}, so nothing was changed. It has: ${names}.`,
+    layerColour: (words: string) => `Not used: «${words}». The panel sets the colour of a line.`,
+    layersWhich: "On which chart? Nothing was drawn: name a series, for example “blue dollar with a line at 1,500”, or select a chart of the panel.",
+    layersNoChart: (kind: string) => `It was not marked: lines and notes go on a chart of series, and this is ${kind}.`,
+    noteCut: (max: number) => `A note holds up to ${max} characters: it was cut there.`,
+    noteOutside: (at: string) => `${at} is outside the range the chart shows: the note is seen when the range holds it.`,
+    titleDrawn: (title: string) => `With the title “${title}”.`,
+    periodNames: { "1m": "the last month", "3m": "the last 3 months", "6m": "the last 6 months", "12m": "the last 12 months" } as Record<(typeof WIDGET_PERIODS)[number], string>,
+    periodDates: (from: string, to: string) => `from ${from} to ${to}`,
+    periodOwn: (what: string) => `With its own range: ${what}. The panel's stays as it was.`,
+    periodAbout: (what: string) => `It has its own range: ${what}.`,
+    periodSaid: (what: string) => `with its own range, ${what}`,
+    periodOff: "with the panel's range",
+    ratioUnknown: (side: string) => `There is no series called “${side}”, so nothing was drawn: the other side alone is not the ratio you asked for. Try the name of the series or its id.`,
+    notUnderstood: `That request was not recognised. ${WORDS_ONLY.en} Try one of these.`,
+    wordsOnly: WORDS_ONLY.en,
+    withModel: "A decision model reads the request and picks among what the panel already has. When a calculation is needed, a text model can propose a formula, and the guide checks it before drawing it. No model writes the replies or the numbers.",
     nearSeries: (taken: string, other: string) => `Two series hold that figure. I took ${taken}. The other one is ${other}: if you meant that one, ask for it by name.`,
     published: { D: "daily", M: "monthly", Q: "quarterly", S: "half-yearly", A: "yearly" } as Record<Frequency, string>,
     partMissed: (parts: string[]) => `${parts.length === 1 ? "This part" : "These parts"} of the request could not be read: ${parts.map((part) => `"${part}"`).join(", ")}. The rest is done.`,
     notUnderstoodRead: "Nothing in that request is something the guide can do with the panel. It moves the timeline, builds widgets from the published series and reads their values. Try one of these.",
     notUnderstoodOffer: "It is not clear what that asks for, so nothing was changed. You may be looking for one of these series.",
-    help: "The guide can change the date range, compare two dates, add, combine, change or remove widgets, load a view, and state the value of a series with its source. It can also cross two series (scatter and correlation, with a lag), show a series before and after an event such as the lifting of exchange controls, draw bars and lines in one chart, mark policy events, and open the Treasury auctions and the money-route graphs. It computes accounts between series and over them: volatility, z-score, moving correlation, beta, deviation from trend, regression on several variables, and the trend of the range extended a few periods, which is not a forecast. A formula typed in the panel's notation, such as ma([ad.dolar.blue], 30) / [bcra.monetarias.5] - 1, is drawn as written, with nothing interpreted: any account the 22 functions can express can be built that way. No language model runs here: it matches a fixed vocabulary.",
+    help: `The guide can change the date range, compare up to four dates, add, combine, change or remove widgets, load a view, and state the value of a series with its source. It can also cross two series (scatter and correlation, with a lag), show a series before and after an event such as the lifting of exchange controls, draw bars and lines in one chart, mark policy events, and open the Treasury auctions and the money-route graphs. It computes accounts between series and over them: volatility, z-score, moving correlation, beta, deviation from trend, regression on several variables, and the trend of the range extended a few periods, which is not a forecast. A formula typed in the panel's notation, such as ma([ad.dolar.blue], 30) / [bcra.monetarias.5] - 1, is drawn as written, with nothing interpreted: any account the ${Object.keys(FORMULA_FUNCTIONS).length} functions can express can be built that way. A widget already on the panel is named by its place (“the last one”), its title, what it draws, or by selecting it: it can be removed, moved, duplicated, retitled and resized, and drawn or read another way. A chart can also carry its mean with deviation bands, a calculated forecast, a date range of its own, and lines at a value or notes on a date. ${WORDS_ONLY.en}`,
     marks: { line: "lines", area: "area", bars: "bars", stack: "stacked bars" } as Record<Mark, string>,
     transforms: {
       level: "published values",
@@ -1601,8 +1956,8 @@ const T = {
     presets: {
       overview: "Overview", reserves: "Reserves", fx: "Exchange rate", prices: "Prices", money: "Money and rates",
       fiscal: "Fiscal", activity: "Activity", external: "External sector", social: "Jobs and income", debt: "Debt",
-      markets: "Markets", analysis: "Crosses",
-    } as Record<PresetId, string>,
+      markets: "Markets", analysis: "Crosses", forecasts: "Forecasts",
+    } satisfies Record<PresetId, string>,
     suggestions: [
       "Cross registered employment with economic activity",
       "What happened to tax revenue when the exchange controls were lifted?",
@@ -1656,6 +2011,19 @@ function refUnit(index: SeriesIndex, item: SeriesRef): string {
   if (item.op === "product") return `${a} × ${b}`;
   return a;
 }
+
+/**
+ * How a published unit is written after a figure, as the cards write it: "1,5%", "53% de la población", "1.025 ARS por
+ * USD". A share is published as 0,53 and read as a percentage, so its figures are multiplied by `scale`.
+ */
+function unitShown(unit: string): { unit: string; scale: number } {
+  if (unit.startsWith("proporción")) return { unit: unit.replace("proporción", "%"), scale: 100 };
+  return { unit: unit.replace(/^porcentaje/, "%"), scale: 1 };
+}
+const figureShown = (value: number, published: string, locale: AssistantLocale): string => {
+  const { unit, scale } = unitShown(published);
+  return `${formatValue(value * scale, locale)}${unit.startsWith("%") || unit.length === 0 ? "" : " "}${unit}`;
+};
 
 /** The unit shown for a formula that mixes units or rescales them. */
 export const FORMULA_UNIT = "resultado de la cuenta";
@@ -1720,6 +2088,17 @@ const WINDOW_SAID = new RegExp(
   // "Su promedio de dos años", "el máximo de un año": the length in words is the window's too, and not two words of
   // the title "Bono del Tesoro de EE.UU. a dos años".
   `((?:movil(?:es)?|promedio|media|acumulad[oa]s?|suma|volatilidad|desvio(?: estandar)?|z-?score|maximo|minimo|rolling|moving(?: average| sum)?|average|mean|trailing|volatility|high|low)\\s+(?:de\\s+|en\\s+|a\\s+|of\\s+|over\\s+)?(?:los\\s+|las\\s+|the\\s+)?(?:ultim[oa]s\\s+|last\\s+)?)((?:\\d{1,3}|${Object.keys(NUMBER_WORDS).join("|")})\\s*(?:${PERIOD_WORDS}))(?=\\s|$)`,
+  "g",
+);
+/**
+ * How far ahead a forecast is asked for: "para los próximos 12 meses", "a 12 meses", "over the next 6 months". Beside a
+ * word for a forecast it is a length, and not the words of a title ("Deuda que vence en los próximos doce meses").
+ */
+const FORECAST_WORDS = "pronostic\\w*|proyec\\w+|extrapol\\w+|predic\\w+|predec\\w+|forecast\\w*|project(?:ion|ions|ed|ing)?|predict\\w*|horizonte|horizon";
+const COUNT_SAID = `(?:\\d{1,3}|${Object.keys(NUMBER_WORDS).join("|")})`;
+const HORIZON = new RegExp(
+  `(?<![a-z0-9])(?:(?:(?:para|en|a|durante) )?(?:los |las )?(?:proxim[oa]s|siguientes) (?:${COUNT_SAID} )?(?:${PERIOD_WORDS})|a ${COUNT_SAID} (?:${PERIOD_WORDS})(?: vista)?|` +
+    `(?:(?:for|over|in) )?(?:the )?next (?:${COUNT_SAID} )?(?:${PERIOD_WORDS})|${COUNT_SAID} (?:${PERIOD_WORDS}) ahead)(?![a-z0-9])`,
   "g",
 );
 /** "Promedio móvil de 12 meses de X" and "acumulado de 12 meses de X": a window over the series that follows, or over the whole account. */
@@ -2466,6 +2845,15 @@ function widgetTitle(index: SeriesIndex, widget: Pick<WidgetSpec, "title" | "ser
   return widget.series.map((item) => refTitle(index, item)).join(", ");
 }
 
+/** A widget as the reply names it: its title, the titles of its series, or the name of its kind. */
+function widgetName(context: AssistantContext, widget: Pick<WidgetSpec, "title" | "series" | "kind" | "flow" | "group">): string {
+  const t = T[context.locale];
+  if (!widget.title && widget.series.length > 3) return t.nameShort(widgetTitle(context.index, { ...widget, series: widget.series.slice(0, 2) }), widget.series.length - 2);
+  if (widget.title || widget.series.length > 0) return widgetTitle(context.index, widget);
+  if (widget.kind === "sankey" && widget.flow) return `${t.kindNames.sankey} (${t.flows[widget.flow]})`;
+  return t.kindNames[widget.kind];
+}
+
 function isPesoUnit(unit: string): boolean {
   return /ars|pesos/i.test(unit) && !/usd|por/i.test(unit);
 }
@@ -2485,8 +2873,8 @@ function countsPesos(meta: SeriesMeta | undefined): boolean {
 
 /** Verbs that open a new request, without accents. "mostrame" and "sacale" count too. */
 const CLAUSE_VERBS =
-  "(?:agrega|anadi|anade|mostra|muestra|pone|saca|quita|borra|elimina|compara|carga|junta|combina|mezcla|cambia|arma|vacia|limpia|reinicia|converti|cruza|calcula|grafica|dibuja|marca|deflacta|dividi|correlaciona|abri|segui|trae|deci|decime|proyecta|extrapola|regresa|explica)(?:me|le|lo|la|los|las)?|restal[eoa]s?|multiplical[oa]s?|fijate|fijense" +
-  "|add|show|put|remove|delete|drop|compare|load|merge|combine|change|switch|clear|reset|cross|plot|chart|graph|display|compute|calculate|draw|mark|open|follow|tell me|give me|project|extrapolate|regress|correlate";
+  "(?:agrega|anadi|anade|mostra|muestra|pone|saca|quita|borra|elimina|compara|carga|junta|combina|mezcla|cambia|arma|vacia|limpia|reinicia|converti|cruza|calcula|grafica|dibuja|marca|deflacta|dividi|correlaciona|abri|segui|trae|deci|decime|proyecta|extrapola|regresa|explica|subi|baja|move|duplica|clona|achica|agranda|ensancha|titula|renombra)(?:me|le|lo|la|los|las)?|hace(?:lo|la|los|las)|restal[eoa]s?|multiplical[oa]s?|fijate|fijense" +
+  "|make it|make the|title it|rename|duplicate|resize|widen|add|show|put|remove|delete|drop|compare|load|merge|combine|change|switch|clear|reset|cross|plot|chart|graph|display|compute|calculate|draw|mark|open|follow|tell me|give me|project|extrapolate|regress|correlate";
 const CLAUSE_BREAK = new RegExp(
   `(?:\\s*[;,.?!]\\s+|\\s+)(?:(?:y|e|o|and|or|then|luego|despues|tambien|also|ademas|de paso|por ultimo|al final|aparte|encima|por otro lado|por otra parte|on the other hand),?\\s+)+(?=(?:${CLAUSE_VERBS})(?![a-z0-9]))|\\s*[;,.?!]\\s+(?=(?:${CLAUSE_VERBS})(?![a-z0-9]))` +
     // "Empleo cruzado con actividad, o el momento en que se abre el cepo y cómo afecta a la recaudación" is two requests.
@@ -2526,9 +2914,12 @@ interface StepCandidate {
 
 function stepCandidates(text: string): StepCandidate[] {
   const out: StepCandidate[] = [];
+  // What stands between quotes is a text to write as it is ("«salida del cepo, y suba»"), and holds no request.
+  const quoted = [...text.matchAll(/"[^"]*"|“[^”]*”|«[^»]*»/g)].map((match) => [match.index, match.index + match[0].length] as const);
   for (const match of text.matchAll(STEP_START)) {
     const at = match.index ?? 0;
     const end = at + match[0].length;
+    if (quoted.some(([from, to]) => at > from && at < to)) continue;
     if (text.slice(0, at).trim().length === 0 || text.slice(end).trim().length === 0) continue;
     const sticky = new RegExp(CLAUSE_BREAK.source, "y");
     sticky.lastIndex = at;
@@ -2593,6 +2984,57 @@ function drawsAlone(context: AssistantContext, part: string): PartKind | null {
 }
 
 /**
+ * Whether a part of a message goes on with the comparison, the forecast, the levels or the title said around it: one
+ * more date of a list, "con Holt", "al 95%", "y 1.500", "título X". Without accents.
+ */
+function chartDetail(before: string, next: string, ahead: string, index?: SeriesIndex): boolean {
+  const names = (part: string) => !!index && namesSeries(index, normalizeText(part));
+  if (/^(?:(?:con|with|de|el|un|su|the|a) )*(?:titulo|title)(?::| (?!de |del |publicos?|of ))/.test(next)) return true;
+  if (has(before, "compar\\w*")) {
+    // A date read whole: what is left are joining words.
+    const dates = findDates(next, "2026-01-01");
+    const left = dates.reduceRight((current, date) => `${current.slice(0, date.index)} ${current.slice(date.index + date.length)}`, next);
+    if (dates.length > 0 && !/[a-z0-9]{3,}/.test(left.replace(/(?<![a-z])(?:con|contra|the|los|las|para|and|with)(?![a-z])/g, ""))) return true;
+  }
+  if (new RegExp(`(?<![a-z])(?:${LEVEL_NOUN}|${NAMED_LEVEL})(?![a-z])[^,;]* ${LEVEL_FIGURE}`).test(before) && new RegExp(`^(?:(?:otr[oa]|another)(?: one)? )?(?:(?:en|a|at|de) )?${LEVEL_FIGURE}(?: *$| (?:en|con|que|with|as|in) )`).test(next)) return true;
+  const said = new RegExp(FORECAST_NOUN);
+  if (said.test(before)) {
+    const detail = forecastSaid(next, { bare: true });
+    if (detail && detail.at < 0 && !names(detail.rest) && namingWordCount(normalizeText(detail.rest)) === 0) return true;
+  }
+  // "Recaudación, pronóstico a 6 meses, con Holt": the forecast of the series said before it.
+  const own = new RegExp(`^(?:(?:con|with|y|and|su|un|una|el|its|a|the|haceme|hacele) )*${FORECAST_NOUN}`).test(ahead);
+  return own && names(before) && !names(next);
+}
+
+/**
+ * Whether what follows a place of a message is one more detail of the chart asked for before it, and no request: the
+ * rest of the figures of a band ("bandas de 1 | y 2 desvíos"), the mean and the bands of the series just said, or the
+ * dates of the chart ("…, últimos 3 meses"). A model that cuts there would send the dates to the whole panel.
+ */
+function detailAhead(text: string, candidates: StepCandidate[], position: number, index?: SeriesIndex): boolean {
+  const { at, end } = candidates[position] as StepCandidate;
+  const words = (part: string) => signsInWords(part).replace(/[()]/g, " ").replace(/\s+/g, " ").trim();
+  const ahead = words(text.slice(end));
+  const next = words(text.slice(end, candidates[position + 1]?.at ?? text.length)).replace(/[.!?]+$/, "");
+  if (chartDetail(words(text.slice(0, at)), next, ahead, index)) return true;
+  const length = LAST_LENGTH.exec(next) ?? BARE_LENGTH.exec(next);
+  if ((length && length[0].trim() === next) || new RegExp(`^(?:en )?(?:${THIS_YEAR})$`).test(next)) {
+    // "Sacá el último, últimos 3 meses": an order that draws nothing takes no dates, so they are the panel's.
+    const from = candidates.slice(0, position).reduce((start, item) => (item.byWords ? item.end : start), 0);
+    const names = !index || findNames(text.slice(0, at), index).hits.some((hit) => (hit.topic.refs ?? []).length > 0);
+    return names && !has(words(text.slice(from, at)), `${REMOVE_ORDER}|${DUPLICATE_ORDER}`);
+  }
+  if (new RegExp(BAND_NOUN).test(words(text.slice(0, at))) && new RegExp(`^(?:(?:de|con|a|of|with|at) )*(?:mas menos )?${FIGURE_WORD}(?:(?: ?, ?| (?:y|e|o|and|or) )+(?:mas menos )?${FIGURE_WORD})*[ -]*(?:${DEVIATIONS}|${OBSERVATIONS})(?![a-z0-9])`).test(ahead)) return true;
+  const mean = new RegExp(`^(?:(?:con|with) )?(?:(?:su|la|el|una|its|the|a) )?${MEAN_NAME} (?:(?:y|con|and|with) )+`).exec(ahead)?.[0] ?? "";
+  const bands = new RegExp(`^(?:${BAND_PHRASE.source})`).exec(ahead.slice(mean.length))?.[0];
+  if (bands == null) return false;
+  // "Reservas, y bandas de Bollinger del dólar blue": bands of a series of their own are another request.
+  const rest = ahead.slice(mean.length + bands.length).split(/[,;.]| (?:y|and) /)[0] ?? "";
+  return !index || !findNames(rest, index).hits.some((hit) => (hit.topic.refs ?? []).length > 0);
+}
+
+/**
  * The requests a message holds, in order: the message itself when it is one
  * request. The words break it where a connector or a comma is followed by a
  * verb of a request, so "salarios y precios" stays one request. With the
@@ -2610,6 +3052,7 @@ export function messageSteps(message: string, cuts?: number[] | null, index?: Se
     if (numbered.length <= MAX_CLAUSES) return numbered;
   }
   const candidates = stepCandidates(text);
+  const cut = candidates.map((_, position) => (cuts?.[position] ?? 0) >= STEP_FLOOR && !detailAhead(text, candidates, position, index));
   // With the catalog, a list also breaks where its shape says so: see `listBreaks`.
   const listed = index ? listBreaks(text, candidates, index) : new Set<number>();
   // "Por un lado el sankey de reservas, por otro el de base monetaria": "el de…" after a widget that is asked for with
@@ -2634,7 +3077,7 @@ export function messageSteps(message: string, cuts?: number[] | null, index?: Se
   // after it the words alone do not break there, and what is said of one request ("como número") is read of all of
   // them. It breaks when what stands on each side, read alone, draws something.
   if (reads) {
-    const breaks = (position: number) => (candidates[position] as StepCandidate).byWords || (cuts?.[position] ?? 0) >= STEP_FLOOR || listed.has(position);
+    const breaks = (position: number) => (candidates[position] as StepCandidate).byWords || cut[position] === true || listed.has(position);
     const moving = (position: number) => {
       const joiner = text.slice((candidates[position] as StepCandidate).at, (candidates[position] as StepCandidate).end);
       // "…y por último la correlación entre los dos": a word that moves on needs no comma before it.
@@ -2708,7 +3151,7 @@ export function messageSteps(message: string, cuts?: number[] | null, index?: Se
   const parts: string[] = [];
   let from = 0;
   candidates.forEach((candidate, position) => {
-    if (!candidate.byWords && !((cuts?.[position] ?? 0) >= STEP_FLOOR) && !listed.has(position)) return;
+    if (!candidate.byWords && !cut[position] && !listed.has(position)) return;
     parts.push(source.slice(from, candidate.at));
     from = candidate.end;
   });
@@ -2984,22 +3427,55 @@ function withRoom(context: AssistantContext, reply: AssistantReply): AssistantRe
   let state = context.state;
   const actions: DashboardAction[] = [];
   let wanted = 0;
+  const fitted: string[] = [];
   for (const action of reply.actions) {
     if (adds(action)) {
       wanted += 1;
       if (state.widgets.length >= MAX_WIDGETS) continue;
     }
+    const before = new Set(state.widgets.map((widget) => widget.id));
     state = applyActions(state, [action], known);
     actions.push(action);
+    if (adds(action)) fitted.push(...state.widgets.filter((widget) => !before.has(widget.id)).map((widget) => widgetName(context, widget)));
   }
   const kept = actions.filter(adds).length;
   if (kept === wanted) return reply;
   const left = wanted - kept;
   const notice =
     context.locale === "es"
-      ? `El panel tiene ${have} widgets y entran ${MAX_WIDGETS}, así que ${kept === 0 ? "no agregué ninguno" : `no agregué ${left} de los ${wanted}`}: lo que sigue es lo que habría agregado. Quitá alguno del panel y volvé a pedirlo.`
-      : `The panel has ${have} widgets and holds ${MAX_WIDGETS}, so ${kept === 0 ? "I did not add any" : `I did not add ${left} of the ${wanted}`}: what follows is what I would have added. Remove one from the panel and ask again.`;
-  return { ...reply, actions, text: `${notice}\n\n${reply.text}` };
+      ? `El panel tiene ${have} widgets y entran ${MAX_WIDGETS}, así que ${kept === 0 ? "no agregué ninguno" : `no agregué ${left} de los ${wanted} (entró: ${fitted.join("; ")})`}. Lo que sigue es lo que habría agregado. Quitá alguno del panel y volvé a pedirlo.`
+      : `The panel has ${have} widgets and holds ${MAX_WIDGETS}, so ${kept === 0 ? "I did not add any" : `I did not add ${left} of the ${wanted} (this one fitted: ${fitted.join("; ")})`}. What follows is what I would have added. Remove one from the panel and ask again.`;
+  return { ...reply, actions, text: `${notice}\n\n${asWouldHave(context.locale, reply.text)}` };
+}
+
+/**
+ * The sentences that say a widget was put on the panel, as what would have been done: "Agregué un widget: …" reads
+ * "Habría agregado un widget: …". A sentence about something that did happen ("Puse la línea temporal…") stays.
+ */
+const WOULD_HAVE: Record<AssistantLocale, Array<[RegExp, string]>> = {
+  es: [
+    [/(^|\n|[.:!?] )Agregué(?![a-záéíóúñ])/g, "$1Habría agregado"],
+    [/(^|\n|[.:!?] )Dibujé(?![a-záéíóúñ])/g, "$1Habría dibujado"],
+    [/(^|\n|[.:!?] )Dupliqué(?![a-záéíóúñ])/g, "$1Habría duplicado"],
+    [/(^|\n|[.:!?] )Puse una contra la otra/g, "$1Habría puesto una contra la otra"],
+    [/(^|\n|[.:!?] )Hay un widget por cada lectura/g, "$1Habría un widget por cada lectura"],
+    [/(?<=En su lugar |los )dibujé(?![a-záéíóúñ])/g, "habría dibujado"],
+    [/lo que dibujé es/g, "lo que habría dibujado es"],
+    [/(?<=En el mismo gráfico )sumé(?![a-záéíóúñ])/g, "habría sumado"],
+    [/La fórmula quedó dibujada\./g, "La fórmula habría quedado dibujada."],
+  ],
+  en: [
+    [/(^|\n|[.:!?] )Added(?![a-z])/g, "$1I would have added"],
+    [/(^|\n|[.:!?] )Drew(?![a-z])/g, "$1I would have drawn"],
+    [/(^|\n|[.:!?] )Duplicated(?![a-z])/g, "$1I would have duplicated"],
+    [/(^|\n|[.:!?] )There is a widget for each reading/g, "$1There would have been a widget for each reading"],
+    [/(?<=Instead )I drew(?![a-z])/g, "I would have drawn"],
+    [/what I drew is/g, "what I would have drawn is"],
+    [/The formula is drawn\./g, "The formula would have been drawn."],
+  ],
+};
+function asWouldHave(locale: AssistantLocale, text: string): string {
+  return WOULD_HAVE[locale].reduce((current, [said, instead]) => current.replace(said, instead), text);
 }
 
 /** "Cruzala con el dólar", "pasalo a barras", "lo mismo desde 2015": a request about what the request before it drew. */
@@ -3044,7 +3520,9 @@ function readMessage(context: AssistantContext, message: string, decision?: Deci
   const wholeShape = shapes && shapes.length === 1 ? (shapes[0] ?? null) : null;
   // What the message before drew counts only while it is on the panel: undone or removed, there is nothing to point back at.
   const onPanel = new Set(context.state.widgets.flatMap((widget) => widget.series.map(seriesRefKey)));
-  const previous = (context.previous ?? []).filter((item) => onPanel.has(seriesRefKey(item))).slice(0, 2);
+  // The widget in focus is what the reader is looking at: "cruzala con el dólar" points at its series before what the last message drew.
+  const looked = focused(context)?.series ?? [];
+  const previous = (looked.length > 0 ? looked : (context.previous ?? [])).filter((item) => onPanel.has(seriesRefKey(item))).slice(0, 2);
   /** Whether a request is about what an earlier message drew: it says so, or it names a statistic and no series. */
   const aboutPrevious = (part: string): boolean => {
     if (previous.length === 0) return false;
@@ -3070,6 +3548,7 @@ function readMessage(context: AssistantContext, message: string, decision?: Deci
     let carried: SeriesRef[] = [];
     let subject: SeriesRef[] = [];
     let lastTwo: SeriesRef[] = [];
+    let touched: string[] = [];
     let usedModel = false;
     for (let position = 0; position < parts.length; position += 1) {
       const part = parts[position] as string;
@@ -3110,7 +3589,7 @@ function readMessage(context: AssistantContext, message: string, decision?: Deci
       const fresh = new Set(state.widgets.filter((widget) => !context.state.widgets.some((other) => other.id === widget.id)).map((widget) => widget.id));
       // "Primero el EMAE, después el empleo y por último la correlación entre los dos": the two are the last two drawn, one by each request.
       const both = carried.length === 1 && lastTwo.length === 2 && has(normalizeText(part), "los dos|las dos|ambas|ambos|both|the two") ? lastTwo : carried;
-      const step: AssistantContext = { ...context, state, ...(fresh.size > 0 ? { fresh } : {}), ...(pointsBack ? { carried: fromBefore ? previous : both } : {}) };
+      const step: AssistantContext = { ...context, state, ...(touched.length > 0 ? { touched } : {}), ...(fresh.size > 0 ? { fresh } : {}), ...(pointsBack ? { carried: fromBefore ? previous : both } : {}) };
       const own = perPart && perPart.length === parts.length ? (perPart[position] ?? null) : null;
       const shape = shapes && shapes.length === parts.length ? (shapes[position] ?? null) : null;
       const read = (from: AssistantContext) => (own ? readOne(from, part, own, shape) : assistOne(from, part));
@@ -3232,7 +3711,12 @@ function readMessage(context: AssistantContext, message: string, decision?: Deci
       merged.citations.push(...one.citations);
       merged.suggestions.push(...one.suggestions);
       texts.push(one.text);
+      if (one.settled) merged.settled = true;
+      const were = new Map(state.widgets.map((widget) => [widget.id, JSON.stringify(widget)]));
+      const moved = one.actions.flatMap((action) => (action.type === "moveWidget" ? [action.id] : []));
       state = applyActions(state, one.actions, known);
+      const changed = state.widgets.filter((widget) => were.get(widget.id) !== JSON.stringify(widget) || moved.includes(widget.id)).map((widget) => widget.id);
+      if (changed.length > 0) touched = changed;
       const drawn = one.actions.flatMap((action) => (action.type === "addWidget" ? (action.widget.series ?? []) : action.type === "replaceWidgets" ? action.widgets.flatMap((widget) => widget.series ?? []) : []));
       if (drawn.length === 1 && carried.length > 0) lastTwo = [carried[carried.length - 1] as SeriesRef, drawn[0] as SeriesRef];
       else if (drawn.length > 0) lastTwo = [];
@@ -3339,8 +3823,10 @@ const HINT_FLOOR = { kind: 0.55, count: 0.6, event: 0.5, mark: 0.8, transform: 0
 
 function hintFrom(decision: DecisionAnswers, shape: ShapeAnswers | null = null): Hint {
   const account = shape ? top(shape.account, HINT_FLOOR.account)?.key : undefined;
-  const statistic = shape?.statistic ? top(shape.statistic, HINT_FLOOR.statistic)?.key : undefined;
   let kind = top(decision.kind, HINT_FLOOR.kind)?.key ?? null;
+  // A regression is a widget and a statistic at once. The reading builds it as the statistic.
+  const statistic = kind === "regression" ? "regression" : shape?.statistic ? top(shape.statistic, HINT_FLOOR.statistic)?.key : undefined;
+  if (kind === "regression") kind = null;
   if (!kind) {
     // A cross, a scatter and a correlation are one request seen three ways. Split among them, the model is still sure it is one of them.
     const pair = (["scatter", "cross", "correlation"] as const).map((key) => ({ key, p: decision.kind[key] ?? 0 })).sort((a, b) => b.p - a.p);
@@ -3688,7 +4174,7 @@ const STATISTIC_WORDS: Array<[Exclude<StatisticKind, "none">, string]> = [
   // "Sin el efecto de la inflación" asks for real terms, which is an account and not a fit.
   ["residual", "residuos?|residuals?|(?:sac\\w+|quit\\w+|descont\\w+) el efecto (?:del|de)(?! (?:la |los |el )?(?:inflacion|precios|ipc))|lo que (?:sobra|queda) de .{1,60} (?:despues de|una vez|al|si) (?:descont|sac|quit)\\w+|what is left of .{1,60} after|(?:sin el|descontando el|neto del|netos del|neta del) efecto (?:del|de)(?! (?:la |los |el )?(?:inflacion|precios|ipc))|limpi\\w+ del? efecto|controlando por|controlling for|net of the effect of|without the effect of"],
   ["detrended", "se desvi\\w+ de (?:su |la )?tendencia|(?:menos|minus) (?:su |la |its |the )(?:tendencia|trend)|(?:desvio|brecha|distancia)s? (?:respecto |con respecto |contra |frente )?(?:de |a |al |del )?(?:la |su )?tendencia|(?:respecto|contra|frente a|versus|vs) (?:de |a )?(?:la |su )tendencia|sin (?:la |su )?tendencia|detrend\\w*|deviation from (?:its |the )?trend|(?:against|relative to|versus|vs) (?:its |the )?trend"],
-  ["projection", "proyect\\w+|proyeccion\\w*|extrapol\\w+|pronostic\\w+|forecast\\w*|hacia donde va|a donde va|adonde va|donde (?:va a )?termin\\w+|si sigue (?:asi|a este ritmo|igual)|extende\\w* la tendencia|extend\\w* the trend|where is .{1,60} headed|project(?:s|ed|ing|ion|ions)?"],
+  ["projection", "proyect\\w+|proyeccion\\w*|extrapol\\w+|hacia donde va|a donde va|adonde va|donde (?:va a )?termin\\w+|si sigue (?:asi|a este ritmo|igual)|extende\\w* la tendencia|extend\\w* the trend|where is .{1,60} headed|project(?:s|ed|ing|ion|ions)?"],
   ["trend", "tendencias?|trend ?lines?|trends?"],
   ["zscore", "z[- ]?scores?|puntaje z|cuantos desvios|desvios? (?:estandar )?(?:respecto |con respecto )?(?:de|a|al|del) (?:su |la |el )?(?:media|promedio)|que tan lejos .{1,60} de (?:su|lo) (?:promedio|media|normal)|how many standard deviations|how far .{1,60} from (?:its )?(?:average|mean|normal)"],
   ["volatility", "volatil\\w*|desvio estandar|desviacion estandar|standard deviation|que tanto se mueve|cuanto se mueve"],
@@ -3966,16 +4452,9 @@ export function composition(context: AssistantContext, raw: string): Composition
   return composed(context, raw)?.read ?? null;
 }
 
-/** The reply that draws a request read by `composed`: one chart of its lines, or its two series set against each other. */
-function composedReply(context: AssistantContext, raw: string, deep: { read: Composition; refs: SeriesRef[] }): AssistantReply {
-  const { index, locale, today, state } = context;
-  const t = T[locale];
-  const text = normalizeText(raw);
-  const reply: AssistantReply = { text: "", actions: [], citations: [], understood: true, suggestions: [] };
-  const lines: string[] = [];
-  const series: SeriesRef[] = deep.read.series.map((item) => (item.name != null ? (deep.refs[item.name] as SeriesRef) : { expr: item.expr, label: item.label }));
-  // What the request says besides the account: a range of dates.
-  const rest = deep.read.rest;
+/** The range of dates a request says beside an account: "…, últimos 3 meses", "… desde 2023". `rest` is the request without the words of the account. */
+function rangeBeside(context: AssistantContext, rest: string, reply: AssistantReply, lines: string[]): void {
+  const { state, today } = context;
   const dates = findDates(rest, today);
   const [first, second] = dates;
   const range =
@@ -3989,15 +4468,25 @@ function composedReply(context: AssistantContext, raw: string, deep: { read: Com
             ? { from: state.range.from, to: first.end }
             : null
         : null);
-  if (range) {
-    const clamp = (date: string) => (date < context.extent.from ? context.extent.from : date > context.extent.to ? context.extent.to : date);
-    const from = clamp(range.from);
-    const to = clamp(range.to);
-    if (from < to && (from !== state.range.from || to !== state.range.to)) {
-      reply.actions.push({ type: "setRange", from, to });
-      lines.push(t.range(from, to));
-    }
+  if (!range) return;
+  const clamp = (date: string) => (date < context.extent.from ? context.extent.from : date > context.extent.to ? context.extent.to : date);
+  const from = clamp(range.from);
+  const to = clamp(range.to);
+  if (from < to && (from !== state.range.from || to !== state.range.to)) {
+    reply.actions.push({ type: "setRange", from, to });
+    lines.push(T[context.locale].range(from, to));
   }
+}
+
+/** The reply that draws a request read by `composed`: one chart of its lines, or its two series set against each other. */
+function composedReply(context: AssistantContext, raw: string, deep: { read: Composition; refs: SeriesRef[] }): AssistantReply {
+  const { index, locale } = context;
+  const t = T[locale];
+  const text = normalizeText(raw);
+  const reply: AssistantReply = { text: "", actions: [], citations: [], understood: true, suggestions: [] };
+  const lines: string[] = [];
+  const series: SeriesRef[] = deep.read.series.map((item) => (item.name != null ? (deep.refs[item.name] as SeriesRef) : { expr: item.expr, label: item.label }));
+  rangeBeside(context, deep.read.rest, reply, lines);
   const labels = deep.read.series.map((item) => item.label);
   if (deep.read.pair && series.length === 2) {
     const shared = { series, transform: "level" as const };
@@ -4254,12 +4743,2857 @@ function withOtherLength(context: AssistantContext, reply: AssistantReply, said:
   return { ...reply, actions, text: `${reply.text}\n\n${note}` };
 }
 
+// ── Widgets of the panel, named and edited ─────────────────────────────────
+
+/** The nouns a request names a kind of widget with, for an order about one that is on the panel. No accents. */
+const KIND_WORDS: Array<{ pattern: string; kind: WidgetKind }> = [
+  { pattern: "licitacion\\w*|colocacion\\w*|auctions?|placements?", kind: "auctions" },
+  { pattern: "rutas?|sankey|grafos?|money routes?|mapa del dinero|money map", kind: "sankey" },
+  { pattern: "dispersion|scatter\\w*", kind: "scatter" },
+  { pattern: "correlac\\w+|correlat\\w+|matriz|matrix", kind: "correlation" },
+  { pattern: "regresion(?:es)?|regressions?", kind: "regression" },
+  { pattern: "antes y despues|before and after", kind: "event" },
+  { pattern: "mapas? de calor|calendarios? de calor|heat ?maps?|heat calendars?", kind: "heatmap" },
+  { pattern: "puente|cascada|bridge|waterfall", kind: "bridge" },
+  { pattern: "perfil(?:es)? de vencimientos?|vencimientos|maturit\\w+", kind: "maturities" },
+  { pattern: "compras (?:frente al?|contra(?: el)?|vs|versus) stock|purchases against (?:the )?stock|flujos|flows", kind: "flows" },
+  { pattern: "definicion\\w*|definitions?", kind: "definitions" },
+  { pattern: "simulacion\\w*|simulations?", kind: "simulation" },
+  { pattern: "fuentes|sources", kind: "sources" },
+  { pattern: "tablas?|tables?", kind: "table" },
+  { pattern: "tarjetas?|indicador\\w*|tiles?|cards?|stats?|kpis?|numeritos?|numeros|numbers", kind: "stat" },
+];
+/** What "gráfico" and "chart" mean when they say which widget: the ones that draw, not a number, a table or a text. */
+const DRAWN_KINDS: WidgetKind[] = ["chart", "scatter", "correlation", "regression", "event", "heatmap", "sankey", "auctions", "maturities", "simulation"];
+const CHART_NOUN = "graficos?|graficas?|charts?|graphs?|plots?";
+const WIDGET_NOUN = "widgets?|cuadros?|recuadros?|paneles|bloques?|elementos?|items?";
+const KIND_NOUN = KIND_WORDS.map((entry) => entry.pattern).join("|");
+const ANY_NOUN = `${CHART_NOUN}|${WIDGET_NOUN}|${KIND_NOUN}`;
+
+/** Which widgets a noun can mean. Null when it means any of them. */
+function kindsOf(noun: string | undefined): WidgetKind[] | null {
+  if (!noun || has(noun, WIDGET_NOUN)) return null;
+  const entry = KIND_WORDS.find((item) => has(noun, item.pattern));
+  if (entry) return [entry.kind];
+  return has(noun, CHART_NOUN) ? DRAWN_KINDS : null;
+}
+
+/** Places said with a word, from the start (1, 2…) or from the end (-1, -2…). */
+const PLACE_WORDS: Array<[string, number]> = [
+  ["antepenultim[oa]|third to last", -3],
+  ["penultim[oa]|anteultim[oa]|second to last|next to last", -2],
+  ["ultim[oa]|last", -1],
+  ["primer(?:[oa])?|first", 1],
+  ["segund[oa]|second", 2],
+  ["tercer(?:[oa])?|third", 3],
+  ["cuart[oa]|fourth", 4],
+  ["quint[oa]|fifth", 5],
+  ["sext[oa]|sixth", 6],
+  ["septim[oa]|seventh", 7],
+  ["octav[oa]|eighth", 8],
+  ["noven[oa]|ninth", 9],
+  ["decim[oa]|tenth", 10],
+];
+const PLACE_WORD = PLACE_WORDS.map(([pattern]) => pattern).join("|");
+const PLACE_COUNT = `\\d{1,2}|${Object.keys(COUNT_WORDS).join("|")}`;
+/**
+ * What can follow a place for it to be the place of a widget: the end, or a word that goes on with the order. "Último
+ * mes", "last 5 years", "último dato" and "primer trimestre" are none of these, so they never name a widget.
+ */
+const AFTER_PLACE = "(?= *$| (?:y|e|a|al|en|como|con|por|mas|todo|arriba|abajo|antes|despues|hasta|debajo|encima|and|to|in|as|with|by|wider|narrower|bigger|smaller|larger|full|above|below|before|after|up|down)(?![a-z0-9]))";
+
+interface PlaceSaid {
+  /** From the start when positive, from the end when negative. */
+  at: number;
+  count: number;
+  kinds: WidgetKind[] | null;
+  index: number;
+  end: number;
+}
+
+/** The place a request names a widget by: "los últimos tres widgets", "el segundo gráfico", "la última", "chart 3". */
+function placeIn(text: string): PlaceSaid | null {
+  const make = (match: RegExpExecArray, at: number, count: number, noun: string | undefined): PlaceSaid => ({ at, count, kinds: kindsOf(noun), index: match.index, end: match.index + match[0].length });
+  const counted = (word: string | undefined) => (word ? (COUNT_WORDS[word] ?? Number(word)) : 1);
+  const edge = (source: string) => new RegExp(`(?<![a-z0-9])${source}`);
+  // "Los últimos tres (widgets)", "the last three charts".
+  const several = edge(`(?:(?:los|las|the) )?(ultim[oa]s|primer[oa]s|last|first) (${PLACE_COUNT})(?: (${ANY_NOUN})(?![a-z0-9])|${AFTER_PLACE})`).exec(text);
+  if (several) return make(several, /^(?:ultim|last)/.test(several[1] ?? "") ? -1 : 1, counted(several[2]), several[3]);
+  // "Los tres últimos (gráficos)".
+  const turned = edge(`(?:(?:los|las|the) )?(${PLACE_COUNT}) (ultim[oa]s|primer[oa]s|last|first)(?: (${ANY_NOUN})(?![a-z0-9])|${AFTER_PLACE})`).exec(text);
+  if (turned) return make(turned, /^(?:ultim|last)/.test(turned[2] ?? "") ? -1 : 1, counted(turned[1]), turned[3]);
+  // "El último gráfico", "the second table". With no noun it needs its article: "por último" and "first" alone start a request.
+  const one = edge(`(?:(?:el|la|al|del|the) )?(${PLACE_WORD}) (${ANY_NOUN})(?![a-z0-9])`).exec(text) ?? edge(`(?:el|la|al|del|the) (${PLACE_WORD})(?: one)?${AFTER_PLACE}`).exec(text);
+  if (one) {
+    const at = PLACE_WORDS.find(([pattern]) => new RegExp(`^(?:${pattern})$`).test(one[1] ?? ""))?.[1];
+    if (at != null) return make(one, at, 1, one[2]);
+  }
+  // "El gráfico 3", "widget number 5".
+  const numbered = edge(`(?:(?:el|la|al|del|the) )?(${CHART_NOUN}|${WIDGET_NOUN}|tablas?|tables?|tarjetas?|tiles?)(?: (?:numero|nro|n|number))? (\\d{1,2})(?! ?(?:${PERIOD_WORDS}|%|\\d|columnas?|columns?|series))(?![a-z0-9.,%/-])`).exec(text);
+  return numbered ? make(numbered, Number(numbered[2]), 1, numbered[1]) : null;
+}
+
+interface Target {
+  widgets: WidgetSpec[];
+  /** How the request says which one. "none" when it says it in a way that finds nothing on the panel. */
+  by: "title" | "place" | "series" | "kind" | "focus" | "touched" | "previous";
+  /** The words name one widget and several fit: the reply asks which one, and changes none. */
+  unsure?: boolean;
+}
+
+/** A widget said by pointing at it: "este gráfico", "hacelo", "make it wider". Without accents. */
+const POINTS_AT_WIDGET =
+  "est[eao]s?|es[eao]s?|aquel|aquella|it|this|that|these|those|them|(?:sac|quit|borr|elimin|pas|pon|hac|hace|mov|sub|baj|duplic|copi|clon|cambi|agrand|achic|ensanch|angost|ampli|reduc|titul|llam|renombr|convert|converti|dej|mostr|llev|mand|corr|proyect|extend|extende|extrapol|marc|dibuj)(?:a|e|i|ar|er|ir)?(?:me|se)?l[oae]s?";
+
+/** The widgets a series named in a request is drawn by: as it is, or inside an account or a formula. */
+function widgetsHolding(state: DashboardState, refs: SeriesRef[]): { exact: WidgetSpec[]; inside: WidgetSpec[] } {
+  const keys = new Set(refs.map(seriesRefKey));
+  const ids = new Set(refs.flatMap(seriesRefIds));
+  const exact = state.widgets.filter((widget) => widget.series.some((item) => keys.has(seriesRefKey(item))));
+  const inside = state.widgets.filter((widget) => !exact.includes(widget) && widget.series.some((item) => seriesRefIds(item).some((id) => ids.has(id))));
+  return { exact, inside };
+}
+
+/** The widget the page has in focus, when it is still on the panel. */
+const focused = (context: AssistantContext): WidgetSpec | undefined => (context.focus ? context.state.widgets.find((widget) => widget.id === context.focus) : undefined);
+
+/**
+ * The widgets a request is about. What it says comes first: a title, a place, a series, a kind. A request that points
+ * ("hacelo más ancho") or says none of them is about the widget the request before it changed, then about the one in
+ * focus, then about the one that shows what the message before drew.
+ */
+function targetOf(context: AssistantContext, text: string, implicit = true): Target | null {
+  const { state, index } = context;
+  const known = (id: string) => index.has(id);
+  const titled = state.widgets
+    .filter((widget) => widget.title != null && normalizeText(widget.title).length >= 4 && has(text, normalizeText(widget.title).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))
+    .sort((a, b) => (b.title ?? "").length - (a.title ?? "").length);
+  if (titled[0]) return { widgets: titled.filter((widget) => normalizeText(widget.title ?? "") === normalizeText(titled[0]?.title ?? "")), by: "title" };
+
+  const named = findNames(text, index);
+  const refs = named.hits.flatMap((hit) => hit.topic.refs ?? []).filter((item) => seriesRefIds(item).every(known));
+  // The words of a series' name are not a noun of a widget: "tasa de corte de las licitaciones", "índice de correlación".
+  const unnamed = named.hits.reduce((current, hit) => ((hit.topic.refs ?? []).length > 0 ? `${current.slice(0, hit.index)}${" ".repeat(hit.end - hit.index)}${current.slice(hit.end)}` : current), text);
+  const place = placeIn(unnamed.replace(/ +/g, " ").trim()) ?? placeIn(text);
+  const fits = (kinds: WidgetKind[] | null) => (widget: WidgetSpec) => kinds == null || kinds.includes(widget.kind);
+  if (place) {
+    let pool = state.widgets.filter(fits(place.kinds));
+    if (refs.length > 0) {
+      const held = widgetsHolding(state, refs);
+      pool = pool.filter((widget) => held.exact.includes(widget) || held.inside.includes(widget));
+    }
+    const widgets = place.at < 0 ? pool.slice(Math.max(0, pool.length + place.at - place.count + 1), pool.length + place.at + 1) : pool.slice(place.at - 1, place.at - 1 + place.count);
+    return { widgets, by: "place" };
+  }
+  // "El widget de fuentes", "el gráfico de dispersión": the noun that says which kind goes before "widget" and "gráfico".
+  const nounOf = (pattern: string) => new RegExp(`(?<![a-z0-9])(?:(los|las|todos|todas|all|both|ambos|ambas|el|la|un|una|the) )?(?:(?:los|las|the) )?(${pattern})(?![a-z0-9])`).exec(unnamed);
+  const noun = nounOf(KIND_NOUN) ?? nounOf(ANY_NOUN);
+  const kinds = kindsOf(noun?.[2]);
+  const plural = has(text, "todos|todas|all|every|ambos|ambas|both") || (noun != null && (/^(?:los|las|todos|todas|all|both|ambos|ambas)$/.test(noun[1] ?? "") || /(?:s)$/.test(noun[2] ?? "")));
+  if (refs.length > 0) {
+    const held = widgetsHolding(state, refs);
+    const exact = held.exact.filter(fits(kinds));
+    const inside = held.inside.filter(fits(kinds));
+    if (exact.length > 0) return { widgets: exact, by: "series" };
+    if (inside.length > 0) return { widgets: inside, by: "series", ...(inside.length > 1 && !plural ? { unsure: true } : {}) };
+    return { widgets: held.exact, by: "series" };
+  }
+  const points = has(text, POINTS_AT_WIDGET);
+  if (noun && kinds && kinds !== DRAWN_KINDS && !(points && has(text, "est[eao]|es[eao]|this|that"))) {
+    const widgets = state.widgets.filter(fits(kinds));
+    return { widgets, by: "kind", ...(widgets.length > 1 && !plural ? { unsure: true } : {}) };
+  }
+  if (noun && plural && !points) return { widgets: state.widgets.filter(fits(kinds)), by: "kind" };
+  if (!implicit) return null;
+  const many = has(text, "(?:[a-z]+)(?:los|las)|estos|estas|esos|esas|these|those|them");
+  const touched = (context.touched ?? []).flatMap((id) => state.widgets.find((widget) => widget.id === id) ?? []);
+  if (touched.length > 0) return { widgets: many ? touched : touched.slice(-1), by: "touched" };
+  const focus = focused(context);
+  if (focus) return { widgets: [focus], by: "focus" };
+  const previous = new Set((context.previous ?? []).map(seriesRefKey));
+  const drawn = [...state.widgets].reverse().find((widget) => widget.series.some((item) => previous.has(seriesRefKey(item))));
+  if (drawn && points) return { widgets: [drawn], by: "previous" };
+  // "Sacá el gráfico" with one chart on the panel can only mean that one.
+  if (noun) {
+    const widgets = state.widgets.filter(fits(kinds));
+    if (widgets.length > 0) return { widgets, by: "kind", ...(widgets.length > 1 ? { unsure: true } : {}) };
+  }
+  return null;
+}
+
+/** A title said in a request, and the request without it. The title keeps its capitals and accents. */
+function titleSaid(raw: string): { title: string; rest: string } | null {
+  const source = raw.trim().normalize("NFC");
+  const clean = (title: string) => title.trim().replace(/^[\s"'“”«»‘’:]+|[\s"'“”«»‘’.,;]+$/g, "").trim();
+  const done = (whole: string, before: string) => {
+    let title = whole;
+    let rest = before;
+    // "Ponele de título Arbitraje al último gráfico": the widget comes after the title.
+    const quoted = /^\s*["“«]([^"”»]+)["”»]\s*(.*)$/u.exec(title);
+    const tail = quoted ? [quoted[0], quoted[1], quoted[2]] : /^(.+?)\s+((?:al|a la|a este|a esta|to the|to this|on the|for the)\s+.+)$/iu.exec(title);
+    if (tail?.[1] && (quoted || has(normalizeText(tail[2] ?? ""), `${ANY_NOUN}|${PLACE_WORD}`))) {
+      title = tail[1];
+      rest = `${rest} ${tail[2] ?? ""}`;
+    }
+    const said = clean(title);
+    return said.length > 0 ? { title: said, rest: rest.replace(/\s+/g, " ").trim() } : null;
+  };
+  const letters = "a-záéíóúüñ";
+  const start = `(?<![${letters}0-9])`;
+  const verb = `(?:p[oó]n(?:e|é|er|ga)?(?:l[ea]s?|me)?|camb[ií](?:a|á|ar|e)?(?:l[ea]s?)?|d[aá](?:l[ea]s?|r(?:l[ea]s?)?)?|us[aá]|dej[aá](?:l[ea]s?)?|quiero|set|change|make|give|use|put)`;
+  const to = "(?:\\s+(?:a|por|como|de|to|as|is|sea|que\\s+diga|with)(?=[\\s:]))?(?:\\s*:\\s*|\\s+|(?=[\"“«]))";
+  // 'Poné "Base y reservas" de título al primer gráfico': the title first, in quotes.
+  const ahead = new RegExp(`^(.*?)${start}${verb}\\s+["“«]([^"”»]+)["”»]\\s+(?:de|como|as)\\s+(?:the\\s+|a\\s+)?(?:t[ií]tulo|nombre|title|name)(.*)$`, "iu").exec(source);
+  if (ahead?.[2]) return done(ahead[2], `${ahead[1]} ${ahead[3]}`);
+  // The target can stand between the word "título" and the title: "cambiá el título del último gráfico a X".
+  const among = `(?:\\s+(?:del?|al?|of|for|a\\s+la|de\\s+la|a\\s+el)\\s+((?:(?!\\s(?:a|por|como|to|as)\\s)[^:"“«])+?)\\s*(?:\\s(?:a|por|como|to|as)\\s|:|(?=["“«])))`;
+  const noun = "(?:t[ií]tulo|nombre|title|name)";
+  const withTarget = new RegExp(`^(.*?)${start}${verb}([^"“«]*?)\\s(?:(?:de|como|por|el|un|the|a|its)\\s+)*${noun}${among}\\s*(.+)$`, "iu").exec(source);
+  if (withTarget?.[3] && withTarget[4] && has(normalizeText(withTarget[3]), `${ANY_NOUN}|${PLACE_WORD}|est[eao]|this|it`)) return done(withTarget[4], `${withTarget[1]} ${withTarget[2]} ${withTarget[3]}`);
+  const plain = new RegExp(`^(.*?)${start}${verb}([^"“«]*?)(?:\\s+(?:de|como|por|el|un|the|a|its))*\\s+${noun}${to}(.+)$`, "iu").exec(source);
+  if (plain?.[3] && !/^\s*(?:del?|al)\s/i.test(plain[3])) return done(plain[3], `${plain[1]} ${plain[2]}`);
+  // "Titulalo X", "renombrá el último gráfico como X", "call it X", "rename the first chart to X".
+  const spanish = new RegExp(`^(.*?)${start}(?:titul|renombr|rebautiz|llam)(?:[aá]|ar|[eé])?(?:me)?(l[oae]s?)?(?=\\s)(.*)$`, "iu").exec(source);
+  const english = /^(.*?)(?<![a-z])(?:re)?(?:title|name|call)(?=\s)(.*)$/iu.exec(source);
+  for (const [before, tail, clitic] of [
+    [spanish?.[1], spanish?.[3], spanish?.[2] != null],
+    [english?.[1], english?.[2], false],
+  ] as Array<[string | undefined, string | undefined, boolean]>) {
+    if (tail == null) continue;
+    if (clitic) return done(tail.replace(/^\s+(?:a|como|por|:)\s+/i, " "), before ?? "");
+    const pointed = /^\s+(it|this|that|este|esta|esto)(?:\s+(?:one|gr[aá]fico|chart|widget))?(?:\s+(?:to|as|a|como|por))?\s+(.+)$/iu.exec(tail);
+    if (pointed?.[2]) return done(pointed[2], `${before ?? ""} ${pointed[1]}`);
+    const between = /^\s+(.+?)\s*(?:\s(?:a|como|por|to|as)\s|:|(?=["“«]))\s*(.+)$/iu.exec(tail);
+    if (between?.[1] && between[2] && has(normalizeText(between[1]), `${ANY_NOUN}|${PLACE_WORD}`)) return done(between[2], `${before ?? ""} ${between[1]}`);
+  }
+  const called = /^(.*?)(?:que\s+se\s+llamen?|con\s+el\s+t[ií]tulo|titled|with\s+the\s+title)\s+(.+)$/iu.exec(source);
+  if (called?.[2] && has(normalizeText(called[1] ?? ""), `${ANY_NOUN}|${PLACE_WORD}|${POINTS_AT_WIDGET}`) && !has(normalizeText(called[1] ?? ""), "agrega\\w*|suma\\w*|mostra\\w*|add|show|draw")) return done(called[2], called[1] ?? "");
+  return null;
+}
+
+const REMOVE_ORDER = "(?:saca|quita|borra|elimina)(?:r|me|lo|la|los|las|melo|mela|melos|melas|rlo|rla|rlos|rlas)?|remove|delete|drop|get rid of|take (?:off|away|out)";
+const DUPLICATE_ORDER = "(?:duplica|clona|copia)(?:r|me|lo|la|los|las|melo|mela|rlo|rla)?|(?:hace|haceme|hacele) una copia|duplicate|clone|copy|make a copy of";
+const MOVE_ORDER = "(?:subi|sube|baja|move|mueve|pone|pon|manda|lleva|corre|pasa|trae|coloca|ubica|deja)(?:r|me|lo|la|los|las|melo|mela|rlo|rla|rlos|rlas)?|mover(?:lo|la)?|poner(?:lo|la)?|subir(?:lo|la)?|bajar(?:lo|la)?|put|bring|push|send|place";
+const TO_TOP = "arriba de todo|hasta arriba|bien arriba|al (?:principio|comienzo|inicio|tope)|en primer lugar|(?:de|al) primer(?:o|a)? lugar|(?:to|at) the (?:very )?(?:top|beginning|start)|(?<=(?:it|that|this) )first(?= *$)|(?<=[a-z]{2}l[oa] )primer[oa](?= *$)";
+const TO_BOTTOM = "abajo de todo|hasta abajo|bien abajo|al (?:final|fondo)|en ultimo lugar|(?:to|at) the (?:very )?(?:bottom|end)|(?<=(?:it|that|this) )last(?= *$)|(?<=[a-z]{2}l[oa] )ultim[oa](?= *$)";
+const TO_BEFORE = "(?:justo )?(?:antes|arriba|encima|delante|adelante) del?(?: (?:el|la|los|las))?|(?:right )?(?:above|before|in front of)(?: the)?";
+const TO_AFTER = "(?:justo )?(?:despues|abajo|debajo|detras|atras|al lado) del?(?: (?:el|la|los|las))?|(?:right )?(?:below|after|under|next to|behind)(?: the)?";
+const WIDER = "mas (?:anch|grande|ampli)[oa]?s?|(?:ensancha|agranda|amplia)(?:r|me|lo|la|los|las)?|wider|bigger|larger|widen|enlarge";
+const NARROWER = "mas (?:angost|chic|pequen|finit|corta?)[oa]?s?|menos anch[oa]s?|(?:achica|angosta|reduci|encoge)(?:r|me|lo|la|los|las)?|narrower|smaller|shrink|narrow";
+const FULL_WIDTH = "(?:a |de |que ocupe )?todo (?:el |lo )?anch[oa]|(?:a |al )?ancho completo|lo mas anch[oa] (?:posible|que se pueda)|(?:at |to )?full[ -]width|as wide as possible|de lado a lado";
+const HALF_WIDTH = "(?:a )?(?:la )?mitad(?: del ancho)?|medio ancho|media pantalla|half(?: the| of the)? (?:width|screen)|half[ -]width|tamano mediano|medium(?: size)?";
+
+/** One change a request asks of a widget: the patch, and the words the reply says it with. */
+interface Change {
+  patch: (widget: WidgetSpec) => Partial<Omit<WidgetSpec, "id">> | null;
+  said: (after: WidgetSpec) => string;
+}
+
+/** The kinds a widget can be turned into by words, with the word for each. */
+const INTO_KIND: Array<[string, WidgetKind]> = [
+  ["tablas?|tables?", "table"],
+  ["numeros?|numeritos?|tarjetas?|indicador|tiles?|cards?|numbers?|kpi", "stat"],
+  ["mapas? de calor|heat ?maps?", "heatmap"],
+  ["dispersion|nube de puntos|scatter(?: ?plots?)?", "scatter"],
+  ["correlacion|matriz|correlation|matrix", "correlation"],
+  ["regresion|regression", "regression"],
+  ["graficos?|graficas?|charts?|graphs?|lineas?|line chart", "chart"],
+];
+
+/**
+ * An order about widgets that are on the panel: take one off, resize it, retitle it, move it, duplicate it, or change
+ * how it is drawn or read. Null when the request is not one, or when the reading that was already there takes it: a
+ * series named and drawn as it is ("reservas en barras") is changed further down.
+ */
+function editReply(context: AssistantContext, raw: string): AssistantReply | null {
+  const { index, state, locale, today } = context;
+  const t = T[locale];
+  if (state.widgets.length === 0) return null;
+  const titled = labelsALevel(raw) ? null : (titleSaid(raw) ?? editedTitle(context, raw));
+  let text = normalizeText(titled ? titled.rest : raw).replace(/[,;:.!?]+(?= |$)/g, "").replace(/\s+/g, " ").trim();
+  const whole = text;
+  if (has(text, "vista|preset|dashboard") && has(text, "carga\\w*|load")) return null;
+  // A question is answered, further down or by the reading that was there. It changes nothing. "Que use el rango del panel" is an order.
+  if (!titled && /^(?:que(?! (?:use|siga|vuelva|tenga|quede|muestre) )|cual|cuales|cuanto|cuanta|cuantos|cuantas|como|por que|donde|de donde|quien|what|which|how|why|where|who|when|cuando) /.test(text)) return null;
+  // The bands and the range of a chart are read first: "sacale las bandas" takes no widget off.
+  const settings = chartOrder(context, titled ? titled.rest : raw);
+  if (settings && "actions" in settings) return settings;
+  if (settings) text = settings.rest;
+  const aim = (words: string): Target | null => settings?.target ?? targetOf(context, words);
+  const known = (id: string) => index.has(id);
+  const cut = (pattern: string): string | null => {
+    const match = new RegExp(`(?<![a-z0-9])(?:${pattern})(?![a-z0-9])`).exec(text);
+    if (!match) return null;
+    text = `${text.slice(0, match.index)} ${text.slice(match.index + match[0].length)}`.replace(/\s+/g, " ").trim();
+    return match[0];
+  };
+  /** The words that ask for a new widget: with one of them, the way it is drawn is said of that new widget. */
+  const adds =
+    has(text, "(?:agrega|suma|anadi|mostra|muestra|dibuja|grafica|arma|trae|carga)(?:r|me)?|add|show(?: me)?|draw|plot|load|quiero ver|nuev[oa]|otr[oa]|new|another") &&
+    // "Add a lag of 3 months to the scatter": what is added is the lag, to a widget that is there.
+    !/^(?:agrega|suma|anadi|add) (?:un |una |a )?(?:desfase|rezago|adelanto|lag|\d{1,2} [a-z]+ (?:de |of )?(?:desfase|rezago|lag)|\d{1,2}[ -][a-z]+ lag)(?![a-z0-9])/.test(text);
+  const pointsOrPlace = () => has(text, POINTS_AT_WIDGET) || placeIn(text) != null;
+
+  const changes: Change[] = [];
+  let order: "remove" | "duplicate" | "move" | null = null;
+  let where: { to: "top" | "bottom" | "up" | "down" } | { to: "before" | "after"; anchor: string } | { to: "at"; place: number } | null = null;
+
+  // The marks of the policy events, the drawn line past the last datum and the title are taken off a widget: the widget stays.
+  const off = has(text, "(?:saca|quita|borra|elimina)(?:le|les|r|rle)?|sin|remove|hide|without|drop");
+  const marksSaid = has(text, "(?:los |las |the )?(?:eventos|hitos|events|milestones)") && has(text, "(?:saca|quita|borra|elimina)(?:le|les|r|rle)?|marca(?:le|les|r)?|mostra(?:le|r)?|pone(?:le|r|rle)?|con|sin|remove|hide|mark|show|with|without");
+  const lineOff = off && has(text, "proyeccion|extrapolacion|projection|recta de tendencia|trend line");
+  const titleOff = !titled && has(text, "(?:saca|quita|borra)(?:le|les)? (?:el |su )?titulo|remove (?:the|its) title");
+  if (settings) changes.push(...settings.changes);
+  if (titled) changes.push({ patch: () => ({ title: titled.title }), said: (after) => t.editTitle(after.title ?? titled.title) });
+  if (titleOff) {
+    cut("(?:saca|quita|borra)(?:le|les)? (?:el |su )?titulo|remove (?:the|its) title");
+    changes.push({ patch: (widget) => (widget.title ? { title: "" } : null), said: () => t.editNoTitle });
+  }
+  if (marksSaid && pointsOrPlaceOrFocus(context, text)) {
+    cut("(?:(?:saca|quita|borra|elimina|marca|mostra|pone)(?:le|les|r|rle)?|con|sin|remove|hide|mark|show|with|without)? ?(?:los |las |the )?(?:eventos|hitos|events|milestones)(?: de politica)?");
+    const on = !off;
+    changes.push({ patch: (widget) => (widget.kind === "chart" ? { events: on } : null), said: () => (on ? t.markersOn : t.markersOff) });
+  } else if (marksSaid && !titled) return null;
+  if (lineOff) {
+    cut("(?:(?:saca|quita|borra|elimina)(?:le|les)?|sin|remove|hide|without|drop)? ?(?:la |the )?(?:proyeccion|extrapolacion|projection|recta de tendencia|trend line)");
+    changes.push({ patch: (widget) => (widget.projection ? { projection: 0 } : null), said: () => t.editNoProjection });
+  }
+
+  // "Sacale el blue al último gráfico", "agregale el CCL al último gráfico": a series of the widget, and not the widget.
+  const seriesOrder = /^(?:y |and )?(sacale|quitale|borrale|sacarle|quitarle|agregale|sumale|agregarle|sumarle|remove|take|drop|add) (.+?) (?:a|al|del|de|from|to|in|on) ((?:el |la |the )?.+)$/.exec(text);
+  if (seriesOrder?.[2] && seriesOrder[3]) {
+    const place = targetOf(context, seriesOrder[3], false);
+    const pointed = place ?? (/^(?:est[eao]|this|it)(?: |$)/.test(seriesOrder[3]) ? targetOf(context, seriesOrder[3]) : null);
+    const items = findNames(seriesOrder[2], index).hits.flatMap((hit) => hit.topic.refs ?? []).filter((item) => seriesRefIds(item).every(known));
+    if (pointed && (pointed.by === "place" || pointed.by === "title" || pointed.by === "focus" || pointed.by === "touched") && items.length > 0) {
+      const takes = /^(?:saca|quita|borra|remove|take|drop)/.test(seriesOrder[1] ?? "");
+      return applyEdit(context, pointed, [seriesChange(context, items, takes)]);
+    }
+  }
+
+  // The order opens the request. "Cuando Macri saca el cepo" and "se eliminara el SIRA" tell what happened.
+  const opens = new RegExp(`^(?:(?:y|e|and|then|luego|despues|ahora|now|tambien|also|por favor|please|dale|che|ok|bueno|podes|podrias|me|quiero|quiero que|can you|could you|i want to) )*(?:${REMOVE_ORDER})(?![a-z0-9])`).test(text);
+  if (opens && !lineOff && !titleOff && !marksSaid && !settings) {
+    // "Sacá todo menos el último": what is named is what stays. When it is not on the panel, nothing is taken off.
+    const except = /^(.*?) (?:menos|excepto|salvo|except(?: for)?|but) (.+)$/.exec(text);
+    if (except?.[1] && except[2] && has(except[1], "todo|todos|todas|everything|all")) {
+      const kept = targetOf(context, except[2], false);
+      const nouns = new RegExp(`(?<![a-z0-9])(?:${ANY_NOUN})(?![a-z0-9])`).exec(except[1]);
+      const kinds = kindsOf(nouns?.[0]);
+      if (!kept || kept.widgets.length === 0 || kept.unsure) return kept?.unsure ? ask(context, kept.widgets) : missing(context, kept ?? { widgets: [], by: "title" });
+      const pool = state.widgets.filter((widget) => kinds == null || kinds.includes(widget.kind));
+      // "Todos los gráficos menos el primero": the first of the charts.
+      const place = placeIn(except[2]);
+      const spared = place && place.kinds == null && place.count === 1 && kinds ? [pool[place.at < 0 ? pool.length + place.at : place.at - 1]] : kept.widgets;
+      const gone = pool.filter((widget) => !spared.includes(widget));
+      if (gone.length === 0) return missing(context, kept);
+      const reply: AssistantReply = { text: "", actions: gone.map((widget) => ({ type: "removeWidget" as const, id: widget.id })), citations: [], understood: true, settled: true, suggestions: [], read: "words" };
+      return finish(reply, [t.editRemoved(gone.map((widget) => widgetName(context, widget)))], context);
+    }
+    // "Sacá la comparación", "sacá el cepo", "borrá todo", "sacale la variación a X": none of them takes a widget off.
+    if (has(text, `compar\\w*|${CONTROLS}`) || /(?:todo|everything)(?: el panel| los widgets)?$/.test(text) || has(text, "todos los widgets|all (?:the )?widgets")) return null;
+    order = "remove";
+    if (cut(REMOVE_ORDER)?.match(/l[oa]s?$/)) text = `esto ${text}`.trim();
+  } else if (has(text, DUPLICATE_ORDER)) {
+    order = "duplicate";
+    // "Duplicalo" points at a widget: what is cut from the text keeps the pronoun.
+    if (cut(DUPLICATE_ORDER)?.match(/l[oa]s?$/)) text = `esto ${text}`.trim();
+  }
+  if (!order && !adds && has(text, MOVE_ORDER)) {
+    const found = (pattern: string) => new RegExp(`(?<![a-z0-9])(?:${pattern})(?![a-z0-9])`).exec(text);
+    const top = found(TO_TOP);
+    const bottom = found(TO_BOTTOM);
+    const slot = /(?<![a-z0-9])(?:en|a|al|to|in) (?:el |la |the )?(?:lugar|puesto|posicion|position|place|spot) (?:numero |number )?(\d{1,2})(?![a-z0-9])/.exec(text);
+    const before = found(TO_BEFORE);
+    const after = found(TO_AFTER);
+    const step = /(?<![a-z0-9])(?:(?:un lugar |un puesto |one place |one spot )?(?:mas |hacia )?(arriba|abajo|up|down)|(subi|sube|baja)(?:lo|la|los|las)|(subi|sube|baja)(?= (?:el|la|los|las|este|esta) ))(?![a-z0-9])/.exec(text);
+    const clip = (match: RegExpExecArray) => {
+      text = `${text.slice(0, match.index)} ${text.slice(match.index + match[0].length)}`.replace(/\s+/g, " ").trim();
+    };
+    if (top || bottom) {
+      where = { to: top ? "top" : "bottom" };
+      clip((top ?? bottom) as RegExpExecArray);
+    } else if (slot?.[1]) {
+      where = { to: "at", place: Number(slot[1]) };
+      clip(slot);
+    } else if (before || after) {
+      const match = (before ?? after) as RegExpExecArray;
+      where = { to: before ? "before" : "after", anchor: text.slice(match.index + match[0].length).trim() };
+      text = text.slice(0, match.index).trim();
+    } else if (step && (step[1] ? pointsOrPlaceOrFocus(context, text) : true)) {
+      const up = /^(?:arriba|up|sub)/.test(step[1] ?? step[2] ?? step[3] ?? "");
+      where = { to: up ? "up" : "down" };
+      if (step[1]) clip(step);
+    }
+    if (where) order = "move";
+  }
+
+  // Sizes. A new widget takes its size from the request that adds it.
+  const columns = /(?<![a-z0-9])(?:de |a |en |to |in )?(\d|una|dos|tres|cuatro|one|two|three|four) (?:columnas?|columns?)(?: wide| de ancho)?(?![a-z0-9])/.exec(text);
+  const size = (span: (widget: WidgetSpec) => number) =>
+    changes.push({ patch: (widget) => ({ span: Math.max(1, Math.min(4, span(widget))) as WidgetSpan }), said: (after) => t.sizes[after.span] });
+  if (columns?.[1] && order !== "remove") {
+    const count = { una: 1, one: 1, dos: 2, two: 2, tres: 3, three: 3, cuatro: 4, four: 4 }[columns[1]] ?? Number(columns[1]);
+    text = text.replace(columns[0], " ").replace(/\s+/g, " ").trim();
+    size(() => count);
+  } else if (cut(FULL_WIDTH)) size(() => 4);
+  else if (cut(HALF_WIDTH)) size(() => 2);
+  else {
+    const wider = cut(WIDER);
+    const narrower = wider ? null : cut(NARROWER);
+    if (wider) size((widget) => widget.span + 1);
+    if (narrower) size((widget) => widget.span - 1);
+    if (/l[oa]s?$/.test(wider ?? narrower ?? "") && /^(?:ensancha|agranda|amplia|achica|angosta|reduci|encoge)/.test(wider ?? narrower ?? "")) text = `esto ${text}`.trim();
+  }
+  const structural = titled != null || order != null || changes.length > 0;
+
+  // The settings of one kind of widget: the lag of a pair, the dates and the window of a before and after, the line past the last datum.
+  const lagSaid =
+    /(?:desfase|rezago|lag|adelanto|desfasalo|rezagalo)(?: (?:de|of|a|to|en|by))?(?: los| las)? (-?\d{1,2})(?: (?:mes(?:es)?|trimestres?|periodos?|months?|quarters?|periods?))?/.exec(numberWords(text)) ??
+    /(-?\d{1,2}) (?:mes(?:es)?|trimestres?|periodos?|months?|quarters?|periods?) (?:de )?(?:desfase|rezago|adelanto|lag)/.exec(numberWords(text));
+  const noLag = has(text, "sin (?:desfase|rezago)|no lag|without (?:the )?lag");
+  const sides =
+    /(\d{1,3})(?: [a-z]+)? (?:antes|before)(?: y| and)? (\d{1,3})(?: [a-z]+)? (?:despues|after)/.exec(numberWords(text)) ??
+    /(\d{1,3})(?: [a-z]+)? (?:antes y despues|before and after|a cada lado|on each side|each side|de ventana)/.exec(numberWords(text)) ??
+    /(?:ventana|window) (?:de |of |a |to )*(\d{1,3})/.exec(numberWords(text));
+  const reach = /(?:proyecta|extrapola|extende|extendi|project|extrapolate|extend)[a-z]*/.exec(text);
+  const target = (): Target | null => aim(text);
+  if (!adds || pointsOrPlace()) {
+    if (lagSaid?.[1] || noLag) {
+      const lag = noLag ? 0 : Math.max(-MAX_LAG, Math.min(MAX_LAG, Number(lagSaid?.[1])));
+      const pointed = target();
+      const pairs = (pointed?.widgets ?? []).filter((widget) => widget.kind === "scatter" || (widget.kind === "correlation" && widget.series.length === 2));
+      if (pointed && (pairs.length > 0 || pointed.by !== "series") && !has(text, "cruza\\w*|cross")) changes.push({ patch: (widget) => (pairs.includes(widget) ? { lag } : null), said: () => t.editLag(lag) });
+    }
+    const pointed = sides || has(text, "alrededor|around|anclal[oa]|ancla|anchor|fecha|date|hito|hecho") ? target() : null;
+    const events = (pointed?.widgets ?? []).filter((widget) => widget.kind === "event");
+    if (sides?.[1] && events.length > 0) {
+      const before = Math.max(1, Math.min(MAX_WINDOW, Number(sides[1])));
+      const after = sides[2] ? Math.max(1, Math.min(MAX_WINDOW, Number(sides[2]))) : before;
+      changes.push({ patch: (widget) => (widget.kind === "event" ? { window: { before, after } } : null), said: () => t.editWindow(before, after) });
+    } else if (events.length > 0) {
+      const { ids } = findEvents(text);
+      const anchors = ids.length > 0 ? ids : findDates(text, today).filter((date) => date.start <= today).map((date) => date.start);
+      const more = has(text, "suma\\w*|agrega\\w*|tambien|add|also");
+      if (anchors.length > 0) {
+        const label = anchors.map((anchor) => eventById(anchor)?.[locale] ?? anchor).join("; ");
+        changes.push({ patch: (widget) => (widget.kind === "event" ? { anchors: [...new Set([...(more ? (widget.anchors ?? []) : []), ...anchors])].slice(0, MAX_ANCHORS) } : null), said: () => t.editAnchors(label) });
+      }
+    }
+    if (reach && !lineOff) {
+      const length = periodsIn(text, "M") != null;
+      const pointed = target();
+      // "Dame el EMAE y proyectalo", "y ahora proyectala" after a chart: the line is drawn in a chart of its own, as it was.
+      const justDrawn = pointed != null && (pointed.by === "previous" || pointed.by === "kind" || (pointed.by === "touched" && pointed.widgets.some((widget) => context.fresh?.has(widget.id))));
+      if (pointed && !justDrawn && (pointed.by !== "series" || placeIn(text) != null)) {
+        const ahead = (widget: WidgetSpec): number => {
+          const calendar = coarsest(widget.series.map((item) => refFrequency(index, item)));
+          return Math.max(1, Math.min(MAX_PROJECTION, (length ? periodsIn(text, calendar) : null) ?? DEFAULT_AHEAD[calendar]));
+        };
+        changes.push({
+          patch: (widget) => (widget.kind === "chart" && widget.series.length > 0 ? { projection: ahead(widget) } : null),
+          said: (after) => t.editProjection(after.projection ?? 0, PERIOD_NAMES[locale][coarsest(after.series.map((item) => refFrequency(index, item)))]),
+        });
+      }
+    }
+  }
+
+  // How it is drawn and how it is read. A series that is on the panel by itself keeps the reading that was there.
+  if (order !== "remove" && !(adds && !pointsOrPlace())) {
+    const into = new RegExp(`(?<![a-z0-9])(?:a|en|como|in|into|to|as)(?: (?:una?|an?|el|la|the))? (?:(${INTO_KIND.map(([pattern]) => pattern).join("|")}))(?![a-z0-9])`).exec(text);
+    const kind = into?.[1] ? INTO_KIND.find(([pattern]) => new RegExp(`^(?:${pattern})$`).test(into[1] ?? ""))?.[1] : undefined;
+    const markWord = cutMark(text);
+    const reading = readingSaid(text);
+    const money = /(?<![a-z0-9])(?:en|a|in|to) (dolares|dollars|usd|terminos reales|real terms|pesos constantes|constant pesos)(?![a-z])|(?<![a-z0-9])(deflacta(?:lo|la|los|las)?|deflate)(?![a-z])/.exec(text);
+    if (kind || markWord || reading || money) {
+      let left = text;
+      for (const word of [into && kind ? into[0] : null, markWord?.word, reading?.word, money?.[0]]) if (word) left = left.replace(word, " ").replace(/\s+/g, " ").trim();
+      const pointed = aim(left);
+      const asksChange = has(whole, "cambia\\w*|pasa\\w*|pone\\w*|converti\\w*|mostra(?:lo|la|los|las)|hace\\w*|deja\\w*|dibuja(?:lo|la|los|las)|change|switch|make|turn|set|show|draw|convert|deflacta\\w*|deflate|quiero");
+      const byWidget = pointed != null && (pointed.by === "place" || pointed.by === "title" || pointed.by === "focus" || (pointed.by === "touched" && !pointed.widgets.some((widget) => context.fresh?.has(widget.id))));
+      // "Pasá el gráfico de riesgo país a barras": the series is inside a formula, where the reading by its key does not find it.
+      const inside = pointed?.by === "series" && asksChange && has(left, ANY_NOUN) && pointed.widgets.length > 0 && !structural && widgetsHolding(state, pointed.widgets.flatMap((widget) => widget.series)).exact.length > 0 && isInside(context, left);
+      const drawnSeries = findNames(left, index).hits.some((hit) => (hit.topic.refs ?? []).length > 0);
+      if (byWidget && (pointed.by !== "focus" || !drawnSeries || money != null)) {
+        text = left;
+      } else if (inside || structural) text = left;
+      else if (changes.length === 0) return null;
+      if (kind && !(kind === "chart" && markWord)) {
+        changes.push({
+          patch: (widget) => (widget.series.length > 0 ? { kind, ...(kind === "chart" && widget.span === 1 ? { span: 2 as const } : {}), ...(kind === "stat" ? { span: 1 as const } : {}) } : null),
+          said: (after) => t.editKind(t.kindNames[after.kind]),
+        });
+      }
+      if (markWord) {
+        changes.push({
+          patch: (widget) => (widget.series.length === 0 ? null : { mark: markWord.mark, ...(widget.marks ? { marks: [] } : {}), ...(widget.kind === "stat" || widget.kind === "table" ? { kind: "chart" as const, span: Math.max(2, widget.span) as WidgetSpan } : {}) }),
+          said: () => t.marks[markWord.mark],
+        });
+      }
+      if (reading) changes.push({ patch: (widget) => (widget.series.length > 0 ? { transform: reading.transform } : null), said: () => t.transforms[reading.transform] });
+      if (money) {
+        const real = !/dolares|dollars|usd/.test(money[0]);
+        const rate = findNames(left, index).hits.flatMap((hit) => hit.topic.refs ?? []).flatMap((item) => ("id" in item && isFxRate(index.get(item.id)) ? [item.id] : []))[0] ?? SERIES.wholesale;
+        const by = real ? SERIES.cpi : rate;
+        changes.push({
+          patch: (widget) => {
+            const next = widget.series.map((item): SeriesRef => {
+              const convertible = "id" in item && countsPesos(index.get(item.id)) && item.id !== by && !/constante|de (?:19|20)\d{2}/i.test(index.get(item.id)?.unit ?? "");
+              if (!("id" in item) || !convertible) return item;
+              return { op: "ratio", a: item.id, b: by, label: real ? `${refTitle(index, item)} / IPC` : `${refTitle(index, item)} en dólares (${refTitle(index, { id: by })})` };
+            });
+            return known(by) && next.some((item, position) => item !== widget.series[position]) ? { series: next } : null;
+          },
+          said: () => (real ? t.editReal : t.editDollars(refTitle(index, { id: by }))),
+        });
+        // The words "al blue" said the rate, not a widget.
+        if (pointed && byWidget) return applyEdit(context, pointed, changes);
+      }
+    }
+  }
+  if (!order && changes.length === 0) return null;
+  // "Agregá el blue a todo el ancho": the size is said of the widget it asks for.
+  if (!order && !titled && !settings && adds && !pointsOrPlace()) return null;
+
+  const pointed = aim(text);
+  // Orders over a series drawn as it is are the ones that were there: "sacá las reservas". Here goes one that is only
+  // inside an account or a formula, and one that says which kind of widget of the series it means ("sacá la tabla de reservas").
+  if (order === "remove") {
+    if (!pointed) return /^est[eo]$/.test(text) ? ask(context, state.widgets) : null;
+    if (pointed.by === "series" && !(pointed.widgets.length > 0 && (isInside(context, text) || pointed.widgets.length < widgetsHolding(state, findNames(text, index).hits.flatMap((hit) => hit.topic.refs ?? [])).exact.length))) return null;
+  }
+  if (!pointed) {
+    if (!order && !titled && !has(whole, POINTS_AT_WIDGET)) return null;
+    return ask(context, state.widgets);
+  }
+  // "Sacá las patitas" with a widget in focus: a word that finds nothing is not a way to say "this one".
+  if (order && (pointed.by === "focus" || pointed.by === "touched" || pointed.by === "previous")) {
+    const left = text.replace(new RegExp(`(?<![a-z0-9])(?:${POINTS_AT_WIDGET}|${ANY_NOUN}|de|del|el|la|los|las|the|one|por|favor|please|ahora|now|tambien|also|que|panel|aca|ahi|here|from|un|una|a|and|y|entero|nomas|ya|dale)(?![a-z0-9])`, "g"), " ").trim();
+    if (left.length > 0) return missing(context, { widgets: [], by: "title" });
+  }
+  if (order === "remove") {
+    if (pointed.widgets.length === 0) return missing(context, pointed);
+    if (pointed.unsure) return ask(context, pointed.widgets);
+    const reply: AssistantReply = { text: "", actions: pointed.widgets.map((widget) => ({ type: "removeWidget" as const, id: widget.id })), citations: [], understood: true, settled: true, suggestions: [], read: "words" };
+    return finish(reply, [t.editRemoved(pointed.widgets.map((widget) => widgetName(context, widget)))], context);
+  }
+  const reply = applyEdit(context, pointed, changes, order === "duplicate", order === "move" ? where : null);
+  if (!settings) return reply;
+  const patches = reply.actions.flatMap((action) => (action.type === "updateWidget" ? [action.patch] : []));
+  if (patches.length === 0) return reply;
+  return { ...reply, text: [reply.text, ...settings.notes, ...(patches.some((patch) => patch.bands != null) ? [t.bandsAre] : []), ...(patches.some((patch) => patch.forecast != null) ? [t.forecastIs] : [])].join("\n") };
+}
+
+/** Series put on a widget that is there, or taken off it. A tile holds one, so with a second it becomes a chart. */
+function seriesChange(context: AssistantContext, items: SeriesRef[], takes: boolean): Change {
+  const t = T[context.locale];
+  const keys = new Set(items.map(seriesRefKey));
+  const names = items.map((item) => refTitle(context.index, item)).join(", ");
+  return {
+    patch: (widget) => {
+      if (widget.series.length === 0) return null;
+      const next = takes ? widget.series.filter((item) => !keys.has(seriesRefKey(item))) : [...widget.series, ...items.filter((item) => !widget.series.some((other) => seriesRefKey(other) === seriesRefKey(item)))];
+      if (next.length === 0 || next.length > MAX_WIDGET_SERIES || next.length === widget.series.length) return null;
+      return { series: next, ...(widget.marks ? { marks: [] } : {}), ...(!takes && widget.kind === "stat" ? { kind: "chart" as const, span: 2 as const } : {}) };
+    },
+    said: () => (takes ? t.editSeriesOut(names) : t.editSeriesIn(names)),
+  };
+}
+
+const POLITE_LEAD = "(?:(?:y|e|and|ahora|now|luego|then|despues|tambien|also|por favor|please|dale|ok|bueno|podes|podrias|can you|could you) )*";
+const THIS_WIDGET = `(?:est[eao]|es[eao]|this|that|it)(?: (?:mism[oa] )?(?:${ANY_NOUN}))?`;
+/** The orders that put a series on the widget in focus. The first group is what is put on it. */
+const SERIES_ON_FOCUS: Array<{ compares: boolean; order: RegExp }> = [
+  { compares: false, order: new RegExp(`^${POLITE_LEAD}(?:(?:agrega|suma|anadi|pone)(?:r)?(?:le)?|add|put) (.+) (?:al?|en|to|on|in|into) ${THIS_WIDGET}$`) },
+  { compares: false, order: new RegExp(`^${POLITE_LEAD}(?:agrega|suma|anadi|pone)(?:r)?le (.+)$`) },
+  { compares: true, order: new RegExp(`^${POLITE_LEAD}(?:compara(?:r)?(?:me)?(?:l[oa]s?)?|compare)(?: (?:al? )?${THIS_WIDGET})? (?:con|contra|with|to|against|versus|vs) (.+)$`) },
+];
+
+/**
+ * "Agregale el dólar blue", "comparalo con el blue" with a widget in focus: the series goes on that widget. Only when
+ * the request says series, and dates for them at most: with a reading or a layer it is read further down, as it was.
+ */
+function seriesOnFocus(context: AssistantContext, raw: string): AssistantReply | null {
+  const { index, state, locale } = context;
+  const t = T[locale];
+  const changed = context.touched ?? [];
+  // After "agregá el riesgo país y…", what points means the widget just drawn.
+  if (!focused(context) || changed.some((id) => context.fresh?.has(id))) return null;
+  const widget = state.widgets.find((item) => item.id === changed[changed.length - 1]) ?? focused(context);
+  const text = orderText(raw);
+  for (const { compares, order } of SERIES_ON_FOCUS) {
+    const asked = order.exec(text)?.[1];
+    if (!asked || !widget) continue;
+    // "…el dólar blue desde 2024": the dates are read as "mostralo desde 2024" is, and they are the widget's.
+    const dated = compares ? null : /^(.+?) ((?:desde|a partir de|since|from|(?:(?:en|de|in|over|for) )?(?:(?:los|las|the) )?(?:ultim[oa]s|last)) .+)$/.exec(asked);
+    const range = dated?.[2] ? chartOrder({ ...context, focus: widget.id, touched: undefined }, `mostralo ${dated[2]}`) : null;
+    const period = range && !("actions" in range) ? range : null;
+    const words = period && dated?.[1] ? dated[1] : asked;
+    const hits = findNames(words, index).hits.filter((hit) => (hit.topic.refs ?? []).length > 0);
+    const left = hits.reduce((current, hit) => `${current.slice(0, hit.index)}${" ".repeat(hit.end - hit.index)}${current.slice(hit.end)}`, words);
+    if (hits.length === 0 || left.replace(/(?<![a-z0-9])(?:el|la|los|las|the|y|e|and|con|with|tambien|also|too|series?|por favor|please)(?![a-z0-9])/g, " ").trim().length > 0) continue;
+    const named = hits.flatMap((hit) => hit.topic.refs ?? []).filter((item) => seriesRefIds(item).every((id) => index.has(id)));
+    const items = named.filter((item, position) => named.findIndex((other) => seriesRefKey(other) === seriesRefKey(item)) === position);
+    if (items.length === 0) continue;
+    const fresh = items.filter((item) => !widget.series.some((other) => seriesRefKey(other) === seriesRefKey(item)));
+    const reply = applyEdit(context, { widgets: [widget], by: "focus" }, [seriesChange(context, fresh.length > 0 ? fresh : items, false), ...(period?.changes ?? [])]);
+    return compares ? { ...reply, text: `${reply.text}\n${t.compareByDates}` } : reply;
+  }
+  return null;
+}
+
+/** A question, which places and changes nothing. */
+const ASKS_FIRST = /^(?:que|cual|cuales|cuanto|cuanta|cuantos|cuantas|como|por que|donde|de donde|quien|what|which|how|why|where|who|when|cuando) /;
+
+/**
+ * "Poné un pronóstico de reservas arriba de todo", "agregá el riesgo país después de las licitaciones": a new widget
+ * and its place. The place is taken off and the rest is read as if it had not been said. Null when the request moves a
+ * widget that is there, when the words are a date ("al final de 2023") and when the rest draws nothing.
+ */
+function newWithPlace(context: AssistantContext, raw: string, given: Hint | null): AssistantReply | null {
+  const { index, state, locale, today } = context;
+  const t = T[locale];
+  const said = orderText(raw);
+  const asksNew = has(said, "(?:agrega|suma|anadi|mostra|muestra|dibuja|grafica|arma|trae)(?:r|me)?|add|show(?: me)?|draw|plot|quiero ver|nuev[oa]|new|otr[oa]|another");
+  const puts = has(said, "(?:pone|pon|coloca|ubica)(?:r|me)?|put|place");
+  if ((!asksNew && !puts) || ASKS_FIRST.test(said) || has(said, `${PUTS_ON_IT}|${DUPLICATE_ORDER}|${REMOVE_ORDER}`)) return null;
+
+  const cut = cutter(raw, index);
+  const count = state.widgets.length;
+  let at: number | null = null;
+  let where = "";
+  const ofPanel = "(?: (?:del?|of)(?: the)? (?:panel|tablero|dashboard))?(?! (?:del?|of)(?![a-z0-9]))";
+  if (cut.take(`(?:${TO_TOP})${ofPanel}`)) at = 0;
+  else if (cut.take(`(?:${TO_BOTTOM})${ofPanel}`)) at = count;
+  else {
+    const slot = cut.take("(?:en|a|al|to|in) (?:el |la |the )?(?:lugar|puesto|posicion|position|place|spot) (?:numero |number )?(\\d{1,2})");
+    if (slot) at = Math.max(0, Math.min(count, Number(slot[1]) - 1));
+  }
+  if (at == null) {
+    // A series is a place only for an order that puts: "mostrame el CCL debajo del blue" compares the two.
+    const placing = puts || has(said, "(?:agrega|suma|anadi)(?:r|me)?|add");
+    for (const [before, lead] of [[true, TO_BEFORE], [false, TO_AFTER]] as const) {
+      const match = cut.take(`(?<!por )(?:${lead}) (.+)$`, (found) => {
+        const words = orderText(cut.source.slice(found.index + found[0].length - (found[1] ?? "").length, found.index + found[0].length));
+        if (cut.source.slice(0, found.index).trim().length === 0 || findDates(words, today).length > 0 || findEvents(words).ids.length > 0) return false;
+        const target = targetOf({ ...context, focus: undefined, touched: undefined, previous: undefined }, words, false);
+        if (!target || target.unsure || target.widgets.length === 0 || (target.by === "series" && !placing)) return false;
+        const anchor = (before ? target.widgets[0] : target.widgets[target.widgets.length - 1]) as WidgetSpec;
+        at = state.widgets.indexOf(anchor) + (before ? 0 : 1);
+        where = t.placedBy(before, widgetName(context, anchor));
+        return true;
+      });
+      if (match) break;
+    }
+  }
+  if (at == null) return null;
+  const rest = cut.rest();
+  const words = orderText(rest);
+  if (words.length === 0 || has(words, POINTS_AT_WIDGET)) return null;
+  if (!asksNew && !has(words, `(?:un|una|a|an) (?:[a-z0-9]+ ){0,2}?(?:${ANY_NOUN}|${FORECAST_NOUN})`)) {
+    // "Poné las reservas arriba de todo" moves what is there. With nothing of that series on the panel, it asks for it.
+    const refs = findNames(words, index).hits.flatMap((hit) => hit.topic.refs ?? []);
+    const held = widgetsHolding(state, refs);
+    if (refs.length === 0 || held.exact.length + held.inside.length > 0 || has(words, ANY_NOUN) || targetOf(context, words, false)?.by === "title") return null;
+  }
+  const reply = chartAsked(context, rest, given);
+  const added = reply.actions.filter((action) => action.type === "addWidget").length;
+  if (added === 0 || reply.actions.some((action) => action.type === "replaceWidgets")) return null;
+  return placedFrom(reply, at, where || t.placedAt((at as number) + 1, count + added));
+}
+
+/** The reply with its new widgets put from a place of the panel on, and the line that says so. */
+function placedFrom(reply: AssistantReply, at: number, line: string): AssistantReply {
+  let next = at;
+  const actions = reply.actions.map((action): DashboardAction => (action.type === "addWidget" ? { ...action, index: next++ } : action));
+  return { ...reply, actions, placed: { at, line }, text: `${reply.text}\n${line}` };
+}
+
+/** A reply that takes the place of another, with its widgets where the other one put them. */
+export function withPlaceOf(first: AssistantReply, reply: AssistantReply): AssistantReply {
+  return first.placed ? placedFrom(reply, first.placed.at, first.placed.line) : reply;
+}
+
+/** A title with no verb, beside an order over a widget that is there: "más ancho y título X". Null beside the request for a new one. */
+function editedTitle(context: AssistantContext, raw: string): { title: string; rest: string } | null {
+  const said = looseTitle(raw);
+  if (!said) return null;
+  const rest = orderText(said.rest);
+  if (rest.length === 0) return focused(context) || (context.touched ?? []).length > 0 ? said : null;
+  if (has(rest, "(?:agrega|suma|anadi|mostra|muestra|dibuja|grafica|arma|trae|carga)(?:r|me)?|add|show(?: me)?|draw|plot|load|quiero ver|nuev[oa]|otr[oa]|new|another")) return null;
+  // "Riesgo país, título X" asks for a chart. "Al último gráfico, título X" and "agregale bandas al blue y título X" change one.
+  return namesSeries(context.index, rest) && !has(rest, `${PUTS_ON_IT}|${POINTS_AT_WIDGET}`) && placeIn(rest) == null ? null : said;
+}
+
+/** Whether a request points at a widget in some way, or one is in focus for it to be about. */
+function pointsOrPlaceOrFocus(context: AssistantContext, text: string): boolean {
+  return placeIn(text) != null || focused(context) != null || (context.touched ?? []).length > 0 || context.state.widgets.some((widget) => widget.title != null && has(text, normalizeText(widget.title).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+}
+
+/** Whether the series a request names is on the panel only inside an account or a formula. */
+function isInside(context: AssistantContext, text: string): boolean {
+  const refs = findNames(text, context.index).hits.flatMap((hit) => hit.topic.refs ?? []);
+  const held = widgetsHolding(context.state, refs);
+  return held.exact.length === 0 && held.inside.length > 0;
+}
+
+/** The mark a request names, with the words that name it. */
+function cutMark(text: string): { mark: Mark; word: string } | null {
+  const marks: Array<[Mark, string]> = [
+    ["stack", "(?:(?:en|a|con|como|in|to|as|with) )?(?:(?:barras|areas) )?apilad[oa]s?|(?:(?:in|to|as|with) )?stacked(?: bars?| areas?)?"],
+    ["bars", "(?:(?:en|a|con|como|de|in|to|as|with) )?(?:barras?|columnas?|bars?)(?! de ancho| wide)"],
+    ["area", "(?:(?:en|a|con|como|de|in|to|as|with) )?(?:un |an )?areas?"],
+    ["line", "(?:(?:en|a|con|como|de|in|to|as|with) )?(?:una |a )?(?:lineas?|lines?)"],
+  ];
+  for (const [mark, pattern] of marks) {
+    const match = new RegExp(`(?<![a-z0-9])(?:${pattern})(?![a-z0-9])`).exec(text);
+    if (match) return { mark, word: match[0] };
+  }
+  return null;
+}
+
+/** The reading a request names ("interanual", "base 100"), with the words that name it. */
+function readingSaid(text: string): { transform: Transform; word: string } | null {
+  const lead = "(?:(?:en|a|como|in|to|as) )?(?:(?:su |la |its |the )?(?:variacion|cambio|change) )?";
+  const readings: Array<[Transform, string]> = [
+    ["yoy", `${lead}(?:interanual(?:es)?|yoy|year[ -]over[ -]year|contra un ano atras)(?: change)?`],
+    ["index", `${lead}(?:base 100|indice 100|normalizad[oa]s?|rebased to 100)`],
+    ["cumsum", `${lead}(?:acumulad[oa]s?|cumulative)`],
+    ["diff", "(?:(?:en|a|como|in|to|as) )?(?:variacion absoluta|absolute change)"],
+    ["pct", "(?:(?:en|a|como|in|to|as) )?(?:variacion(?:es)?(?: porcentual(?:es)?| mensual(?:es)?| diarias?)?|cambio porcentual|percent(?:age)? change|% change)"],
+    ["level", "(?:(?:en|a|como|in|to|as) )?(?:niveles|nivel|valores (?:originales|publicados)|published values|levels?)"],
+  ];
+  for (const [transform, pattern] of readings) {
+    const match = new RegExp(`(?<![a-z0-9])(?:${pattern})(?![a-z0-9])`).exec(text);
+    if (match) return { transform, word: match[0] };
+  }
+  return null;
+}
+
+/** The reply that asks which widget, with the ones that fit. Nothing is changed. */
+function ask(context: AssistantContext, widgets: WidgetSpec[]): AssistantReply {
+  const t = T[context.locale];
+  const order = context.state.widgets;
+  const named = widgets.slice(0, 6).map((widget) => t.editPlace(order.indexOf(widget) + 1, widgetName(context, widget)));
+  return { text: t.editWhich(named, widgets.length - named.length), actions: [], citations: [], understood: true, settled: true, suggestions: [], read: "words" };
+}
+
+/** The reply for a target that is not on the panel. */
+function missing(context: AssistantContext, target: Target): AssistantReply {
+  const t = T[context.locale];
+  return { text: target.by === "place" ? t.editNoPlace(context.state.widgets.length) : t.editNotThere, actions: [], citations: [], understood: true, settled: true, suggestions: t.suggestions.slice(0, 4), read: "words" };
+}
+
+/**
+ * Applies changes to the widgets a request is about, one at a time and on the panel each one leaves, so a change the
+ * widget's kind has no use for ("ponele rezago" on a table) is told as not done and never as done.
+ */
+function applyEdit(
+  context: AssistantContext,
+  target: Target,
+  changes: Change[],
+  duplicate = false,
+  where: { to: "top" | "bottom" | "up" | "down" } | { to: "before" | "after"; anchor: string } | { to: "at"; place: number } | null = null,
+): AssistantReply {
+  const t = T[context.locale];
+  if (target.widgets.length === 0) return missing(context, target);
+  if (target.unsure) return ask(context, target.widgets);
+  const known = (id: string) => context.index.has(id);
+  const reply: AssistantReply = { text: "", actions: [], citations: [], understood: true, settled: true, suggestions: [], read: "words" };
+  const lines: string[] = [];
+  let state = context.state;
+  const act = (action: DashboardAction): boolean => {
+    const next = applyActions(state, [action], known);
+    if (JSON.stringify(next) === JSON.stringify(state)) return false;
+    state = next;
+    reply.actions.push(action);
+    return true;
+  };
+  let anchors: WidgetSpec[] = [];
+  if (where && "anchor" in where) {
+    const found = targetOf({ ...context, focus: undefined, touched: undefined, previous: undefined }, where.anchor, false);
+    anchors = (found?.widgets ?? []).filter((widget) => !target.widgets.some((moved) => moved.id === widget.id));
+    if (anchors.length === 0) return { ...reply, text: t.editNoAnchor(where.anchor), suggestions: t.suggestions.slice(0, 4) };
+  }
+  let last: string | null = null;
+  target.widgets.forEach((widget, order) => {
+    const name = widgetName(context, widget);
+    let id = widget.id;
+    if (duplicate) {
+      const before = new Set(state.widgets.map((item) => item.id));
+      const full = state.widgets.length >= MAX_WIDGETS;
+      if (act({ type: "duplicateWidget", id })) id = state.widgets.find((item) => !before.has(item.id))?.id ?? id;
+      else if (full) reply.actions.push({ type: "duplicateWidget", id });
+      lines.push(t.editDuplicated(name));
+      if (full) return;
+    }
+    const did: string[] = [];
+    let useless = 0;
+    for (const change of changes) {
+      const current = state.widgets.find((item) => item.id === id);
+      const patch = current ? change.patch(current) : null;
+      const done = patch != null && act({ type: "updateWidget", id, patch });
+      const after = state.widgets.find((item) => item.id === id);
+      if (done && after) did.push(change.said(after));
+      else useless += 1;
+    }
+    if (did.length > 0) lines.push(t.editChanged(name, did));
+    if (useless > 0) lines.push(t.editUseless(name, t.kindNames[widget.kind], did.length > 0));
+    if (where) {
+      const from = state.widgets.findIndex((item) => item.id === id);
+      const others = state.widgets.filter((item) => item.id !== id);
+      const at = (other: string | undefined) => others.findIndex((item) => item.id === other);
+      let to = from;
+      if (where.to === "top") to = order;
+      else if (where.to === "bottom") to = others.length;
+      else if (where.to === "up") to = from - 1;
+      else if (where.to === "down") to = from + 1;
+      else if (where.to === "at") to = where.place - 1 + order;
+      else if (where.to === "before") to = at(anchors[0]?.id);
+      else to = at(last ?? anchors[anchors.length - 1]?.id) + 1;
+      to = Math.max(0, Math.min(others.length, to));
+      last = id;
+      if (act({ type: "moveWidget", id, toIndex: to })) {
+        const anchor = where.to === "before" ? anchors[0] : anchors[anchors.length - 1];
+        lines.push("anchor" in where && anchor ? t.editMovedBy(name, where.to === "before", widgetName(context, anchor)) : t.editMoved(name, to + 1, state.widgets.length));
+      } else lines.push(t.editInPlace(name));
+    }
+  });
+  return finish(reply, lines, context);
+}
+
+/** What each kind of widget is, for a reader who asks what the one in front of them shows. */
+const ABOUT_KIND: Record<AssistantLocale, Record<WidgetKind, string>> = {
+  es: {
+    chart: "un gráfico de series en el tiempo",
+    stat: "una tarjeta con el último valor publicado de una serie",
+    table: "una tabla con los valores de cada período",
+    scatter: "una dispersión: cada punto es un período, con una serie en cada eje",
+    correlation: "una correlación: cuánto se mueven juntas las series, de −1 a 1. No dice cuál causa a cuál",
+    regression: "una regresión: cuánto de la primera serie acompañan las demás en el rango elegido. No dice qué causa qué",
+    event: "una lectura de antes y después: las series alrededor de una fecha",
+    heatmap: "un mapa de calor: una fila por año y una columna por período",
+    sankey: "un grafo de rutas del dinero: de dónde sale y adónde va, con el ancho de cada enlace según el monto",
+    auctions: "las licitaciones y colocaciones del Tesoro",
+    maturities: "el perfil de vencimientos: cuánto capital y cuántos intereses vencen cada año",
+    bridge: "el puente de reservas: de las reservas brutas a lo que queda, restando cada pasivo línea por línea",
+    flows: "las compras de divisas del período contra lo que cambió el stock de reservas",
+    definitions: "las definiciones de un tema, cada una con su fórmula y su número",
+    simulation: "una simulación: contabilidad sobre series publicadas, no un modelo causal",
+    sources: "la lista de fuentes con su licencia",
+  },
+  en: {
+    chart: "a chart of series over time",
+    stat: "a tile with the last published value of one series",
+    table: "a table with the values of each period",
+    scatter: "a scatter plot: each point is a period, with one series on each axis",
+    correlation: "a correlation: how far the series move together, from −1 to 1. It does not say which causes which",
+    regression: "a regression: how much of the first series goes along with the others over the selected range. It does not say what causes what",
+    event: "a before-and-after reading: the series around a date",
+    heatmap: "a heatmap: one row per year and one column per period",
+    sankey: "a graph of money routes: where it comes from and where it goes, each link as wide as its amount",
+    auctions: "the Treasury's auctions and placements",
+    maturities: "the maturity schedule: how much capital and interest falls due each year",
+    bridge: "the reserves bridge: from gross reserves to what is left, taking out each liability line by line",
+    flows: "the foreign-currency purchases of the period against the change in the stock of reserves",
+    definitions: "the definitions of a subject, each with its formula and number",
+    simulation: "a simulation: arithmetic over published series, not a causal model",
+    sources: "the list of sources with their licenses",
+  },
+};
+
+/**
+ * "¿Qué muestra esto?", "¿en qué unidad está?", "¿de dónde sale el último gráfico?": a question about a widget that is on
+ * the panel, answered from what it draws and from what is published about its series.
+ */
+function aboutReply(context: AssistantContext, raw: string): AssistantReply | null {
+  const { index, today, locale } = context;
+  const t = T[locale];
+  if (context.state.widgets.length === 0) return null;
+  const text = normalizeText(raw).replace(/[¿?¡!.,;:]/g, " ").replace(/\s+/g, " ").trim();
+  // "¿Qué son las bandas?" in front of a chart that has them: the ones of the chart, and not the exchange-rate measure.
+  const seen = focused(context);
+  if (seen?.bands && has(text, `(?:que|para que|como|what|how|explica\\w*|explain) (?:son|es|significan?|miden?|muestran?|dicen|sirven|se (?:leen|calculan)|are|is|do|does)? ?(?:las|los|la|the|estas|these|esas)? ?${BAND_NOUN}`) && !findNames(text, index).hits.some((hit) => (hit.topic.refs ?? []).length > 0)) {
+    return finish({ text: "", actions: [], citations: [], understood: true, settled: true, suggestions: [], read: "words" }, [`${widgetName(context, seen)}. ${t.bandsAbout(bandsInWords(locale, seen.bands))}`], context);
+  }
+  // "¿Qué es el pronóstico?", "¿cuánto da el pronóstico?": how it is made. Its figures are on the card.
+  if (seen?.forecast && seen.series[0] && has(text, FORECAST_NOUN) && /^(?:(?:y|and) )?(?:que|cual|cuanto|como|de donde|para que|explica\w*|es|what|how|where|is|explain) /.test(text) && !namesSeries(index, text)) {
+    return finish(plainReply(""), [`${widgetName(context, seen)}. ${t.forecastAbout(forecastInWords(context, seen.forecast, seen.series[0]))}`], context);
+  }
+  // "What is the latest value?" asks for the value, not for what the widget is.
+  const one = /^(?:what is|what s) (?:the|its) (?:latest|last|current|unit|source|frequency)(?![a-z])/.test(text);
+  const what = !one && has(text, "que (?:muestra|es|mide|dice|significa|representa|grafica|hay|estoy viendo)|explica(?:me|melo|mela|lo|la)?|de que se trata|what (?:is|does|am i)|explain|tell me about|describe");
+  const unit = has(text, "unidad(?:es)?|en que (?:esta|viene)|medid[oa]|units?|measured");
+  const source = has(text, "fuente|de donde (?:salen?|vienen?|salio|sacan)|quien (?:lo |la )?publica|source|who publishes|where do(?:es)?|where is (?:this|it) from");
+  const value = has(text, "ultimo (?:valor|dato)|cuanto (?:vale|esta|da|marca|dio)|valor actual|last value|latest|current value|how much is|cuando (?:se )?actualizo|hasta cuando llega|last updated");
+  const often = has(text, "cada cuanto|frecuencia|how often|frequency");
+  if (!what && !unit && !source && !value && !often) return null;
+  if (has(text, `${REMOVE_ORDER}|agrega\\w*|suma\\w*|add|fuentes|sources`)) return null;
+  const target = targetOf(context, text);
+  if (!target || target.widgets.length === 0) return null;
+  // A series named with no widget is the question that was there: "¿qué es la base monetaria?".
+  if (target.by === "series" || (target.by === "kind" && !has(text, "est[eao]|es[eao]|this|that|panel"))) return null;
+  if (target.by === "touched" || (target.by === "previous" && !what)) return null;
+  if ((target.by === "focus" || target.by === "previous") && !has(text, `${POINTS_AT_WIDGET}|${CHART_NOUN}|${WIDGET_NOUN}`)) {
+    // With no word that points, only a question that names nothing else is about the widget in focus.
+    const words = text.replace(new RegExp(`(?<![a-z])(?:que|en|es|esta|la|el|los|de|donde|salen?|cual|cuanto|unidad|fuente|muestra|mide|ultimo|valor|datos?|vale|hoy|ahora|cada|frecuencia|vienen?|significa|what|where|is|its|the|do|does|show|unit|source|last|latest|current|value|data|come|from|how|often|much|now|publica|quien|actual|explicame|explain|se|actualizo|cuando)(?![a-z])`, "g"), " ").trim();
+    if (words.length > 0) return null;
+  }
+  // The routes, the auctions and the like name no series: their sources are the list of all of them.
+  if (source && !what && target.widgets.every((widget) => widget.series.length === 0)) return null;
+  const only = (one: boolean) => one && !what;
+  const reply: AssistantReply = { text: "", actions: [], citations: [], understood: true, settled: true, suggestions: [], read: "words" };
+  const lines: string[] = [];
+  for (const widget of target.widgets.slice(0, 3)) {
+    const name = widgetName(context, widget);
+    if (what || (!unit && !source && !value && !often)) {
+      lines.push(t.aboutWidget(name, ABOUT_KIND[locale][widget.kind]));
+      const how: string[] = [];
+      if (widget.series.length > 0 && widget.transform !== "level") how.push(t.aboutReading(t.transforms[widget.transform]));
+      if (widget.bands) how.push(t.bandsAbout(bandsInWords(locale, widget.bands)));
+      if (widget.period) how.push(t.periodAbout(periodInWords(locale, widget.period)));
+      if (widget.forecast && widget.series[0]) how.push(t.forecastAbout(forecastInWords(context, widget.forecast, widget.series[0])));
+      if (widget.layers?.length) how.push(t.layersAbout(layersInWords(context, widget.layers)));
+      if (widget.projection) how.push(t.aboutProjection(widget.projection));
+      if (widget.lag) how.push(t.aboutLag(widget.lag));
+      if (widget.anchors) how.push(t.aboutAnchors(widget.anchors.map((anchor) => eventById(anchor)?.[locale] ?? anchor).join("; ")));
+      if (how.length > 0) lines.push(how.join(" "));
+    }
+    if (widget.series.length === 0) {
+      if (!what) lines.push(t.aboutWidget(name, ABOUT_KIND[locale][widget.kind]));
+      continue;
+    }
+    for (const item of widget.series.slice(0, 4)) {
+      const title = refTitle(index, item);
+      const metas = seriesRefIds(item).flatMap((id) => index.get(id) ?? []);
+      const column = refColumn(index, item);
+      const found = column ? valueAt(column, dayNumber(today)) : null;
+      const parts: string[] = [];
+      if (what) {
+        const [meta] = metas;
+        const definition = meta && "id" in item ? (DEFINITIONS.find((entry) => entry.seriesId === meta.id)?.formula ?? meta.formula) : null;
+        parts.push(definition ?? t.aboutAccount);
+      }
+      if (what || only(unit)) parts.push(t.aboutUnit(refUnit(index, item) === FORMULA_UNIT ? t.aboutNoUnit : unitShown(refUnit(index, item)).unit));
+      if (what || only(source)) parts.push(t.aboutSource([...new Set(metas.map((meta) => meta.publisher))].join(", ")));
+      if (only(often)) parts.push(t.aboutOften([...new Set(metas.map((meta) => t.published[meta.frequency]))].join(", ")));
+      if ((what || only(value)) && found) {
+        const shown = unitShown(refUnit(index, item));
+        parts.push(t.aboutValue(`${formatValue(found.value * shown.scale, locale)}${shown.unit.startsWith("%") ? "%" : ""}`, isoDay(found.day)));
+      }
+      lines.push(`${title}. ${parts.join(" ")}`);
+      for (const meta of metas) {
+        const cited = cite(index, meta.id, dayNumber(today));
+        if (cited) reply.citations.push(cited);
+      }
+    }
+    if (widget.series.length > 4) lines.push(t.aboutMore(widget.series.length - 4));
+  }
+  return finish(reply, lines, context);
+}
+
+// ── Widgets that name no series ────────────────────────────────────────────
+
+/** The subjects the definitions are kept by, with the words that name each. No accents. */
+const GROUP_WORDS: Array<[DefinitionGroup, string]> = [
+  ["reserves", "reservas|reserves"],
+  ["fx", "dolar(?:es)?|tipos? de cambio|cambiari[oa]s?|brechas?|dollars?|exchange rates?|fx"],
+  ["prices", "precios|inflacion|ipc|prices|inflation|cpi"],
+  ["money", "dinero|monetari[oa]s?|tasas(?: de interes)?|agregados|money|monetary|interest rates?|rates"],
+  ["fiscal", "fiscal(?:es)?|recaudacion|gasto publico|impuestos|tax(?:es)?|spending"],
+  ["debt", "deuda|bonos|debt|bonds"],
+  ["external", "sector externo|comercio(?: exterior)?|exportaciones|importaciones|balanza|external|trade|exports|imports"],
+  ["social", "social(?:es)?|empleo|salarios?|pobreza|trabajo|ingresos|jobs|employment|wages|poverty|income"],
+  ["activity", "actividad|pbi|pib|emae|activity|gdp|output"],
+  ["markets", "mercados?|acciones|merval|markets?|stocks|shares"],
+];
+
+const ADD_ORDER = "(?:agrega|suma|anadi|pone|mostra|muestra|arma|trae|carga|quiero|dame|inclui)\\w*|add|show|put|give me|include|insert|new|nuev[oa]|widget";
+const BRIDGE_WORDS =
+  "(?:puentes?|cascadas?|escaleras?) (?:de |del |de las |entre )?(?:las )?reservas|(?:puente|cascada) de (?:reservas )?brut[oa]s? a net[oa]s?|(?:de |desde )(?:las )?reservas brutas (?:a|hasta) (?:las )?(?:netas|liquidas)|reservas (?:brutas|netas) (?:linea por linea|paso a paso)|" +
+  "(?:reserves?|gross[ -]to[ -]net) (?:bridge|waterfall)|(?:bridge|waterfall) (?:of|for|from) (?:the )?(?:gross )?reserves|(?:from )?gross (?:reserves )?to net reserves";
+const FLOWS_WORDS =
+  "compras?(?: netas)?(?: de (?:divisas|dolares|reservas))?(?: del? (?:bcra|banco central))? (?:frente al?|contra(?: el)?|vs|versus|y) (?:el )?(?:cambio (?:del |en el |de )?)?stock(?: de reservas)?|(?:cuanto|que parte) de lo que compro (?:el )?(?:bcra|banco central) (?:quedo|se quedo|fue)[a-z ]{0,20}reservas|" +
+  "(?:net |fx |dollar |central bank )*purchases (?:against|vs|versus|and) (?:the )?(?:change in (?:the )?)?(?:stock|reserves stock)|how much of what the central bank bought (?:stayed|ended up)[a-z ]{0,16}reserves";
+
+/** The request for a widget that holds no series: the reserves bridge, the purchases against the stock, the definitions of a subject, the sources. */
+function ownWidget(context: AssistantContext, raw: string, given: Hint | null): AssistantReply | null {
+  const t = T[context.locale];
+  const text = normalizeText(raw).replace(/[¿?¡!.,;:]/g, " ").replace(/\s+/g, " ").trim();
+  if (has(text, REMOVE_ORDER)) return null;
+  const orders = has(text, ADD_ORDER);
+  const wants = (kind: WidgetKind) => given?.kind === kind;
+  const again = has(text, "otr[oa]|another|nuev[oa]|new");
+  const put = (widget: WidgetDraft, line: string): AssistantReply => {
+    const there = context.state.widgets.some((item) => item.kind === widget.kind && item.group === widget.group);
+    const reply: AssistantReply = { text: "", actions: there && !again ? [] : [{ type: "addWidget", widget }], citations: [], understood: true, settled: true, suggestions: [], read: given ? "model" : "words" };
+    const name = widget.group ? `${t.kindNames[widget.kind]} (${t.groups[widget.group]})` : t.kindNames[widget.kind];
+    return finish(reply, [there && !again ? t.already(name) : line], context);
+  };
+  if (has(text, BRIDGE_WORDS) || wants("bridge")) return put({ kind: "bridge" }, t.bridgeAdded);
+  if (has(text, FLOWS_WORDS) || wants("flows")) return put({ kind: "flows" }, t.flowsAdded);
+  // "¿Cuáles son las fuentes?" and "mostrame las fuentes" are answered in words. An order to put them on the panel makes the widget.
+  if ((has(text, "(?:agrega|suma|anadi|pone|inclui)\\w* .*(?:fuentes|sources)|(?:add|put|include|insert) .*sources|(?:widget|lista|panel|cuadro) (?:de |con )(?:las )?fuentes|sources (?:widget|list)|list of (?:the )?sources") && !has(text, "graficos?|charts?")) || (wants("sources") && orders)) {
+    return put({ kind: "sources" }, t.sourcesAdded);
+  }
+  const definitions = has(text, "definiciones|glosario|definitions|glossary") || (has(text, "definicion|definition") && has(text, "widget|ficha|panel"));
+  if (definitions || wants("definitions")) {
+    const at = (pattern: string) => new RegExp(`(?<![a-z0-9])(?:${pattern})(?![a-z0-9])`).exec(text)?.index ?? Number.POSITIVE_INFINITY;
+    const [first] = GROUP_WORDS.map(([group, pattern]) => ({ group, at: at(pattern) })).sort((a, b) => a.at - b.at);
+    const series = findNames(text, context.index).hits.flatMap((hit) => hit.topic.refs ?? []).flatMap(seriesRefIds)[0] ?? given?.candidates[0]?.id;
+    const group = first && Number.isFinite(first.at) ? first.group : series ? context.index.get(series)?.group : undefined;
+    const kept = (item: DefinitionGroup) => DEFINITIONS.some((entry) => entry.group === item);
+    if (group && kept(group)) return put({ kind: "definitions", group }, t.definitionsAdded(t.groups[group]));
+    const offered = DEFINITION_GROUPS.filter(kept);
+    const reply: AssistantReply = { text: "", actions: [], citations: [], understood: true, settled: true, suggestions: offered.slice(0, 4).map((item) => t.definitionsAsk(t.groups[item])), read: "words" };
+    return finish(reply, [group ? t.definitionsNone(t.groups[group], offered.map((item) => t.groups[item]).join(", ")) : t.definitionsWhich(offered.map((item) => t.groups[item]).join(", "))], context);
+  }
+  if (wants("simulation") || has(text, "simula\\w*|simulate|simulation")) {
+    const read = readRequest(context, raw, null);
+    if (read.actions.some((action) => action.type === "addWidget" && action.widget.kind === "simulation")) return { ...read, settled: true };
+    const reply: AssistantReply = { text: "", actions: [], citations: [], understood: true, settled: true, suggestions: [...t.simulationExamples], read: given ? "model" : "words" };
+    return finish(reply, [t.simulationNeeds], context);
+  }
+  return null;
+}
+
+// ── The bands and the range of one chart ───────────────────────────────────
+
+const DEVIATIONS = "(?:desvios?(?: estandar)?|desviacion(?:es)?(?: estandar)?|sigmas?|std|standard[ -]deviations?|deviations?)";
+const FIGURE_WORDS: Record<string, number> = { ...COUNT_WORDS, ...NUMBER_WORDS, uno: 1 };
+const FIGURE_WORD = `(?:\\d+(?:[.,]\\d+)?|${Object.keys(FIGURE_WORDS).sort((a, b) => b.length - a.length).join("|")})`;
+/** "2", "1 y 2", "uno, dos y tres". */
+const FIGURE_LIST = `${FIGURE_WORD}(?:(?: ?, ?(?:(?:y|e|o|and|or) )?| (?:y|e|o|and|or) )${FIGURE_WORD})*`;
+const OBSERVATIONS = "(?:ruedas?|dias?|sesion(?:es)?|periodos?|observacion(?:es)?|cierres?|mes(?:es)?|semanas?|sessions?|days?|periods?|observations?|closes?|months?|weeks?)";
+const BAND_FIGURE = `(?:(?:mas menos )?${FIGURE_LIST}[ -]*(?:${DEVIATIONS}|${OBSERVATIONS})|mas menos ${FIGURE_LIST})(?![a-z0-9])`;
+/** The figures a band is asked with, after its name: "de 1 y 2 desvíos", ", 20 ruedas y 2 desvíos", "(20 sessions)". */
+const BAND_FIGURES = `(?:(?: ?[,(] ?| )(?:(?:y|e|o|and|or|con|with|de|of|at|a|una|ventana|movil|window|calculadas?|sobre|over|the|las|los) )*${BAND_FIGURE}\\)?)*`;
+const BAND_MODE = "(?:estaticas?|fijas?|moviles|movil|rodantes?|static|fixed|rolling|moving)";
+/** The exchange-rate bands of April 2025 and a confidence band are asked for with words of their own. */
+const BAND_NOUN =
+  "(?:(?:(?:bandas?|bands?) (?:de )?)?bollinger(?: bands?)?|(?:bandas?|canal(?:es)?|(?<!confidence |rate |currency |trading |crawling )bands?|channels?))(?![a-z0-9])" +
+  "(?! (?:de |del |estaticas |fijas |moviles )?(?:cambiari|flotacion|tipo de cambio|confianza|exchange))(?! (?:(?:de|of) (?:precios?|\\d{3,}(?!\\d)(?! ?" +
+  `${OBSERVATIONS}))|entre|between)(?![a-z]))`;
+const BAND_PHRASE = new RegExp(
+  `(?<![a-z0-9])(?:(?:(?:sin|without|no|con|y|e|with|and) )?(?:(?:sus?|its|unas?|las?|the|el) )?(?:(?:mas menos )?${FIGURE_LIST}[ -]*(?:${DEVIATIONS}|${OBSERVATIONS})[ -]+)?(?:${BAND_MODE} )?(?:(?:mas menos )?${FIGURE_LIST}[ -]*(?:${DEVIATIONS}|${OBSERVATIONS})[ -]+)?(?:${DEVIATIONS} )?` +
+    `${BAND_NOUN}(?: ${BAND_MODE}(?![a-z0-9]))?(?: (?:de|of) (?:los )?${DEVIATIONS}(?![a-z0-9]))?(?: ?\\(?\\d+ ?[,;] ?\\d\\)?(?![a-z0-9])(?: ${DEVIATIONS}(?![a-z0-9]))?)?${BAND_FIGURES}(?:,? ${BAND_MODE}(?![a-z0-9]))?|` +
+    `(?:(?:con|y|with|and|a|at) )?mas menos ${FIGURE_LIST}(?:[ -]*${DEVIATIONS})?(?![a-z0-9]))`,
+  "g",
+);
+const MEAN_NAME = `(?:media|promedio|mean|average)(?: (?:movil|simple))*(?: (?:de|a|of) ${FIGURE_LIST} ${OBSERVATIONS})?`;
+/** "Con su media y bandas…", "its 50-day moving average and…": the mean is part of the bands and not a reading of the series. */
+const MEAN_BEFORE = new RegExp(`(?:^|[ ,]+)(?:(?:con|y|with|and) )?(?:(?:su|la|el|una|its|the|a) )?(?:${FIGURE_LIST}[ -]${OBSERVATIONS} )?(?:(?:moving|rolling|simple) )?${MEAN_NAME}[ ,]*$`);
+const MEAN_AFTER = new RegExp(`^[ ,]*(?:y|con|and|with|alrededor de|around|sobre) (?:su|la|its|the) ${MEAN_NAME}(?![a-z0-9])(?! (?:de|of) )`);
+/** The same figures away from the name: "…del dólar blue, 20 ruedas y 2 desvíos". They end in deviations, so "últimos 3 meses" is never one. */
+const LOOSE_FIGURES = new RegExp(
+  `[ ,]+(?:(?:de|a|con|of|at|with|y|and) )*(?:${FIGURE_LIST}[ -]${OBSERVATIONS}[ ,]+(?:(?:y|con|and|with) )?(?:(?:de|a|of|at) )?)?(?:mas menos )?${FIGURE_LIST}[ -]*${DEVIATIONS}(?![a-z0-9])`,
+);
+const LOOSE_WINDOW = new RegExp(
+  `[ ,]+(?:(?:con|with|y|and|en|de|a|in) )*(?:(?:una|la|the) )?(?:ventana|window)(?: movil)? (?:de |of )?${FIGURE_LIST}(?: ${OBSERVATIONS})?(?![a-z0-9])|, ?(?:(?:con|de|a|with|over) )?${FIGURE_LIST} (?:ruedas|sesiones|observaciones|sessions|observations)(?![a-z0-9])`,
+);
+
+/** "±3σ", "+/- 2σ" and "2,5 desvíos" in words and figures that survive the taking off of the signs. */
+const signsInWords = (raw: string): string =>
+  raw
+    .replace(/\s*(?:±|\+\s?\/\s?[-−–])\s*/g, " mas menos ")
+    .replace(/\s*[σΣ]/g, " sigmas")
+    .replace(/(\d),(5|25|75)(?=\s*(?:desv|sigma|std|standard|dev))/gi, "$1.$2");
+
+interface BandsSaid {
+  mode?: BandsSpec["mode"];
+  /** The length of the window, in the unit it was said in. */
+  window?: { count: number; unit: string };
+  levels: BandsSpec["levels"];
+  /** Deviations asked for that no band is drawn at: 2.5, 4. */
+  odd: number[];
+  bollinger: boolean;
+  /** "Sin bandas". */
+  without: boolean;
+  /** The request without the words of the bands, and where they were in it. */
+  rest: string;
+  at: number;
+}
+
+/** What a cut leaves at the ends of a request: "de la deuda por moneda", ", últimos 3 meses". */
+const tidied = (rest: string): string =>
+  rest
+    .replace(/\s+/g, " ")
+    .replace(/\s+,/g, ",")
+    .replace(/^[\s,.;:¿¡]+|[\s,;:]+$/g, "")
+    .replace(/^(?:(?:un|una|el|la|a|an|the|gr[aá]ficos?|charts?)\s+)?(?:de|del|of|para|for)\s+/i, "")
+    .trim();
+
+const figuresOf = (list: string): number[] =>
+  [...list.matchAll(new RegExp(`(?<![a-z0-9])${FIGURE_WORD}(?![a-z0-9])`, "g"))].flatMap(([word]) =>
+    /^[1-3],[1-3]$/.test(word) ? word.split(",").map(Number) : [FIGURE_WORDS[word] ?? Number(word.replace(",", "."))],
+  );
+
+/**
+ * The mean and the bands a request asks for, with the request that is left. Null when it asks for none. "Bandas" by
+ * itself is also the exchange-rate measure, so it only counts beside a figure, a mode or a word that joins it to a
+ * series ("el blue con bandas"). An order about a chart ("sacale las bandas") has already said what it is about.
+ */
+function bandsSaid(context: AssistantContext, raw: string, ordered = false): BandsSaid | null {
+  const composed = signsInWords(raw.trim().normalize("NFC")).replace(/\s+/g, " ").trim();
+  const plain = plainText(composed);
+  // Taking the accents off keeps every character in its place, so what is cut from one is cut from the other.
+  const source = plain.length === composed.length ? composed : plain;
+  const found = [...plain.matchAll(BAND_PHRASE)].find((match) => {
+    const words = match[0];
+    const deviations = has(words, `${DEVIATIONS}|mas menos .*|bollinger`);
+    const joined = /^(?:con|y|e|with|and|sin|without|no) (?!(?:las?|the|el) )/.test(words);
+    if (!deviations && !(has(words, "bandas?|bands?") && (ordered || joined || has(words, `${BAND_MODE}|${OBSERVATIONS}`)))) return false;
+    const text = normalizeText(plain);
+    const at = text.indexOf(normalizeText(words));
+    return !findNames(text, context.index).hits.some((hit) => hit.index <= at && hit.end >= at + normalizeText(words).length);
+  });
+  if (!found) return null;
+  const said = [found[0]];
+  let start = found.index;
+  let end = start + found[0].length;
+  const before = MEAN_BEFORE.exec(plain.slice(0, start));
+  if (before && (before.index === 0 || /^[ ,]*(?:con|y|with|and|su|la|el|una|its|the) /.test(before[0]))) {
+    said.push(before[0]);
+    start = before.index;
+  }
+  const after = MEAN_AFTER.exec(plain.slice(end));
+  if (after) {
+    said.push(after[0]);
+    end += after[0].length;
+  }
+  let rest = `${source.slice(0, start)} ${source.slice(end)}`;
+  for (const pattern of [LOOSE_FIGURES, LOOSE_WINDOW]) {
+    const loose = pattern.exec(plainText(rest));
+    if (!loose) continue;
+    said.push(loose[0]);
+    rest = `${rest.slice(0, loose.index)} ${rest.slice(loose.index + loose[0].length)}`;
+  }
+  const bollinger = has(found[0], "bollinger");
+  const levels = new Set<number>();
+  let window: BandsSaid["window"];
+  for (const words of said) {
+    for (const match of words.matchAll(new RegExp(`(?<![a-z0-9])(mas menos )?(${FIGURE_LIST})(?:[ -]*(${DEVIATIONS})|[ -]*(${OBSERVATIONS}))?(?![a-z0-9])`, "g"))) {
+      const figures = figuresOf(match[2] ?? "");
+      // "Bollinger (20, 2)": with no unit the long one is the window. A bare "una" is an article.
+      if (match[4]) window ??= { count: figures[0] ?? 0, unit: match[4] };
+      else if (match[1] || match[3] || /\d/.test(match[2] ?? "")) {
+        for (const figure of figures) {
+          if (figure >= BAND_WINDOW.min && (figures.length > 1 || !match[3])) window ??= { count: figure, unit: "" };
+          else levels.add(figure);
+        }
+      }
+    }
+  }
+  const mode = said.some((words) => has(words, "estaticas?|fijas?|static|fixed")) ? "static" : said.some((words) => has(words, BAND_MODE)) ? "rolling" : undefined;
+  return {
+    ...(mode ? { mode } : {}),
+    ...(window ? { window } : {}),
+    levels: BAND_LEVELS.filter((level) => levels.has(level)),
+    odd: [...levels].filter((level) => !(BAND_LEVELS as number[]).includes(level)),
+    bollinger,
+    without: /^(?:sin|without|no) /.test(found[0]),
+    rest: tidied(rest),
+    at: start,
+  };
+}
+
+/** The window in observations of the series: a length in calendar months or weeks is counted in its own calendar. */
+function bandWindow(window: NonNullable<BandsSaid["window"]>, frequency: Frequency): number {
+  const calendar = /^(?:mes|month|semana|week)/.test(window.unit) ? periodsIn(`${window.count} ${/^(?:mes|month)/.test(window.unit) ? "meses" : "semanas"}`, frequency) : null;
+  return Math.max(BAND_WINDOW.min, Math.min(BAND_WINDOW.max, Math.round(calendar ?? window.count)));
+}
+
+/** What was asked of the bands and could not be: a window past the limits, a level no band is drawn at. */
+function bandLimits(context: AssistantContext, said: BandsSaid, frequency: Frequency): string[] {
+  const t = T[context.locale];
+  const lines: string[] = [];
+  if (said.window) {
+    const used = bandWindow(said.window, frequency);
+    const past = said.window.count < BAND_WINDOW.min || said.window.count > BAND_WINDOW.max;
+    if (past && used !== said.window.count && (used === BAND_WINDOW.min || used === BAND_WINDOW.max)) lines.push(t.bandsWindow(`${said.window.count}${said.window.unit ? ` ${said.window.unit}` : ""}`, used, BAND_WINDOW.min, BAND_WINDOW.max));
+  }
+  if (said.odd.length > 0) lines.push(t.bandsLevels(said.odd.map((level) => formatValue(level, context.locale)).join(", ")));
+  return lines;
+}
+
+const bandLevels = (locale: AssistantLocale, levels: BandsSpec["levels"]): string => {
+  const names = levels.map((level) => `±${level}σ`);
+  return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")}${T[locale].bandsAnd}${names[names.length - 1]}`;
+};
+const bandsInWords = (locale: AssistantLocale, bands: BandsSpec): string => T[locale].bandsWhat(bands.mode === "rolling", bandLevels(locale, bands.levels), bands.window);
+
+const periodInWords = (locale: AssistantLocale, period: WidgetPeriod): string =>
+  typeof period === "string" ? T[locale].periodNames[period] : T[locale].periodDates(period.from, period.to);
+
+/** The units a range is said in, with the months in each and, for the ones shorter than a month, the days. */
+const LENGTH_UNITS: Array<{ pattern: string; months: number; days: number }> = [
+  { pattern: "dias?|days?", months: 0, days: 1 },
+  { pattern: "semanas?|weeks?", months: 0, days: 7 },
+  { pattern: "mes(?:es)?|months?", months: 1, days: 30.4375 },
+  { pattern: "trimestres?|quarters?", months: 3, days: 91.3125 },
+  { pattern: "semestres?", months: 6, days: 182.625 },
+  { pattern: "anos?|years?", months: 12, days: 365.25 },
+];
+const LENGTH_UNIT = LENGTH_UNITS.map((unit) => unit.pattern).join("|");
+const LENGTH_COUNT = `\\d{1,3}|${Object.keys(FIGURE_WORDS).sort((a, b) => b.length - a.length).join("|")}|a`;
+const LAST_LENGTH = new RegExp(
+  `(?<![a-z0-9])(?:(?:en|de|para|por|con|over|for|in|from|during|durante|a) )*(?:(?:los|las|el|la|the|del) )?(?:ultim[oa]s?|last|past|pasad[oa]s?) (?:(${LENGTH_COUNT}) )?(${LENGTH_UNIT})(?![a-z0-9])`,
+);
+const THIS_YEAR = "este ano|en lo que va del ano|this year|ytd|year to date";
+/** "El blue en 6 meses": a length with no word that says it ends today. */
+const BARE_LENGTH = new RegExp(`(?<![a-z0-9])(?:en|in|over|for|durante) (${LENGTH_COUNT}) (${LENGTH_UNIT})(?= *$| (?:en|con|como|in|as|with|y|and) )`);
+
+/** A length that ends today as the range of a chart. One the panel offers follows its range; any other is kept as its dates. */
+function periodOf(context: AssistantContext, count: number, word: string): WidgetPeriod | null {
+  const unit = LENGTH_UNITS.find((item) => new RegExp(`^(?:${item.pattern})$`).test(word));
+  if (!unit || count < 1) return null;
+  const months = unit.months > 0 ? count * unit.months : ({ 30: 1, 90: 3, 180: 6, 365: 12 }[count * unit.days] ?? 0);
+  const named = WIDGET_PERIODS.find((item) => Number.parseInt(item, 10) === months);
+  // One of those ends where the panel's range ends, so on a panel that shows the past it would not be the last months.
+  if (named && context.state.range.to >= addDays(context.today, -31)) return named;
+  const from = addDays(context.today, -Math.round(count * unit.days));
+  return { from: from < context.extent.from ? context.extent.from : from, to: context.today };
+}
+const countSaid = (word: string | undefined): number => (word == null || word === "a" ? 1 : (FIGURE_WORDS[word] ?? Number(word)));
+
+/** The length a request says for what it draws. The words of a name and the length of a window ("volatilidad en 30 ruedas") are not one. */
+function lengthSaid(context: AssistantContext, raw: string): { period: WidgetPeriod; last: boolean } | null {
+  const text = normalizeText(raw).replace(/[¿?¡!.,;:]+(?= |$)/g, "").trim();
+  const blank = (current: string, from: number, to: number) => `${current.slice(0, from)}${" ".repeat(to - from)}${current.slice(to)}`;
+  const own = findNames(text, context.index)
+    .hits.reduce((current, hit) => blank(current, hit.index, hit.end), text)
+    .replace(WINDOW_SAID, (words) => " ".repeat(words.length));
+  const last = LAST_LENGTH.exec(own);
+  const bare = last ? null : BARE_LENGTH.exec(own);
+  const match = last ?? bare;
+  if (!match) {
+    if (!has(own, THIS_YEAR)) return null;
+    return { period: { from: `${context.today.slice(0, 4)}-01-01`, to: context.today }, last: true };
+  }
+  const period = periodOf(context, countSaid(match[1]), match[2] ?? "");
+  return period ? { period, last: last != null } : null;
+}
+
+/** A reading in which "en 6 meses" is part of what is measured ("cuánto subió en 6 meses") and not the dates of the chart. */
+const MEASURED_OVER =
+  "acumulad\\w*|vari\\w*|cambi\\w*|sub\\w*|baj\\w*|cay\\w*|crec\\w*|gan\\w*|perd\\w*|aument\\w*|movil\\w*|media|promedio|volatilidad|suma|proyec\\w*|pronost\\w*|extrapol\\w*|venc\\w*|cumulative|change\\w*|rose|risen|fell|fallen|grew|grown|gain\\w*|lost|moving|rolling|average|mean|volatility|forecast\\w*|project\\w*|due";
+
+const draftsOf = (reply: AssistantReply): WidgetDraft[] => reply.actions.flatMap((action): WidgetDraft[] => (action.type === "addWidget" ? [action.widget] : []));
+const sameDraft = (reply: AssistantReply, from: WidgetDraft, to: WidgetDraft): DashboardAction[] =>
+  reply.actions.map((action) => (action.type === "addWidget" && action.widget === from ? { ...action, widget: to } : action));
+
+/** Gives the one chart a reply draws a range of its own, in place of moving the panel's. The reply comes back as it was when it draws anything else. */
+export function withOwnRange(context: AssistantContext, reply: AssistantReply, period: WidgetPeriod): AssistantReply {
+  const t = T[context.locale];
+  const [only, ...more] = draftsOf(reply);
+  if (!only || only.kind !== "chart" || only.period || more.length > 0) return reply;
+  const moved = reply.actions.flatMap((action) => (action.type === "setRange" ? [t.range(action.from, action.to)] : []));
+  const text = reply.text
+    .split("\n")
+    .filter((line) => !moved.includes(line))
+    .join("\n");
+  return { ...reply, actions: sameDraft(reply, only, { ...only, period }).filter((action) => action.type !== "setRange"), text: `${text}\n${t.periodOwn(periodInWords(context.locale, period))}` };
+}
+
+/** "GD30/AL30" for two series with a ticker: the name the panel gives the pair when it is built by hand. */
+function pairLabel(index: SeriesIndex, a: string, b: string): string | undefined {
+  const names = [a, b].map((id) => /\(([A-Z][A-Z0-9]{1,5})\)/.exec(index.get(id)?.title ?? "")?.[1]);
+  return names[0] && names[1] ? names.join("/") : undefined;
+}
+
+/**
+ * A request for a new chart with its mean and its bands, or with dates of its own ("…, últimos 3 meses"). The rest of
+ * it is read as any other request, and the chart that comes out is given what these words say. Null when they say
+ * neither. An order over the whole panel, or one that draws several widgets, still moves the panel's range.
+ */
+function chartWithBands(context: AssistantContext, raw: string, given: Hint | null): AssistantReply | null {
+  const { index, state, locale } = context;
+  const t = T[locale];
+  // "Ponele bandas al riesgo país": an order over a chart that is not on the panel, so it is the request for one.
+  const ordered = /^(?:(?:y|and|ahora|now) )*(?:agrega|suma|pone|hace|da|dibuja)(?:r)?les? /.exec(normalizeText(raw)) != null;
+  const found = bandsSaid(context, raw, ordered);
+  const body = !found ? raw : ordered ? found.rest.replace(/^(?:(?:y|and|ahora|now)\s+)*\S+\s+(?:al?|del?)\s+/i, "") : found.rest;
+  const said = found && !found.without ? found : null;
+  const length = lengthSaid(context, body);
+  if (!found && !length) return null;
+  const text = normalizeText(body);
+  const names = (words: string) => findNames(normalizeText(words), index).hits.filter((hit) => (hit.topic.refs ?? []).length > 0);
+  const named = names(body);
+  if (said && named.length === 0 && (context.carried ?? []).length === 0 && namingWordCount(text) === 0) {
+    return { text: t.bandsWhich, actions: [], citations: [], understood: true, settled: true, suggestions: [...t.bandsExamples], read: given ? "model" : "words" };
+  }
+  // The model's kind was read with the words that are gone: a before and after seen in "bandas", a range in "últimos 3 meses".
+  const unsaid = given?.kind != null && ((said != null && given.kind !== "chart") || (given.kind === "range" && named.length > 0));
+  const hint = given && unsaid ? { ...given, kind: null } : given;
+  const bare: AssistantContext = { ...context, state: { ...state, widgets: [] } };
+  let reply = readOthers(said ? bare : context, body, hint);
+  const holds = (draft: WidgetDraft) => {
+    const keys = (draft.series ?? []).map(seriesRefKey);
+    return state.widgets.filter((widget) => widget.kind === "chart" && keys.length > 0 && keys.length === widget.series.length && keys.every((key, at) => seriesRefKey(widget.series[at] as SeriesRef) === key));
+  };
+  if (!said && draftsOf(reply).length === 0 && named.length > 0 && reply.actions.every((action) => action.type === "setRange")) {
+    // The series is on the panel already, over the panel's dates. Over other dates it is another chart.
+    const fresh = readOthers(bare, body, hint);
+    const [only, ...more] = draftsOf(fresh);
+    if (only?.kind === "chart" && more.length === 0 && holds(only).length > 0) reply = fresh;
+  }
+  const lines: string[] = [];
+  if (said) {
+    // "Spread GD30/AL30": the two as a percentage, the way the panel writes it.
+    const spread = /(?<![a-z])spread(?![a-z])/i;
+    if (spread.test(body)) {
+      const ratio = readOthers(bare, body.replace(spread, "ratio"), hint);
+      const [only, ...more] = draftsOf(ratio);
+      const pair = more.length === 0 ? pairOf(only?.series?.[0]) : null;
+      const [a, b] = [pair && index.get(pair.a), pair && index.get(pair.b)];
+      if (only && pair && a && b && only.series?.length === 1) {
+        const form = a.unit === b.unit ? "spread" : defaultPairForm(a, b);
+        reply = { ...ratio, actions: sameDraft(ratio, only, { ...only, series: [pairRef(pair.a, pair.b, form)] }) };
+        if (form === "spread") lines.push(t.bandsSpread(refTitle(index, { id: pair.a }), refTitle(index, { id: pair.b })));
+      }
+    }
+  }
+  const period = length && (length.last ? reply.actions.some((action) => action.type === "setRange") : plainLines(reply, text)) ? length.period : null;
+  if (period) reply = withOwnRange(context, reply, period);
+  if (said && reply.understood) {
+    const drafts = draftsOf(reply);
+    const charts = drafts.filter((draft) => draft.kind === "chart");
+    // "El blue con bandas y las reservas": the bands go on the chart of the series named right before them.
+    const before = names(raw.slice(0, said.at)).flatMap((hit) => hit.topic.refs ?? []).flatMap(seriesRefIds);
+    const near = [...before].reverse().flatMap((id) => charts.find((draft) => (draft.series ?? []).some((item) => seriesRefIds(item).includes(id))) ?? []);
+    const chart = near[0] ?? charts[0];
+    const [first] = chart?.series ?? [];
+    if (chart && first && chart.mark !== "stack") {
+      const frequency = refFrequency(index, first);
+      const bands: BandsSpec = {
+        mode: said.mode ?? "rolling",
+        window: said.window ? bandWindow(said.window, frequency) : BAND_WINDOW.fallback,
+        levels: said.levels.length > 0 ? said.levels : said.bollinger ? [2] : [1, 2],
+      };
+      const quotient = "expr" in first ? /^\[([^\]]+)\] \/ \[([^\]]+)\]$/.exec(first.expr) : null;
+      const pair = quotient?.[1] && quotient[2] ? { a: quotient[1], b: quotient[2], form: "ratio" as const } : pairOf(first);
+      const series = pair ? [pairRef(pair.a, pair.b, pair.form, pairLabel(index, pair.a, pair.b)), ...(chart.series ?? []).slice(1)] : (chart.series ?? []);
+      reply = { ...reply, actions: sameDraft(reply, chart, { ...chart, series, bands }) };
+      const which = series.length > 1 || drafts.length > 1 ? refTitle(index, series[0] as SeriesRef) : null;
+      lines.push(t.bandsDrawn(bandsInWords(locale, bands), which), ...bandLimits(context, said, frequency));
+    } else if (chart) lines.push(t.bandsStacked);
+    else if (drafts[0]) lines.push(t.bandsNoChart(t.kindNames[drafts[0].kind]));
+  }
+  if (!said && !period) return reply;
+  const [only, ...more] = draftsOf(reply);
+  if (only && more.length === 0 && !has(text, "agrega\\w*|suma\\w*|anadi\\w*|otr[oa]|nuev[oa]|add|another|new")) {
+    const same = holds(only).find((widget) => JSON.stringify([widget.bands ?? null, widget.period ?? null]) === JSON.stringify([only.bands ?? null, only.period ?? null]));
+    if (same) return { ...reply, actions: reply.actions.filter((action) => action.type !== "addWidget"), text: t.already(widgetName(context, same)), settled: true };
+  }
+  return { ...reply, text: [reply.text, ...lines].join("\n"), ...(said ? { settled: true } : {}) };
+}
+
+/** Whether a reply draws one chart of series as they are published, asked for with no word for a change or an account over a length. */
+function plainLines(reply: AssistantReply, text: string): boolean {
+  const [only, ...more] = draftsOf(reply);
+  return only?.kind === "chart" && more.length === 0 && (only.transform ?? "level") === "level" && !only.projection && (only.series ?? []).every((item) => !("expr" in item)) && !has(text, MEASURED_OVER);
+}
+
+interface ChartOrder {
+  changes: Change[];
+  target: Target;
+  /** The request without the words that said these changes. */
+  rest: string;
+  /** What was asked and could not be, told after the change. */
+  notes: string[];
+}
+
+/** Takes a field off a widget. It is a null so it is still there after the action goes through JSON; the panel drops it. */
+const OFF = null as unknown as undefined;
+
+/** Verbs of an order over a chart that is there. */
+const SETTING_VERBS =
+  "(?:agrega|suma|anadi|pone|pon|hace|da|dibuja|marca|senala|anota|destaca|resalta|saca|quita|borra|elimina|pasa|cambia|deja|usa|mostra|extende|estira|alarga|lleva)(?:r|me|le|les|lo|la|los|las|rle|rles|rlo|rla)?|add|put|make|set|use|change|switch|turn|give|show|draw|mark|flag|annotate|highlight|extend|remove|delete|drop|hide|take";
+const TAKES_OFF = "(?:saca|quita|borra|elimina)(?:r|me|le|les|rle|rles)?|remove|delete|drop|hide|take (?:off|out|away)";
+const PUTS_ON = "(?:agrega|suma|anadi|pone|pon|hace|da|dibuja|marca)(?:r|me|le|les|rle|rles)?|add|put|give|draw|mark";
+/** "Agregale", "marcale": the pronoun says it is something for a chart that is there. */
+const PUTS_ON_IT = "(?:agrega|suma|anadi|pone|hace|da|dibuja|marca)(?:r)?les?";
+const orderText = (words: string): string => normalizeText(words).replace(/[,;:.!?]+(?= |$)/g, "").replace(/\s+/g, " ").trim();
+const namesSeries = (index: SeriesIndex, words: string): boolean => findNames(words, index).hits.some((hit) => (hit.topic.refs ?? []).length > 0);
+const lineCharts = (state: DashboardState): WidgetSpec[] => state.widgets.filter((widget) => widget.kind === "chart" && widget.series.length > 0);
+const plainReply = (text: string): AssistantReply => ({ text, actions: [], citations: [], understood: true, settled: true, suggestions: [], read: "words" });
+
+/** Whether a word is left that is no order, no noun of a widget and no way to size, place or draw one: "patitas". */
+const unreadWords = (words: string): boolean =>
+  words
+    .replace(new RegExp(`(?<![a-z0-9])(?:${[FULL_WIDTH, HALF_WIDTH, WIDER, NARROWER, TO_TOP, TO_BOTTOM, MOVE_ORDER, DUPLICATE_ORDER, POINTS_AT_WIDGET, ANY_NOUN, SETTING_VERBS].join("|")}|arriba|abajo|off|out|away|proyeccion|extrapolacion|recta|tendencia|projection|trend|eventos|hitos|events|milestones|titulo|title)(?![a-z0-9])`, "g"), " ")
+    .split(" ")
+    .some((word) => /^[a-z]{3,}$/.test(word) && !carriesNothing(word) && !IDLE_WORDS.has(word));
+
+/** The widget a request says, or the one it can only mean. A word that finds nothing never means the one in focus. */
+function aimAt(context: AssistantContext, words: string): Target | null {
+  const found = targetOf(context, words) ?? targetOf(context, `esto ${words}`);
+  return found && (found.by === "focus" || found.by === "touched" || found.by === "previous") && unreadWords(words) ? null : found;
+}
+
+/** The one chart that fits when the words leave several, or none, to choose from. */
+function narrowed(found: Target | null, fits: WidgetSpec[]): Target | null {
+  if (found && !found.unsure) return found;
+  const pool = found ? fits.filter((widget) => found.widgets.includes(widget)) : fits;
+  return pool.length === 1 ? { widgets: pool, by: "kind" } : pool.length > 1 ? { widgets: pool, by: "kind", unsure: true } : found;
+}
+
+/**
+ * The chart an order over something drawn on it is about: `left` is the request without that something. It is null
+ * when the request asks for a new chart, and a reply when it names a widget that is not on the panel.
+ */
+function chartAimed(context: AssistantContext, left: string, ask: { off: boolean; points: boolean; fits: WidgetSpec[]; none: string }): Target | AssistantReply | null {
+  const { index, state } = context;
+  const names = namesSeries(index, left);
+  if (names && !ask.points) return null;
+  let found = aimAt(context, left);
+  if (!found && !names && !ask.points && !has(left, SETTING_VERBS)) return null;
+  // "Agregale bandas a patitas", "…al widget del Merval": a widget that is not there. It is never another measure.
+  if (!found && ask.points && unreadWords(left)) return missing(context, { widgets: [], by: "title" });
+  if (found?.by === "series") {
+    const drawn = lineCharts(state).filter((widget) => found?.widgets.includes(widget));
+    const noun = has(left, `${CHART_NOUN}|${WIDGET_NOUN}`);
+    if (found.widgets.length === 0 && (noun || ask.off)) return missing(context, { widgets: [], by: "title" });
+    // "Ponele bandas al riesgo país" with no chart of it: a new one is drawn.
+    if (drawn.length === 0 && !noun) return null;
+    if (drawn.length > 0) found = { ...found, widgets: drawn };
+  }
+  if (!found || found.unsure) {
+    // An order to take something off is about a chart that has it.
+    if (ask.off && ask.fits.length === 0) return plainReply(ask.none);
+    if (!found && namingWordCount(left.replace(new RegExp(`(?<![a-z0-9])(?:${SETTING_VERBS})(?![a-z0-9])`, "g"), " ")) > 0) return null;
+    found = narrowed(found, ask.fits);
+  }
+  return found;
+}
+
+/**
+ * The orders over what a chart carries besides its series, read in turn: what is marked on it, its forecast, and its
+ * bands and range. Each takes its words out of the request, and the next reads what is left.
+ */
+function chartOrder(context: AssistantContext, raw: string): ChartOrder | AssistantReply | null {
+  let order = null as ChartOrder | null;
+  let rest = raw;
+  for (const read of [marksOrder, forecastOrder, bandsOrder]) {
+    const [one, ...more]: WidgetSpec[] = order?.target.widgets ?? [];
+    const found: ChartOrder | AssistantReply | null = read(one && more.length === 0 ? { ...context, touched: [one.id] } : context, rest);
+    if (!found) continue;
+    // "Agregale una línea en 5 y sacale las bandas" with no bands: what could be done is done, and the rest is told.
+    if ("actions" in found) {
+      if (!order) return found;
+      order.notes.push(found.text);
+      continue;
+    }
+    rest = found.rest;
+    order = { changes: [...(order?.changes ?? []), ...found.changes], target: order?.target ?? found.target, rest, notes: [...(order?.notes ?? []), ...found.notes] };
+  }
+  return order && { ...order, rest: orderText(order.rest) };
+}
+
+/** The orders over the forecast of a chart: one more, another horizon, method or level, or none. */
+function forecastOrder(context: AssistantContext, raw: string): ChartOrder | AssistantReply | null {
+  const { index, state, locale, today } = context;
+  const t = T[locale];
+  const said = forecastSaid(raw, { index, today, bare: true });
+  if (!said) return null;
+  const charts = lineCharts(state);
+  const drawn = charts.filter((widget) => widget.forecast);
+  const left = orderText(bandsSaid(context, said.rest, true)?.rest ?? said.rest);
+  const off = said.at >= 0 && (said.without || has(left, TAKES_OFF));
+  let target: Target;
+  if (said.at < 0) {
+    // "Usá Holt", "al 95%", "a 24 meses": with no word for a forecast they are said of a chart that has one.
+    if (namesSeries(index, left) || unreadWords(left) || has(left, "mostra\\w*|show|agrega\\w*|add|compar\\w*|proyect\\w*|extend\\w*|ventana|window|desfase|rezago|lag|bandas?|bands?")) return null;
+    const only = !said.method && !said.level && !said.odd;
+    // "Pasalo a 6 meses" is its range. The bare length, with nothing else, is how far the forecast goes.
+    if (only && left.length > 0) return null;
+    const found = aimAt(context, left);
+    const aimed = only || (found && !found.unsure) ? found : narrowed(found, drawn);
+    if (!aimed || aimed.widgets.length === 0) return null;
+    if (!aimed.unsure && !aimed.widgets.some((widget) => widget.forecast)) return only || !aimed.widgets.some((widget) => charts.includes(widget)) ? null : plainReply(t.forecastNone);
+    target = aimed;
+  } else {
+    const adds = has(left, PUTS_ON);
+    const points = off || said.points || has(left, `${PUTS_ON_IT}|(?:pasa|cambia|deja|usa)(?:r|le|me)?|${POINTS_AT_WIDGET}`) || placeIn(left) != null;
+    const aimed = chartAimed(context, left, { off, points, fits: off || (!adds && drawn.length > 0) ? drawn : charts, none: t.forecastNone });
+    if (!aimed || "actions" in aimed) return aimed;
+    target = aimed;
+    if (!target.unsure && target.widgets.length > 0) {
+      if (off && !target.widgets.some((widget) => widget.forecast)) return plainReply(t.forecastNone);
+      if (!off && target.widgets.every((widget) => widget.kind === "chart" && widget.mark === "stack")) return plainReply(t.forecastStacked);
+    }
+  }
+  // The first forecast of a chart with no dates of its own. Dates said in the same order win: "…y mostralo en 12 meses".
+  const dated = lengthSaid(context, said.rest) != null || findDates(left, today).length > 0;
+  const roomFor = (widget: WidgetSpec): WidgetPeriod | null =>
+    off || dated || widget.forecast || widget.period || widget.kind !== "chart" || widget.mark === "stack" || !widget.series[0] ? null : forecastRoom(context, forecastSpec(context, said, widget.series[0]).spec, widget.series[0]);
+  const change: Change = {
+    patch: (widget) => {
+      const [first] = widget.series;
+      if (widget.kind !== "chart" || !first) return null;
+      if (off) return widget.forecast ? { forecast: OFF } : null;
+      const room = roomFor(widget);
+      return widget.mark === "stack" ? null : { forecast: forecastSpec(context, said, first, widget.forecast).spec, ...(room ? { period: room } : {}) };
+    },
+    said: (after) => {
+      const [first] = after.series;
+      if (!after.forecast || !first) return t.forecastOff;
+      return `${forecastInWords(context, after.forecast, first)}${after.series.length > 1 ? ` (${refTitle(index, first)})` : ""}`;
+    },
+  };
+  const [one] = target.widgets;
+  const notes = off || !one?.series[0] ? [] : forecastSpec(context, said, one.series[0], one.forecast).notes;
+  const room = one && !target.unsure ? roomFor(one) : null;
+  if (room) notes.push(t.forecastRoom(periodInWords(locale, room)));
+  return { changes: [change], target, rest: said.rest, notes };
+}
+
+/** The orders over what is marked on a chart: a level, a note on a date, an account of its series as one more line, or any of them taken off. */
+function marksOrder(context: AssistantContext, raw: string): ChartOrder | AssistantReply | null {
+  const { index, state, locale } = context;
+  const t = T[locale];
+  const plain = orderText(raw);
+  const charts = lineCharts(state);
+  if (has(plain, `${TAKES_OFF}|sin|without`) && !has(plain, "agrega\\w*|suma\\w*|mostra\\w*|add|show")) {
+    const said = marksOff(context, raw) ?? lineMarkOff(context, raw);
+    if (!said || (said.loose && !charts.some((widget) => (widget.layers ?? []).some(said.fits)))) return null;
+    const marked = charts.filter((widget) => (widget.layers ?? []).length > 0);
+    const holding = marked.filter((widget) => widget.layers?.some(said.fits));
+    const aimed = chartAimed(context, orderText(said.rest), { off: true, points: true, fits: holding.length > 0 ? holding : marked, none: t.layersNone(locale === "es" ? "El panel" : "The panel") });
+    if (!aimed || "actions" in aimed) return aimed;
+    const [one] = aimed.widgets;
+    if (!aimed.unsure && one && !aimed.widgets.some((widget) => widget.layers?.some(said.fits))) {
+      return plainReply(one.layers?.length ? t.layersMissing(widgetName(context, one), layersInWords(context, one.layers)) : t.layersNone(widgetName(context, one)));
+    }
+    let gone: ChartLayer[] = [];
+    const change: Change = {
+      patch: (widget) => {
+        gone = (widget.layers ?? []).filter(said.fits);
+        const kept = (widget.layers ?? []).filter((layer) => !said.fits(layer));
+        return gone.length === 0 ? null : { layers: kept.length > 0 ? kept : OFF };
+      },
+      said: () => t.layersOut(layersInWords(context, gone)),
+    };
+    // The verb goes with the marks: what is left never takes the widget off.
+    return { changes: [change], target: aimed, rest: said.rest.replace(/(?<![\p{L}])(?:sac[aá]|quit[aá]|borr[aá]|elimin[aá]|remove|delete|drop|hide)(?:r?les?|r|me)?(?![\p{L}])/iu, " ").trim(), notes: [] };
+  }
+
+  const said = marksSaid(context, raw, true);
+  if (!said) return lineMarkOrder(context, raw);
+  // "Un pronóstico a 30 ruedas y una línea en 0": the words of the rest of the order do not say which chart.
+  const forecastless = forecastSaid(said.rest, { index, today: context.today })?.rest ?? said.rest;
+  const left = orderText(bandsSaid(context, forecastless, true)?.rest ?? forecastless);
+  // "Agregá el riesgo país con una línea en 1.000" asks for a chart; "dibujá una línea en 1.500 en el dólar blue", for a line.
+  const after = !namesSeries(index, normalizeText(raw.slice(0, said.at))) && has(left, `${PUTS_ON}`);
+  const points = after || has(left, `${PUTS_ON_IT}|${POINTS_AT_WIDGET}`) || placeIn(left) != null;
+  const aimed = chartAimed(context, left, { off: false, points, fits: charts, none: "" });
+  if (!aimed || "actions" in aimed) return aimed;
+  /** The layers of a chart with the new ones: a level or a note that is there already is said again, and not drawn twice. */
+  const joined = (widget: WidgetSpec): { layers: ChartLayer[]; fresh: ChartLayer[]; left: number } => {
+    const there = widget.layers ?? [];
+    const fresh = marksOn(context, said, widget.series).map((layer): ChartLayer => {
+      const same = there.find((item) => sameLayer(item, layer));
+      // With no label in the request, the one it had stays.
+      return layer.type === "rule" && same?.type === "rule" ? { ...same, ...layer } : layer;
+    });
+    const replaced = there.map((item) => fresh.find((layer) => sameLayer(item, layer)) ?? item);
+    const added = fresh.filter((layer) => !there.some((item) => sameLayer(item, layer)));
+    const room = Math.max(0, MAX_LAYERS - there.length);
+    return { layers: [...replaced, ...added.slice(0, room)], fresh: fresh.filter((layer) => !added.slice(room).includes(layer)), left: Math.max(0, added.length - room) };
+  };
+  const [one] = aimed.widgets;
+  const full = !aimed.unsure && one?.kind === "chart" ? joined(one) : null;
+  if (full && full.left > 0 && full.fresh.length === 0) return plainReply(t.layersFull(MAX_LAYERS, full.left));
+  let drawn: ChartLayer[] = [];
+  const change: Change = {
+    patch: (widget) => {
+      if (widget.kind !== "chart" || widget.series.length === 0) return null;
+      const next = joined(widget);
+      drawn = next.fresh;
+      return { layers: next.layers };
+    },
+    said: () => layersInWords(context, drawn),
+  };
+  return { changes: [change], target: aimed, rest: said.rest, notes: [...(full && full.left > 0 ? [t.layersFull(MAX_LAYERS, full.left)] : []), ...(one?.kind === "chart" ? marksNotes(context, said, one.period) : [])] };
+}
+
+/**
+ * "Agregale el promedio de 200 ruedas en punteado": an account of the chart's first series drawn over it as one more
+ * line. It takes the words that say it is for a chart that is there, or a way to draw the line. Null for anything else.
+ */
+function lineMarkOrder(context: AssistantContext, raw: string): ChartOrder | null {
+  const { index, state } = context;
+  const cut = cutter(raw, index);
+  if (!has(cut.seen, OVERLAY_WORDS) || new RegExp(BAND_NOUN).test(cut.seen)) return null;
+  const verb = cut.take(`(?:(?:y|and|now|ahora) )*(?:(?:agrega|suma|anadi|pone|dibuja)(?:r)?(?:les?|me)?|add|put|draw)`);
+  if (!verb || cut.seen.slice(0, verb.index).trim().length > 0) return null;
+  const style = cut.take(STYLE_PHRASE);
+  const place = cut.take(`(?:(?:al?|en|to|on|in) )?(?:(?:el|la|este|esta|ese|the|this|that) )?(?:(?:${PLACE_WORD}) )?(?:${CHART_NOUN}|${WIDGET_NOUN})(?: \\d{1,2})?`) ?? cut.take("(?:al?|to) (?:(?:el|la|los|las|the) )?#+");
+  // In a message that has just drawn the series, its average is one more request, as it was: a style says it is a line over it.
+  const its = /les?$/.test(verb[0]) || /(?<![a-z])(?:su|its) /.test(cut.seen);
+  if (!style && !place && !(its && (context.touched ?? []).length === 0)) return null;
+  cut.take("(?:(?:una?|an?|la|the) )?(?:linea|line) (?:con|de|del|with|of)");
+  const words = cut.rest();
+  const target = place ? targetOf(context, normalizeText(place.words)) : targetOf(context, "esto");
+  const [one, ...more] = (target?.widgets ?? []).filter((widget) => lineCharts(state).includes(widget));
+  if (!target || !one || more.length > 0 || !one.series[0]) return null;
+  const line = overlayOf(context, words, one.series[0]);
+  if (!line) return null;
+  const dressed = styleIn(style?.[0]);
+  const layer: ChartLayer = { type: "line", ref: line, ...(dressed ? { style: dressed } : {}) };
+  const change: Change = {
+    patch: (widget) => {
+      const there = (widget.layers ?? []).filter((item) => !sameLayer(item, layer));
+      return there.length >= MAX_LAYERS ? null : { layers: [...there, layer] };
+    },
+    said: () => layersInWords(context, [layer]),
+  };
+  const full = (one.layers ?? []).length >= MAX_LAYERS && !(one.layers ?? []).some((item) => sameLayer(item, layer));
+  return { changes: [change], target: { ...target, widgets: [one], unsure: false }, rest: "", notes: full ? [T[context.locale].layersFull(MAX_LAYERS, 1)] : [] };
+}
+
+/** "Sacale el promedio de 200 ruedas": the line drawn over a chart, said by its account. Null when no chart has it. */
+function lineMarkOff(context: AssistantContext, raw: string): MarksOff | null {
+  const cut = cutter(raw, context.index);
+  if (!has(cut.seen, OVERLAY_WORDS)) return null;
+  cut.take(`${TAKES_OFF}|sin|without`);
+  const place = cut.take(`(?:(?:al?|del?|en|from|of|on) )?(?:(?:el|la|este|esta|the|this) )?(?:(?:${PLACE_WORD}) )?(?:${CHART_NOUN}|${WIDGET_NOUN})`);
+  const words = cut.rest();
+  const keys = new Set(
+    lineCharts(context.state)
+      .filter((widget) => widget.layers?.some((layer) => layer.type === "line"))
+      .flatMap((widget) => {
+        const line = overlayOf(context, words, widget.series[0] as SeriesRef);
+        return line ? [seriesRefKey(line)] : [];
+      }),
+  );
+  return keys.size === 0 ? null : { fits: (layer) => layer.type === "line" && keys.has(seriesRefKey(layer.ref)), loose: true, rest: place?.words ?? "" };
+}
+
+/**
+ * The orders over the bands and the range of a chart that is on the panel: "agregale bandas", "pasalo a bandas
+ * estáticas", "ventana de 60", "mostralo en 6 meses", "sacale el rango propio". Null when the request holds none, or
+ * when it asks for a new chart.
+ */
+function bandsOrder(context: AssistantContext, raw: string): ChartOrder | AssistantReply | null {
+  const { index, state, locale, today } = context;
+  const t = T[locale];
+  const clean = orderText;
+  const names = (words: string) => namesSeries(index, words);
+  const charts = lineCharts(state);
+  const banded = charts.filter((widget) => widget.bands);
+  const changes: Change[] = [];
+  const notes: string[] = [];
+  let target: Target | null = null;
+  let text = clean(signsInWords(raw));
+  const aim = (words: string): Target | null => aimAt(context, words);
+
+  const said = bandsSaid(context, raw, true);
+  if (said) {
+    const left = clean(said.rest);
+    const removes = said.without || has(left, TAKES_OFF);
+    const adds = has(left, PUTS_ON);
+    const points = removes || has(left, `${PUTS_ON_IT}|${POINTS_AT_WIDGET}`) || placeIn(left) != null;
+    // "Sacale las bandas" to a before and after are its own: they are read further down.
+    const events = aim(left)?.widgets ?? [];
+    if (events.length > 0 && events.every((widget) => widget.kind === "event") && !said.mode && said.levels.length === 0) return null;
+    const found = chartAimed(context, left, { off: removes, points, fits: removes || (!adds && banded.length > 0) ? banded : charts, none: t.bandsNone });
+    if (!found || "actions" in found) return found;
+    target = found;
+    const more = has(left, "(?:agrega|suma|anadi)(?:r|me|le|les|rle|rles)?|tambien|add|also");
+    changes.push({
+      patch: (widget) => {
+        const { bands } = widget;
+        if (widget.kind !== "chart" || widget.series.length === 0) return null;
+        if (removes) {
+          const kept = bands?.levels.filter((level) => !said.levels.includes(level)) ?? [];
+          if (!bands || (said.levels.length > 0 && kept.length === bands.levels.length)) return null;
+          return { bands: said.levels.length > 0 && kept.length > 0 ? { ...bands, levels: kept } : OFF };
+        }
+        if (widget.mark === "stack") return null;
+        const from: BandsSpec = bands ?? { mode: "rolling", window: BAND_WINDOW.fallback, levels: said.bollinger ? [2] : [1, 2] };
+        const levels = said.levels.length === 0 ? (said.bollinger ? ([2] as BandsSpec["levels"]) : from.levels) : more && bands ? BAND_LEVELS.filter((level) => bands.levels.includes(level) || said.levels.includes(level)) : said.levels;
+        const window = said.window ? bandWindow(said.window, refFrequency(index, widget.series[0] as SeriesRef)) : from.window;
+        return { bands: { mode: said.mode ?? (said.window ? "rolling" : from.mode), window, levels } };
+      },
+      said: (after) => (after.bands ? bandsInWords(locale, after.bands) : t.bandsOff),
+    });
+    const [first] = found.widgets;
+    if (!removes && first?.series[0]) notes.push(...bandLimits(context, said, refFrequency(index, first.series[0])));
+    text = left;
+  } else if (!has(text, "antes|before|despues|after|agrega|mostrame|add|show me")) {
+    // "Ventana de 60", "pasalo a móviles": said of a chart that has bands. The window of a before and after is another one.
+    const length = new RegExp(`(?<![a-z0-9])(?:(?:con|with|usa|use|a|una|la|the) )*(?:ventana|window)(?: movil)?(?: (?:de|of|a|to))* (${FIGURE_WORD})(?: (${OBSERVATIONS}))?(?![a-z0-9])|(?<![a-z0-9])(?:(?:a|una) )?(${FIGURE_WORD})[ -](${OBSERVATIONS}) window`).exec(text);
+    const mode = /(?<![a-z0-9])(?:(?:a|en|to|como|as) )?(estaticas|moviles|fijas|static|rolling)(?= *$)/.exec(text);
+    const match = length ?? mode;
+    if (match) {
+      const left = `${text.slice(0, match.index)} ${text.slice(match.index + match[0].length)}`.replace(/\s+/g, " ").trim();
+      const found = aim(left) ?? (state.widgets.some((widget) => widget.kind === "event") ? null : narrowed(null, banded));
+      if (found && found.widgets.length > 0 && found.widgets.every((widget) => widget.bands)) {
+        target = found;
+        const window = length ? { count: countSaid(length[1] ?? length[3]), unit: length[2] ?? length[4] ?? "" } : null;
+        const order: BandsSaid = { ...(window ? { window } : {}), levels: [], odd: [], bollinger: false, without: false, rest: left, at: 0 };
+        changes.push({
+          patch: (widget) => {
+            if (!widget.bands) return null;
+            if (!window) return { bands: { ...widget.bands, mode: /^(?:est|fij|sta)/.test(mode?.[1] ?? "") ? "static" : "rolling" } };
+            return { bands: { ...widget.bands, mode: "rolling", window: bandWindow(window, refFrequency(index, widget.series[0] as SeriesRef)) } };
+          },
+          said: (after) => (after.bands ? bandsInWords(locale, after.bands) : t.bandsOff),
+        });
+        if (found.widgets[0]?.series[0]) notes.push(...bandLimits(context, order, refFrequency(index, found.widgets[0].series[0])));
+        text = left;
+      }
+    }
+  }
+
+  // Its own range: taken off, then given.
+  const shared =
+    /(?<![a-z0-9])(?:(?:saca|quita|borra|elimina)(?:le|les|r|rle)?|sin|remove|drop|without) (?:(?:el|su|la|its|the) )?(?:own )?(?:(?:rango|periodo) propio|rango|periodo|(?:own )?(?:date )?range)(?: (?:de fechas|propio))?(?![a-z0-9])|(?<![a-z0-9])(?:(?:que )?(?:usa|use|siga|segui|volve|vuelva|volvelo|pasalo|ponelo|dejalo)(?:lo|la)? (?:a |con |en )?)(?:el |al )?(?:mismo )?(?:rango|periodo)(?: de fechas)? (?:del|que el) panel(?![a-z0-9])|(?<![a-z0-9])(?:(?:use|follow|match|back to|go back to|put it back on) )+(?:the )?(?:panel s|panel|same) (?:date )?(?:range|timeline|dates)(?: as the panel)?(?![a-z0-9])/.exec(
+      text,
+    );
+  if (shared) {
+    const left = `${text.slice(0, shared.index)} ${text.slice(shared.index + shared[0].length)}`.replace(/\s+/g, " ").trim();
+    const found = target ?? narrowed(aim(left), charts.filter((widget) => widget.period));
+    if (found) {
+      target = found;
+      changes.push({ patch: (widget) => (widget.period ? { period: OFF } : null), said: () => t.periodOff });
+      text = left;
+    }
+  } else {
+    const match = LAST_LENGTH.exec(text) ?? new RegExp(`(?<![a-z0-9])(?:en|a|de|in|to|over|for|durante) (?:the )?(${LENGTH_COUNT}) (${LENGTH_UNIT})(?![a-z0-9])`).exec(text);
+    const left = match ? `${text.slice(0, match.index)} ${text.slice(match.index + match[0].length)}`.replace(/\s+/g, " ").trim() : text;
+    const wide = placeIn(left) == null && has(left, "panel|tablero|dashboard|todo|everything|linea temporal|timeline|rango|range");
+    const other = has(left, "desfase|rezago|adelanto|lag|ventana|window|antes|before|despues|after|extend\\w*|compar\\w*|cruza\\w*|cross|base \\d+") || has(left, MEASURED_OVER.replace("sub\\w*|baj\\w*|", "").replace("cambi\\w*|", ""));
+    // "Poné el gráfico de reservas en 6 meses": a series with the noun that says it is a widget of the panel.
+    const byName = names(left) && has(left, `(?:el|the|al|del) (?:${CHART_NOUN})`) && has(left, "pone|pon|pasa|deja|cambia|put|set|make|change");
+    const plainly = targetOf(context, left, false);
+    // "Pasá todos los gráficos a 6 meses". "Mostrame los gráficos en los últimos 6 meses" is about the panel, as it was.
+    const all = plainly?.by === "kind" && has(left, "todos|todas|all|both|ambos") && has(left, "pone|pon|pasa|deja|cambia|put|set|make|change");
+    const points = all || has(left, POINTS_AT_WIDGET) || placeIn(left) != null || plainly?.by === "title";
+    if (!wide && !other && (target || byName || (points && !names(left)))) {
+      const found = target ?? aim(left);
+      const drawn = found?.widgets.filter((widget) => charts.includes(widget)) ?? [];
+      // "…un pronóstico a 20 ruedas y mostralo desde 2024": the chart was just given a range, and these are the dates it asks for.
+      const ranged = found?.by === "touched" && found.widgets.some((widget) => widget.period != null);
+      const direct = found != null && (found.by === "focus" || found.by === "place" || found.by === "title" || ranged);
+      let period = match ? periodOf(context, countSaid(match[1]), match[2] ?? "") : null;
+      let words = left;
+      if (!period && direct) {
+        // "Mostralo desde 2024": the dates are said of the widget that is pointed at.
+        const [first, second] = findDates(text, today);
+        const end = second?.end ?? today;
+        if (first && first.start < end && (second || has(text, "desde|since|from|a partir de"))) {
+          period = { from: first.start < context.extent.from ? context.extent.from : first.start, to: end > context.extent.to ? context.extent.to : end };
+          words = text.slice(0, first.index).replace(/(?:desde|since|from|a partir de|entre|between|de)?(?: (?:el|the))? *$/, "").trim();
+        }
+      }
+      if (period && found && (drawn.length > 0 || direct)) {
+        const own = period;
+        target = found;
+        changes.push({ patch: (widget) => (widget.kind === "chart" && widget.series.length > 0 ? { period: own } : null), said: (after) => (after.period ? t.periodSaid(periodInWords(locale, after.period)) : t.periodOff) });
+        text = words;
+      }
+    }
+  }
+  return target && changes.length > 0 ? { changes, target, rest: text, notes } : null;
+}
+
+// ── The forecast of a chart ────────────────────────────────────────────────
+
+/** What a request says stays aligned in two copies, so words found without their accents are cut out of the request with them. */
+interface Cutter {
+  /** The request with its accents and capitals, and blanks where words were taken. */
+  readonly source: string;
+  /** The same without accents or capitals. A series' name is covered with "#", so none of its words is read as something else. */
+  readonly seen: string;
+  /** Takes the first words that fit out of both copies. */
+  take(pattern: string, fits?: (match: RegExpExecArray) => boolean): (RegExpExecArray & { words: string }) | null;
+  blank(from: number, to: number): void;
+  cover(from: number, to: number): void;
+  /** What is left, without the commas and the joining words the cuts leave loose. */
+  rest(): string;
+}
+
+function cutter(raw: string, index?: SeriesIndex): Cutter {
+  const composed = raw.trim().normalize("NFC").replace(/\s+/g, " ");
+  const plain = plainText(composed);
+  let source = plain.length === composed.length ? composed : plain;
+  let seen = plain;
+  const over = (text: string, from: number, to: number, fill: string) => `${text.slice(0, from)}${fill.repeat(Math.max(0, to - from))}${text.slice(to)}`;
+  const cover = (from: number, to: number) => {
+    seen = over(seen, from, to, "#");
+  };
+  const blank = (from: number, to: number) => {
+    source = over(source, from, to, " ");
+    seen = over(seen, from, to, " ");
+  };
+  if (index) {
+    // `normalizeText` of the request, with the place each character has in it.
+    let text = "";
+    const at: number[] = [];
+    for (let place = 0; place < plain.length; place += 1) {
+      const letter = plain[place] as string;
+      if (!/[a-z0-9%/.\-+]/.test(letter) && (text.length === 0 || text.endsWith(" "))) continue;
+      text += /[a-z0-9%/.\-+]/.test(letter) ? letter : " ";
+      at.push(place);
+    }
+    for (const hit of findNames(text.trimEnd(), index).hits) {
+      if ((hit.topic.refs ?? []).length > 0) cover(at[hit.index] ?? 0, (at[hit.end - 1] ?? plain.length - 1) + 1);
+    }
+  }
+  return {
+    get source() {
+      return source;
+    },
+    get seen() {
+      return seen;
+    },
+    take(pattern, fits) {
+      const every = new RegExp(`(?<![a-z0-9#])(?:${pattern})(?![a-z0-9#])`, "g");
+      for (let match = every.exec(seen); match; match = every.exec(seen)) {
+        if (match[0].length === 0) {
+          every.lastIndex += 1;
+          continue;
+        }
+        if (fits && !fits(match)) continue;
+        const words = source.slice(match.index, match.index + match[0].length);
+        blank(match.index, match.index + match[0].length);
+        return Object.assign(match, { words });
+      }
+      return null;
+    },
+    blank,
+    cover,
+    rest: () =>
+      tidied(source.replace(/\s+/g, " ").replace(/(?:\s*,\s+|\s+,\s*)+/g, ", "))
+        .replace(/(?:[\s,]+(?:y|e|and|con|with|de|del|al?|en|at|as|como|usando|using))+[\s,.;:!?]*$/i, "")
+        .replace(/^(?:(?:y|e|and|con|with)\s+)+/i, "")
+        .trim(),
+  };
+}
+
+const FORECAST_NOUN = "(?:pronostic[a-z]*|prediccion(?:es)?|predeci[a-z]*|forecast[a-z]*|predict[a-z]*)";
+/** A forecast someone else publishes: the survey of the Central Bank is a series, and not something to calculate. */
+const FORECAST_SURVEY = "rem|relevamiento de expectativas|expectativas de mercado|analistas|consultoras|survey|analysts|market expectations";
+/** The narrower names go first: "Holt-Winters" and "Holt amortiguado" hold the word "Holt". */
+const FORECAST_METHOD_WORDS: Array<[ForecastMethod, string]> = [
+  ["holt-winters", "holt[ -]?(?:y |and )?winters|suavizado (?:exponencial )?estacional|seasonal (?:exponential )?smoothing"],
+  ["holt-damped", "holt (?:con )?(?:amortiguad[oa]|freno)|(?:amortiguad[oa]|damped)(?: holt)?(?: trend)?|tendencia (?:amortiguada|que se frena)|fading trend"],
+  ["holt", "holt|tendencia suavizada|smoothed trend|suavizado exponencial|exponential smoothing"],
+  ["snaive", "(?:ingenu[oa]|naive) estacional|estacional ingenu[oa]|seasonal[ -]naive|misma epoca(?: del ano pasado| de la temporada anterior)?"],
+  ["naive", "ingenu[oa]|naive"],
+  ["ar", "auto ?-?r?regres(?:iv[oa]|ion|ive|sion)(?: \\(ar\\))?"],
+];
+/** Words that name a method only beside "método", "con" or "usá": by themselves they say something else. */
+const FORECAST_METHOD_LED: Array<[ForecastMethod, string]> = [
+  ["naive", "ultimo valor(?: conocido)?|last value"],
+  ["drift", "deriva|drift|cambio promedio|average change"],
+  ["snaive", "estacional|seasonal"],
+  ["ar", "ar"],
+  ["auto", "automatic[oa]?|auto"],
+];
+const METHOD_WORD = "(?:metodo|modelo|method|model)";
+const METHOD_LEAD = `(?:(?:y|e|and|con|with|usando|using|por|segun|mediante|en|by|via|de) )*(?:(?:el|un|una|la|the|a|an|su|its) )*(?:${METHOD_WORD} (?:(?:de|of|a|al|to) )?)?(?:(?:el|un|una|la|the|a|an) )?`;
+const INTERVAL_NOUN = "(?:intervalos?(?: de (?:confianza|prediccion))?|bandas? de (?:confianza|prediccion)|(?:confidence|prediction) (?:intervals?|bands?|level)|intervals?|confianza|confidence)";
+const PERCENT_SAID = "(\\d{1,3}(?:[.,]\\d+)?) ?(?:%|por ciento|percent|per cent)";
+const AHEAD_COUNT = `\\d{1,4}|${Object.keys(FIGURE_WORDS).sort((a, b) => b.length - a.length).join("|")}|an?`;
+const AHEAD_UNIT = `${PERIOD_WORDS}|semestres?|half[ -]years?`;
+const AHEAD_TAIL = "(?: (?:vista|adelante|hacia adelante|ahead|out))?";
+
+interface ForecastSaid {
+  horizon?: { count: number; unit: string; said: string } | { until: string };
+  method?: ForecastMethod;
+  level?: ForecastSpec["level"];
+  /** A level asked for that no interval is drawn at: 90. */
+  odd?: string;
+  /** The word for a forecast is in the request, and where. -1 when only its horizon, its method or its level is said. */
+  at: number;
+  /** "Pronosticalo", "forecast it": the word itself points at a chart. */
+  points: boolean;
+  /** "Sin pronóstico". */
+  without: boolean;
+  /** "Pronóstico de la inflación": the series comes after the word, and not before it. */
+  ahead: string | null;
+  /** The word is said more than once: a forecast of each series. */
+  each: boolean;
+  rest: string;
+}
+
+const YEAR_END = "(?:(?:para|hasta|a|by|until|through|for|to|at) )*(?:(?:el|the) )?(?:(?:fin(?:es)?|cierre) (?:de|del)|(?:year[ -])?end of(?: the)?)(?: (?:el|este|this))? (ano que viene|proximo ano|next year|ano|year|(?:19|20)\\d{2})|(?:(?:para|hasta|by|until|for|at|to) )*(?:the )?year[ -]end";
+
+/**
+ * The forecast a request asks for, with the request that is left: "pronóstico de X para los próximos 12 meses, con
+ * Holt, al 95%". The horizon, the method and the level are taken out before any name or date is read, so "próximos 12
+ * meses" is neither the title of a series nor a range. With `bare` the word for a forecast can be missing: "a 24
+ * meses", "usá Holt" and "al 95%" are said of a chart that has one. Null when nothing of it is said.
+ */
+function forecastSaid(raw: string, { index, today, bare = false }: { index?: SeriesIndex; today?: string; bare?: boolean } = {}): ForecastSaid | null {
+  const cut = cutter(raw, index);
+  const noun = cut.take(
+    `(?:(?:cual (?:es|seria|va a ser)|what (?:is|s|would be)|how about) )?(?:(?:y|e|and|con|with|mas|plus|sin|without|no) )*(?:(?:su|un|una|el|la|its|an?|the) )*${FORECAST_NOUN}(?: (?:it|this|that|them)(?![a-z0-9]))?`,
+  );
+  if (!noun && !bare) return null;
+  if (noun && has(plainText(raw), FORECAST_SURVEY)) return null;
+  const at = noun?.index ?? -1;
+  const end = noun ? at + noun[0].length : -1;
+  const ahead = noun && /^\s*(?:de|del|of|for|para|sobre)\s/.test(cut.seen.slice(end)) ? cut.source.slice(end) : null;
+  const again = noun ? cut.take(`(?:(?:el|la|un|una|the|an?) )?${FORECAST_NOUN}`) : null;
+
+  let method: ForecastMethod | undefined;
+  for (const [name, pattern] of FORECAST_METHOD_WORDS) {
+    if (cut.take(`${METHOD_LEAD}(?:${pattern})(?: ${METHOD_WORD})?`)) {
+      method = name;
+      break;
+    }
+  }
+  if (!method) {
+    for (const [name, pattern] of FORECAST_METHOD_LED) {
+      const led = `(?:(?:y|e|and) )?(?:(?:con|usando|usa|with|using|use|by|por) (?:(?:el|la|un|una|the|an?) )?(?:${METHOD_WORD} (?:(?:de|of) )?)?|(?:(?:el|la|un|una|the|an?) )?${METHOD_WORD} (?:(?:de|of|a|al|to) )?(?:(?:el|la|the) )?)`;
+      if (cut.take(`${led}(?:${pattern})(?: ${METHOD_WORD})?`)) {
+        method = name;
+        break;
+      }
+    }
+  }
+
+  const lead = "(?:(?:y|con|with|and) )?(?:(?:sus?|un|una|el|la|the|an?|its) )*";
+  const percent =
+    cut.take(`${lead}(?:(?:${INTERVAL_NOUN}|nivel|level) (?:(?:al|del?|a|of|at|to) )?|(?:al|del|de un|con un|a un|at|with an?|with) )(?:(?:un|el|the) )?${PERCENT_SAID}(?: (?:de )?(?:${INTERVAL_NOUN}|probabilidad|level))*`) ??
+    cut.take(`${lead}${PERCENT_SAID} ${INTERVAL_NOUN}`);
+  // "Con su intervalo": every forecast has one, so with no figure it is the usual one. "Bandas" alone are the ones of the mean.
+  if (!percent && noun) cut.take(`(?:(?:y|con|with|and) )(?:(?:sus?|un|una|el|la|the|an?|its) )*${INTERVAL_NOUN}`);
+  const asked = percent?.[1]?.replace(",", ".");
+  const level = asked === "80" || asked === "95" ? (Number(asked) as ForecastSpec["level"]) : undefined;
+
+  // The length of a window ("la media móvil de 20 ruedas") and the figures of a band are not how far ahead.
+  for (const pattern of [WINDOW_SAID, BAND_PHRASE]) for (const match of [...cut.seen.matchAll(pattern)]) cut.cover(match.index, match.index + match[0].length);
+  const past = (match: RegExpExecArray) => /(?:ultim[oa]s?|last|past|pasad[oa]s?|hace|cada|every|esperada|expected) $/.test(cut.seen.slice(0, match.index));
+  const after = (match: RegExpExecArray) => !past(match) && match.index >= end;
+  const beside = (match: RegExpExecArray) => after(match) || (!past(match) && cut.seen.slice(match.index + match[0].length, Math.max(at, 0)).trim().length === 0);
+  const joined = "(?:(?:y|and) )?";
+  const close = noun && today ? cut.take(YEAR_END) : null;
+  const closing = !close || !today ? null : /^\d/.test(close[1] ?? "") ? Number(close[1]) : Number(today.slice(0, 4)) + (/viene|proximo|next/.test(close[1] ?? "") ? 1 : 0);
+  const coming = closing == null && noun ? cut.take("(?:(?:para|en|a|durante|de|del) )*(?:(?:el|la) )?(mes|ano|trimestre|semestre|semana) que viene") : null;
+  const span =
+    closing != null || coming ? null :
+    cut.take(`${joined}(?:(?:para|en|a|durante|de|por|for|over|in|hasta) )*(?:(?:los|las|el|la|the) )?(?:proxim[oa]s?|siguientes?|next|coming|following) (?:(${AHEAD_COUNT})[ -])?(${AHEAD_UNIT})`) ??
+    cut.take(`${joined}(?:(?:a|para|por|de|en|con|hasta|for|over|to|of|in|with) )+(?:(?:un|an?) (?:horizonte|horizon) (?:de|of) )?(${AHEAD_COUNT})[ -](${AHEAD_UNIT})${AHEAD_TAIL}`, after) ??
+    cut.take(`${joined}(?:(?:con|with) )?(?:(?:un|una|an?|the|su|its|el) )?(${AHEAD_COUNT})[ -](${AHEAD_UNIT})${AHEAD_TAIL}`, beside);
+  let horizon: ForecastSaid["horizon"];
+  if (closing != null) {
+    horizon = { until: `${closing}-12-31` };
+  } else if (coming?.[1]) {
+    horizon = { count: 1, unit: coming[1], said: coming.words };
+  } else if (span?.[2]) {
+    const core = `${span[1] ?? ""}${span[1] ? " " : ""}${span[2]}`.length;
+    horizon = { count: countSaid(span[1] === "an" ? "a" : span[1]), unit: span[2], said: span.words.replace(AHEAD_WORDS, "").trim().slice(-core) };
+  } else if (noun && today) {
+    // "Pronóstico de la inflación hasta diciembre 2027": up to a date that has not come.
+    const date = findDates(cut.seen, today).find((item) => item.start > today || item.end > today);
+    if (date) {
+      const before = /(?<![a-z0-9#])(?:(?:para|hasta|a|al|el|la|fines|fin|de|until|through|till|by|for|to|the|end|of) )+$/.exec(cut.seen.slice(0, date.index));
+      cut.blank(before ? before.index : date.index, date.index + date.length);
+      horizon = { until: date.end > today ? date.end : `${date.start.slice(0, 4)}-12-31` };
+    }
+  }
+  if (!noun && !method && !percent && !horizon) return null;
+  return {
+    ...(horizon ? { horizon } : {}),
+    ...(method ? { method } : {}),
+    ...(level ? { level } : {}),
+    ...(percent?.[1] && !level ? { odd: percent[1] } : {}),
+    at,
+    points: noun != null && /pronostic(?:a|ar|e|ame|arme)?l[oae]s?$| (?:it|this|that|them)$/.test(noun[0]),
+    without: noun != null && /^(?:(?:y|e|and) )?(?:sin|without|no) /.test(noun[0]),
+    ahead,
+    each: again != null,
+    rest: cut.rest(),
+  };
+}
+const AHEAD_WORDS = /\s+(?:vista|(?:hacia )?adelante|ahead|out)$/i;
+
+/** "12 meses", "1 rueda", "6 months". */
+function periodsInWords(locale: AssistantLocale, count: number, frequency: Frequency): string {
+  const name = PERIOD_NAMES[locale][frequency];
+  return `${count} ${count === 1 ? (locale === "es" && frequency === "M" ? "mes" : name.replace(/(?:(?<=semestre|trimestre|rueda|año|session|month|quarter|year))s$/, "")) : name}`;
+}
+
+/** The forecast of a series as the panel takes it, with what was asked and could not be. What is not said keeps the forecast that was there, or the usual one. */
+function forecastSpec(context: AssistantContext, said: ForecastSaid, item: SeriesRef, from?: ForecastSpec): { spec: ForecastSpec; notes: string[] } {
+  const { index, locale, today } = context;
+  const t = T[locale];
+  const frequency = refFrequency(index, item);
+  const notes: string[] = [];
+  let periods = from?.horizon ?? DEFAULT_AHEAD[frequency];
+  if (said.horizon && "until" in said.horizon) {
+    const days = refColumn(index, item)?.days ?? [];
+    const last = days.length > 0 ? isoDay(days[days.length - 1] as number) : today;
+    const { until } = said.horizon;
+    const months = (Number(until.slice(0, 4)) - Number(last.slice(0, 4))) * 12 + Number(until.slice(5, 7)) - Number(last.slice(5, 7));
+    periods = frequency === "D" ? Math.round(((dayNumber(until) - dayNumber(last)) * 5) / 7) : Math.ceil(months / { M: 1, Q: 3, S: 6, A: 12 }[frequency]);
+  } else if (said.horizon) {
+    const { count, unit } = said.horizon;
+    const half = /^(?:semestre|half)/.test(unit);
+    periods = periodsIn(`${Math.max(1, Math.min(999, half ? count * 6 : count))} ${half ? "meses" : unit}`, frequency) ?? periods;
+  }
+  const horizon = Math.max(1, Math.min(MAX_FORECAST, periods));
+  if (horizon < periods) {
+    const asked = said.horizon && "said" in said.horizon ? said.horizon.said : periodsInWords(locale, periods, frequency);
+    notes.push(t.forecastLimit(asked, periodsInWords(locale, horizon, frequency), MAX_FORECAST));
+  }
+  if (said.odd) notes.push(t.forecastLevel(said.odd));
+  // A forecast that says no level is drawn at 80%: the panel's own 95% is for a definition that holds none.
+  return { spec: { method: said.method ?? from?.method ?? "auto", horizon, level: said.level ?? (said.odd ? 80 : (from?.level ?? 80)) }, notes };
+}
+
+/** The days one period of a calendar takes. A daily series has about 252 sessions a year. */
+const PERIOD_DAYS: Record<Frequency, number> = { D: 365.25 / 252, M: 30.4375, Q: 91.3125, S: 182.625, A: 365.25 };
+/**
+ * Under the first share of the width a forecast is a sliver at the edge of the chart. With a range of its own it takes at
+ * least the second, which is the share under which its card offers to zoom in.
+ */
+const SLIVER = 0.06;
+const ROOM = 0.12;
+
+/** The range a chart needs for its forecast to be seen, when the panel's is too long for it: twenty sessions over seven years. Null when it is seen as it is. */
+function forecastRoom(context: AssistantContext, spec: ForecastSpec, item: SeriesRef): WidgetPeriod | null {
+  const { range } = context.state;
+  const frequency = refFrequency(context.index, item);
+  const ahead = spec.horizon * PERIOD_DAYS[frequency];
+  const behind = dayNumber(range.to) - dayNumber(range.from);
+  if (ahead / (ahead + behind) >= SLIVER) return null;
+  const month = PERIOD_DAYS.M;
+  // Daily series take one of the named lengths. The others start seven times the forecast behind it, and at least eighteen periods.
+  const months = frequency === "D" ? ([12, 6].find((length) => ahead / (ahead + length * month) >= ROOM) ?? 3) : Math.round((Math.max(18, spec.horizon * 7) * PERIOD_DAYS[frequency]) / month);
+  return months * month < behind ? periodOf(context, months, "meses") : null;
+}
+
+const forecastInWords = (context: AssistantContext, spec: ForecastSpec, item: SeriesRef): string => {
+  const t = T[context.locale];
+  return t.forecastWhat(periodsInWords(context.locale, spec.horizon, refFrequency(context.index, item)), spec.method === "auto" ? null : t.methods[spec.method], spec.level);
+};
+
+/**
+ * The model's answers for a request some words were taken out of. They were given with those words in it, so a kind that
+ * is not a chart, and a statistic seen in them, are not taken.
+ */
+function withoutTheirKind(given: Hint | null, statistic = false): Hint | null {
+  if (!given) return null;
+  const { kind } = given;
+  // A regression is a kind too, and `hintFrom` hands it over as a statistic. When it is asked for, the words name it.
+  const theirs = given.statistic === "regression" || (statistic && (given.statistic === "projection" || given.statistic === "trend"));
+  return { ...given, kind: kind === "chart" ? kind : null, ...(theirs ? { statistic: null } : {}) };
+}
+
+/** A verb that asks for something with a "de" after it once the thing is cut out: "haceme | de la recaudación". */
+const ASKING_LEAD = /^(?:(?:hac[eé]|arm[aá]|calcul[aá]|quiero|quisiera|necesito|dame|dec[ií]me|dibuj[aá]|give|make|show|draw|i\s+want|i\s+need|calculate|compute)(?:me|r)?(?:\s+|$))+(?:me\s+)?(?:(?:de|del|of|para|for)\s+|$)/i;
+/** "Agregale … al dólar blue": an order over a chart that is not on the panel is the request for one. */
+const ORDER_LEAD = /^(?:(?:y|and|ahora|now)\s+)*(?:(?:agreg|sum|pon|dibuj|marc|haz|hac)[aáeé](?:r)?les?|(?:add|put|draw)(?:\s+(?:it|a))?)\s+(?:(?:al?|to)\s+(?:(?:la|el|los|las|the)\s+)?)?/i;
+
+/** The request for a chart with a forecast: the rest is read as any other request, and the first series of the chart that comes out gets it. */
+function chartWithForecast(context: AssistantContext, raw: string, given: Hint | null): AssistantReply | null {
+  const { index, state, locale, today } = context;
+  const t = T[locale];
+  const said = has(normalizeText(raw), FORECASTS_VIEW) ? null : forecastSaid(raw, { index, today });
+  if (!said) return null;
+  const read = given ? ("model" as const) : ("words" as const);
+  const body = said.rest.replace(ASKING_LEAD, "").replace(ORDER_LEAD, "");
+  const hint = withoutTheirKind(given, true);
+  const read1 = (from: AssistantContext) => chartWithBands(from, body, hint) ?? readOthers(from, body, hint);
+  if (said.without) return read1(context);
+  const names = (words: string) => findNames(normalizeText(words), index).hits.flatMap((hit) => hit.topic.refs ?? []);
+  if (names(body).length === 0 && (context.carried ?? []).length === 0 && namingWordCount(normalizeText(body)) === 0) {
+    return { text: t.forecastWhich, actions: [], citations: [], understood: true, settled: true, suggestions: [...t.forecastExamples], read };
+  }
+  let reply = read1({ ...context, state: { ...state, widgets: [] } });
+  if (!reply.understood) return reply;
+  const drafts = draftsOf(reply);
+  if (drafts.length === 0) return { ...reply, text: `${reply.text}\n${t.forecastWhich}`, settled: true };
+  const lines: string[] = [];
+  const charts = drafts.filter((draft) => draft.kind === "chart" && (draft.series ?? []).length > 0);
+  // "Las reservas y el blue con un pronóstico": it goes on the chart of the series named right before it. Said first, it is of all of them.
+  const before = names(raw.slice(0, said.at)).flatMap(seriesRefIds);
+  const holding = (ids: string[]) => ids.flatMap((id) => charts.find((draft) => (draft.series ?? []).some((item) => seriesRefIds(item).includes(id))) ?? []);
+  // "El blue y el pronóstico de la inflación": it is of the series said after the word, which none of the ones before is.
+  const later = said.ahead && names(said.ahead).length > 0 ? charts.filter((draft) => !(draft.series ?? []).some((item) => seriesRefIds(item).some((id) => before.includes(id)))) : [];
+  const near = said.each || before.length === 0 ? [] : [...later, ...holding([...before].reverse())];
+  for (const chart of near[0] ? [near[0]] : charts) {
+    const first = chart.series?.[0] as SeriesRef;
+    if (chart.mark === "stack") {
+      if (!lines.includes(t.forecastStacked)) lines.push(t.forecastStacked);
+      continue;
+    }
+    const { spec, notes } = forecastSpec(context, said, first);
+    // Dates the request names win, whether they are the chart's or the panel's.
+    const room = chart.period || reply.actions.some((action) => action.type === "setRange") ? null : forecastRoom(context, spec, first);
+    if (room) notes.push(t.forecastRoom(periodInWords(locale, room)));
+    reply = { ...reply, actions: sameDraft(reply, chart, { ...chart, forecast: spec, ...(room ? { period: room } : {}) }) };
+    const title = refTitle(index, first);
+    lines.push(t.forecastDrawn(forecastInWords(context, spec, first), (chart.series ?? []).length > 1 ? t.forecastFirst(title) : drafts.length > 1 ? t.forecastOf(title) : ""), ...notes);
+  }
+  // Said once, after the last of them.
+  const drawn = lines.filter((line) => line.endsWith(` ${t.forecastIs}`)).length;
+  if (drawn > 1) lines.splice(0, lines.length, ...lines.map((line) => line.replace(` ${t.forecastIs}`, "")), t.forecastIs);
+  if (charts.length === 0) lines.push(t.forecastNoChart(t.kindNames[drafts[0]?.kind ?? "chart"]));
+  const [only, ...more] = draftsOf(reply);
+  if (only?.forecast && more.length === 0 && !has(normalizeText(body), "agrega\\w*|suma\\w*|anadi\\w*|otr[oa]|nuev[oa]|add|another|new")) {
+    const drawn = (widget: Pick<WidgetSpec, "bands" | "period" | "forecast"> & { series?: SeriesRef[] }) => JSON.stringify([(widget.series ?? []).map(seriesRefKey), widget.bands ?? null, widget.period ?? null, widget.forecast?.method, widget.forecast?.horizon, widget.forecast?.level]);
+    const same = state.widgets.find((widget) => widget.kind === "chart" && drawn(widget) === drawn(only));
+    if (same) return { ...reply, actions: reply.actions.filter((action) => action.type !== "addWidget"), text: t.already(widgetName(context, same)), settled: true };
+  }
+  return { ...reply, text: [reply.text, ...lines].join("\n"), settled: true };
+}
+
+// ── What is marked on a chart ──────────────────────────────────────────────
+
+const LINE_STYLES_SAID: Array<[LineStyle, string]> = [
+  ["dotted", "puntead[oa]s?|de puntos|con puntos|dotted"],
+  ["dashed", "a rayas|rayad[oa]s?|discontinu[oa]s?|cortad[oa]s?|entrecortad[oa]s?|con guiones|dashed"],
+  ["solid", "continu[oa]s?|solid[oa]?s?|llen[oa]s?"],
+];
+const STYLE_WORD = LINE_STYLES_SAID.map(([, pattern]) => pattern).join("|");
+const styleIn = (words: string | undefined): LineStyle | undefined => (words ? LINE_STYLES_SAID.find(([, pattern]) => has(words, pattern))?.[0] : undefined);
+const STYLE_PHRASE = `(?:(?:y|and) )?(?:(?:en|como|con|as|in) )?(?:(?:una?|an?|the) )?(?:(?:linea|trazo) )?(?:${STYLE_WORD})(?: lines?)?`;
+/** The words for a level that say nothing of it. The others ("piso", "techo") are its label. */
+const LEVEL_NOUN = "lineas?|nivel(?:es)?|marcas?|lines?|levels?";
+const NAMED_LEVEL = "pisos?|techos?|umbral(?:es)?|metas?|objetivos?|topes?|soportes?|resistencias?|floors?|ceilings?|thresholds?|targets?|supports?|resistances?";
+const LEVEL_FIGURE = "(?:(?:cero|zero)(?![a-z])|[-−]?(?:us\\$|\\$)? ?\\d+(?:[.,]\\d+)*(?![.,]?\\d)(?: ?%| (?:mil millones|millones|millon|mil|thousand|million|billion)(?![a-z]))?)";
+const LEVEL_FIGURES = `${LEVEL_FIGURE}(?:(?:, | y | e | and )(?:(?:en|a|at) )?${LEVEL_FIGURE})*`;
+/** A figure that is a date, a length, a deviation or a size is no level. */
+const NOT_A_LEVEL = `(?![.,]?\\d|[/-]\\d| ?(?:${OBSERVATIONS}|${DEVIATIONS}|${PERIOD_WORDS}|columnas?|columns?|series)(?![a-z])| (?:de )?(?:${Object.keys(MONTHS).join("|")})(?![a-z]))`;
+/** The layers hold no colour: it is read so the line is drawn, and told as not used. */
+const COLOUR_WORD = "roj[oa]s?|verdes?|azul(?:es)?|negr[oa]s?|gris(?:es)?|amarill[oa]s?|naranjas?|celestes?|violetas?|red|green|blue|black|gr[ae]y|yellow|orange|purple";
+const LEVEL_AT = `(?: (?:en|a|al|de|del|at|of|in|on|sobre|los|las|el|la|the|valor|value|por|nivel|level))* (${LEVEL_FIGURES})${NOT_A_LEVEL}`;
+const LEVEL_SAID =
+  `(?:(?:y|con|and|with) )?(?:(?:un|una|unos|unas|el|la|los|las|an?|the|otr[oa]|another|its|su) )*(?:(${STYLE_WORD}) )?(?:(?:${COLOUR_WORD}) )?(?:horizontal )?(${LEVEL_NOUN}|${NAMED_LEVEL})(?: horizontal(?:es)?)?(?: (?:de color |en )?(?:${COLOUR_WORD}))?(?: (${STYLE_WORD}))?(?: (?:de color |en )?(?:${COLOUR_WORD}))?(?: de referencia)?` +
+  LEVEL_AT;
+/** "…y otra en 1.500": one more level, after one was said. */
+const LEVEL_MORE = `(?:(?:y|and) )?(?:otr[oa]s?|another)(?: one)?(?: (${STYLE_WORD}))?${LEVEL_AT}`;
+/** Where the words of a level's label stop: at the next level. */
+const LEVEL_NEXT = new RegExp(`(?:,| y| and) (?:(?:(?:una?|an?|el|la|the) )?(?:${LEVEL_NOUN}|${NAMED_LEVEL})|otr[oa]|another)(?= [^,]*\\d)`);
+const LABEL_LEAD = /^\s*,?\s*(?:que (?:diga|se llame)|llamad[oa]s?|con (?:(?:el|la|un|una) )?(?:nombre|texto|etiqueta|titulo|leyenda|nota)|with (?:the|a) (?:label|name|text|note)|label?led|called|named|saying|diciendo|como|as)(?:\s+|(?=#))|^\s*:\s*|^\s+(?=#)/;
+const NOTE_VERB = "(?:marca|senala|anota|destaca|resalta|indica)(?:le|me|r|rle)?|mark|flag|annotate|highlight";
+const NOTE_NOUN = "(?:(?:un|una|el|la|an?|the|otra|another) )*(?:nota|anotacion|etiqueta|comentario|(?:linea|marca) vertical|vertical (?:line|mark)|note|annotation|label)";
+
+/** "1,05" and "1.500" as the page writes them: the comma and the point change places with the language. */
+function figureSaid(words: string, locale: AssistantLocale): { value: number; scale: number } | null {
+  const digits = /\d+(?:[.,]\d+)*/.exec(words)?.[0];
+  if (/cero|zero/i.test(words)) return { value: 0, scale: 1 };
+  if (!digits) return null;
+  const [group, point] = locale === "es" ? ["\\.", ","] : [",", "\\."];
+  const signs = digits.match(/[.,]/g) ?? [];
+  const grouped = new RegExp(`^\\d{1,3}(?:${group}\\d{3})+(?:${point}\\d+)?$`).test(digits) || (signs.length > 1 && new Set(signs).size === 1);
+  const whole = grouped ? digits.replace(new RegExp(signs.length > 1 && new Set(signs).size === 1 ? "[.,]" : group, "g"), "") : digits;
+  const last = Math.max(whole.lastIndexOf(","), whole.lastIndexOf("."));
+  const value = Number(last < 0 ? whole : `${whole.slice(0, last).replace(/[.,]/g, "")}.${whole.slice(last + 1)}`);
+  const plain = plainText(words);
+  const scale = /mil millones|billion/.test(plain) ? 1e9 : /millon|million/.test(plain) ? 1e6 : /(?<![a-z])mil(?![a-z])|thousand/.test(plain) ? 1e3 : 1;
+  return Number.isFinite(value) ? { value: (/^\s*[-−]/.test(words) ? -value : value) * scale, scale } : null;
+}
+
+/** "…«salida del cepo» en el último gráfico": the words that say which chart, taken from the end of a text. */
+function withoutPlace(words: string): { text: string; place: string } {
+  for (const match of words.matchAll(/\s+(?=(?:en|sobre|al|a la|del?|in|on|to|of)\s)/gi)) {
+    const tail = normalizeText(words.slice(match.index));
+    if (new RegExp(`^(?:en|sobre|al?|del?|in|on|to|of) (?:(?:el|la|los|las|este|esta|ese|esa|the|this|that) )?(?:(?:${PLACE_WORD}) )?(?:${CHART_NOUN}|${WIDGET_NOUN})(?![a-z0-9])`).test(tail)) return { text: words.slice(0, match.index), place: words.slice(match.index) };
+  }
+  return { text: words, place: "" };
+}
+
+interface MarksSaid {
+  /** `label` is the one the request gives, or its noun ("Piso"). A plain line has none: the chart writes its value. */
+  rules: Array<{ words: string; label?: string; style?: LineStyle }>;
+  notes: Array<{ at: string; text: string }>;
+  rest: string;
+  at: number;
+  /** A colour asked for, which the layers do not hold. */
+  colour?: string;
+}
+
+/**
+ * The levels and the notes a request asks to mark, with the request that is left: "una línea en 1,05", "el nivel
+ * 1.500", "el 14/04/2025 como «salida del cepo»". The text of a note is lifted as it was typed before anything looks
+ * a name up in it: "salida del cepo" is also a policy event. `ordered` says the request is an order over a chart.
+ */
+function marksSaid(context: AssistantContext, raw: string, ordered: boolean): MarksSaid | null {
+  const { index, today } = context;
+  const lifted = cutter(raw);
+  const quotes = [...lifted.source.matchAll(/["“«]([^"”»]+)["”»]/g)].map((match) => ({ from: match.index, to: match.index + match[0].length, text: (match[1] ?? "").trim() }));
+  const cut = cutter(quotes.reduce((text, quote) => `${text.slice(0, quote.from)}${"#".repeat(quote.to - quote.from)}${text.slice(quote.to)}`, lifted.source), index);
+  /** The words after a place that name what is marked there, with where they end. */
+  const named = (from: number, until: number): { text: string; end: number } | null => {
+    const lead = LABEL_LEAD.exec(cut.seen.slice(from, until));
+    if (!lead) return null;
+    const start = from + lead[0].length;
+    const quote = quotes.find((item) => item.from === start);
+    if (quote) return { text: quote.text, end: quote.to };
+    const { text } = withoutPlace(cut.source.slice(start, until));
+    const said = text.replace(/[\s,;.]+(?:(?:y|e|and)\s*)?$/i, "").trim();
+    return said.length > 0 && !/^#+$/.test(said) ? { text: said, end: start + text.length } : null;
+  };
+  let at = Number.POSITIVE_INFINITY;
+  const notes: MarksSaid["notes"] = [];
+  const noun = new RegExp(`(?<![a-z0-9#])(?:${NOTE_NOUN})(?![a-z0-9#])`).exec(cut.seen);
+  const marks = has(cut.seen, NOTE_VERB);
+  const dates = noun || marks ? findDates(cut.seen, today) : [];
+  if (dates.length > 0) {
+    const starts = dates.map((date) => date.index - (/(?<![a-z0-9#])(?:(?:y|and|el|en|para|al|la|on|at|the|in|dia|fecha|de|del) )+$/.exec(cut.seen.slice(0, date.index))?.[0].length ?? 0));
+    const found = dates.map((date, position): { at: string; text: string; from: number; to: number } | null => {
+      const from = date.index + date.length;
+      const after = named(from, starts[position + 1] ?? cut.seen.length);
+      if (after) return { at: date.start, text: after.text, from: starts[position] as number, to: after.end };
+      if (dates.length > 1) return null;
+      // "La nota «salida del cepo» el 14/04/2025", "marcá «salida del cepo» el 14/04/2025": the text first.
+      const quote = quotes.find((item) => item.to <= date.index);
+      if (quote) return { at: date.start, text: quote.text, from: quote.from, to: from };
+      const between = noun ? cut.source.slice(noun.index + noun[0].length, starts[position]).replace(/^\s*(?::|que diga|de|saying|of)\s*/i, "").trim() : "";
+      if (noun && between.length > 0) return { at: date.start, text: between, from: noun.index + noun[0].length, to: from };
+      // With no words, one day is its own text. "Marcá diciembre 2023" sets the dates of the panel, as it did.
+      const plain = date.start === date.end && /\d/.test(cut.seen.slice(date.index, from));
+      return plain && !has(cut.seen, "compar\\w*|desde|since|hasta|until|antes|before|despues|after|alrededor|around") ? { at: date.start, text: date.start, from: starts[position] as number, to: from } : null;
+    });
+    if (found.every((note) => note != null)) {
+      for (const note of found) {
+        notes.push({ at: note.at, text: note.text });
+        at = Math.min(at, note.from);
+        cut.blank(note.from, note.to);
+      }
+      const lead = /(?:como|con (?:(?:el|la) )?(?:texto|nota)|que diga|as|saying|with the (?:text|note))\s*$/.exec(cut.seen.slice(0, at));
+      if (lead) cut.blank(lead.index, at);
+      cut.take(`(?:(?:y|con|and|with) )?${NOTE_NOUN}`);
+    }
+  }
+  const rules: MarksSaid["rules"] = [];
+  let colour: string | undefined;
+  const year = (words: string) => /^\s*(?:19|20)\d{2}\s*$/.test(words);
+  const push = (figures: string, word: string, style: LineStyle | undefined, end: number) => {
+    const next = LEVEL_NEXT.exec(cut.seen.slice(end));
+    const text = named(end, next ? end + next.index : cut.seen.length);
+    const styled = text && new RegExp(`^(?:(?:una?|an?|la|the) )?(?:(?:linea|line) )?(?:${STYLE_WORD})(?: lines?)?$`).test(plainText(text.text)) ? styleIn(plainText(text.text)) : undefined;
+    if (text) cut.blank(end, text.end);
+    const single = word.replace(/(?<=l)es$|s$/, "");
+    const label = text && !styled ? text.text : new RegExp(`^(?:${LEVEL_NOUN})$`).test(word) ? undefined : `${single.charAt(0).toUpperCase()}${single.slice(1)}`;
+    const dressed = style ?? styled ?? styleIn(cut.take(STYLE_PHRASE)?.[0]);
+    for (const [words] of figures.matchAll(new RegExp(LEVEL_FIGURE, "g"))) rules.push({ words, ...(label ? { label } : {}), ...(dressed ? { style: dressed } : {}) });
+  };
+  for (let count = 0; count < MAX_LAYERS; count += 1) {
+    const level = cut.take(LEVEL_SAID, (match) => ordered || !year(match[4] ?? ""));
+    if (!level) break;
+    at = Math.min(at, level.index);
+    colour ??= new RegExp(`(?<![a-z])(?:${COLOUR_WORD})(?![a-z])`).exec(level[0])?.[0];
+    push(level[4] ?? "", level[2] ?? "", styleIn(level[1] ?? level[3]), level.index + level[0].length);
+  }
+  for (let count = rules.length; count > 0 && count < MAX_LAYERS; count += 1) {
+    const level = cut.take(LEVEL_MORE);
+    if (!level) break;
+    push(level[2] ?? "", "nivel", styleIn(level[1]), level.index + level[0].length);
+  }
+  if (rules.length === 0 && notes.length === 0) {
+    // "Marcá 1.500": the verb and the figure alone. "Marcá 2023" says a year.
+    const verb = new RegExp(`(?<![a-z0-9#])(?:marca(?:le|me|r|rle)?|mark) (?:(?:el|en|los|at|the) )*(${LEVEL_FIGURES})${NOT_A_LEVEL}(?= *$|,| (?:en|como|con|que|al|on|as|in|with) )`).exec(cut.seen);
+    if (verb?.[1] && !year(verb[1])) {
+      const end = verb.index + verb[0].length;
+      at = end - verb[1].length;
+      cut.blank(at, end);
+      push(verb[1], "nivel", undefined, end);
+    }
+  }
+  if (rules.length === 0 && notes.length === 0) return null;
+  const rest = quotes.reduce((text, quote) => text.replace("#".repeat(quote.to - quote.from), () => `«${quote.text}»`), cut.rest());
+  return { rules, notes, rest, at, ...(colour ? { colour } : {}) };
+}
+
+/** The layers those marks are on one chart. "40.000 millones" over a series counted in millions is 40.000 of its units. */
+function marksOn(context: AssistantContext, said: MarksSaid, series: SeriesRef[]): ChartLayer[] {
+  const unit = series[0] ? normalizeText(refUnit(context.index, series[0])) : "";
+  const counted = /miles de millones|billions/.test(unit) ? 1e9 : /millones|millions/.test(unit) ? 1e6 : 1;
+  return [
+    ...said.rules.flatMap((rule): ChartLayer[] => {
+      const figure = figureSaid(rule.words, context.locale);
+      if (!figure) return [];
+      return [{ type: "rule", value: figure.scale >= 1e6 ? figure.value / counted : figure.value, ...(rule.label ? { label: rule.label } : {}), ...(rule.style ? { style: rule.style } : {}) }];
+    }),
+    ...said.notes.map((note): ChartLayer => ({ type: "note", at: note.at, text: note.text.slice(0, MAX_NOTE_CHARS).trim() })),
+  ];
+}
+
+const sameLayer = (a: ChartLayer, b: ChartLayer): boolean =>
+  (a.type === "rule" && b.type === "rule" && a.value === b.value) || (a.type === "note" && b.type === "note" && a.at === b.at && a.text === b.text) || (a.type === "line" && b.type === "line" && seriesRefKey(a.ref) === seriesRefKey(b.ref));
+
+function layerInWords(context: AssistantContext, layer: ChartLayer): string {
+  const t = T[context.locale];
+  const style = "style" in layer && layer.style ? `, ${t.layerStyles[layer.style]}` : "";
+  if (layer.type === "rule") return t.layerRule(new Intl.NumberFormat(context.locale === "es" ? "es-AR" : "en-US", { maximumFractionDigits: 6 }).format(layer.value), layer.label, style);
+  if (layer.type === "note") return t.layerNote(layer.text, layer.at);
+  if (layer.type === "band") return t.layerBand(layer.label ?? [layer.lower, layer.upper].map((item) => refTitle(context.index, item)).join(context.locale === "es" ? " y " : " and "));
+  return t.layerLine(layer.label ?? refTitle(context.index, layer.ref), style);
+}
+const layersInWords = (context: AssistantContext, layers: ChartLayer[]): string => layers.map((layer) => layerInWords(context, layer)).join(", ");
+
+/** What was asked of the marks and could not be, or is not on screen: a long note, a date outside the chart, a chart that is full. */
+function marksNotes(context: AssistantContext, said: MarksSaid, period: WidgetPeriod | undefined): string[] {
+  const t = T[context.locale];
+  const { from, to } = widgetRange(period, context.state.range);
+  return [...(said.colour ? [t.layerColour(said.colour)] : []), ...(said.notes.some((note) => note.text.length > MAX_NOTE_CHARS) ? [t.noteCut(MAX_NOTE_CHARS)] : []), ...said.notes.filter((note) => note.at < from || note.at > to).map((note) => t.noteOutside(note.at))];
+}
+
+/** The request for a new chart with something marked on it: "el dólar blue con una línea en 1.500". */
+function chartWithLayers(context: AssistantContext, raw: string, given: Hint | null): AssistantReply | null {
+  const { index, state, locale } = context;
+  const t = T[locale];
+  const plain = normalizeText(raw);
+  const said = marksSaid(context, raw, false);
+  if (!said || /^(?:que|cual|cuales|cuanto|cuanta|como|por que|what|which|how|why) /.test(plain)) return null;
+  const body = said.rest.replace(/^(?:marc[aá]|mark)(?:le|me)?(?=\s|$)\s*/i, "").replace(ORDER_LEAD, "");
+  const named = findNames(normalizeText(body), index).hits.some((hit) => (hit.topic.refs ?? []).length > 0);
+  const which: AssistantReply = { text: t.layersWhich, actions: [], citations: [], understood: true, settled: true, suggestions: [], read: given ? "model" : "words" };
+  if (!named && (context.carried ?? []).length === 0) return namingWordCount(normalizeText(body)) === 0 ? finish(which, [t.layersWhich], context) : null;
+  const hint = withoutTheirKind(given);
+  const bare: AssistantContext = { ...context, state: { ...state, widgets: [] } };
+  const reply = chartWithForecast(bare, body, hint) ?? chartWithBands(bare, body, hint) ?? readOthers(bare, body, hint);
+  const drafts = draftsOf(reply);
+  if (!reply.understood || drafts.length === 0) return reply;
+  const before = findNames(normalizeText(raw.slice(0, said.at)), index).hits.flatMap((hit) => hit.topic.refs ?? []).flatMap(seriesRefIds);
+  const charts = drafts.filter((draft) => draft.kind === "chart" && (draft.series ?? []).length > 0);
+  const chart = [...before].reverse().flatMap((id) => charts.find((draft) => (draft.series ?? []).some((item) => seriesRefIds(item).includes(id))) ?? [])[0] ?? charts[0];
+  if (!chart) return { ...reply, text: `${reply.text}\n${t.layersNoChart(t.kindNames[drafts[0]?.kind ?? "chart"])}`, settled: true };
+  const layers = marksOn(context, said, chart.series ?? []).slice(0, MAX_LAYERS);
+  return { ...reply, actions: sameDraft(reply, chart, { ...chart, layers }), text: [reply.text, t.layersDrawn(layersInWords(context, layers)), ...marksNotes(context, said, chart.period)].join("\n"), settled: true };
+}
+
+/** An operation over a window, which gives a line in the units of the series it is taken of. */
+const OVERLAY_WORDS = "(?:media|promedio|mediana|maximo|minimo|suavizad[oa]|mean|average|median|maximum|minimum|high|low|smoothed)";
+
+/** The one line some words ask to draw over a chart: an account of its first series, or a series they name. */
+function overlayOf(context: AssistantContext, words: string, first: SeriesRef): SeriesRef | null {
+  const phrase = tidied(words).replace(/^(?:(?:el|la|los|las|un|una|sus?|its|the|an?)\s+)+/i, "");
+  if (phrase.length === 0) return null;
+  const bare: AssistantContext = { index: context.index, locale: context.locale, today: context.today, extent: context.extent, state: { ...context.state, widgets: [] } };
+  const named = findNames(normalizeText(phrase), context.index).hits.some((hit) => (hit.topic.refs ?? []).length > 0);
+  const whose = `${context.locale === "es" ? "su" : "its"} ${phrase}`;
+  const own = named ? null : composed(bare, whose, first);
+  const reply = own ? composedReply(bare, phrase, own) : readPlain(named ? bare : { ...bare, carried: [first] }, named ? phrase : whose);
+  // A word that was not read ("el promedio de 200 patitas") draws nothing.
+  if (!reply.understood || reply.text.includes(T[context.locale].unusedWords("").split(":")[0] as string)) return null;
+  const [only, ...more] = draftsOf(reply);
+  if (!only || more.length > 0 || only.kind !== "chart" || (only.transform ?? "level") !== "level") return null;
+  const lines = (only.series ?? []).filter((item) => seriesRefKey(item) !== seriesRefKey(first));
+  // "El promedio de 200 ruedas del CCL" draws the CCL and its mean: the mean is what was asked for.
+  const accounts = lines.filter((item) => "expr" in item);
+  const [line, ...rest] = accounts.length > 0 ? accounts : lines;
+  return line && rest.length === 0 ? line : null;
+}
+
+interface MarksOff {
+  fits: (layer: ChartLayer) => boolean;
+  /** The words are only an order over marks when the chart has some: "las líneas" can be anything. */
+  loose: boolean;
+  rest: string;
+}
+
+/** The marks an order takes off: "sacale la línea de 1,05", "las marcas", "la nota del 14/04/2025", "los niveles". */
+function marksOff(context: AssistantContext, raw: string): MarksOff | null {
+  const { index, locale, today } = context;
+  const lifted = cutter(raw);
+  const quote = /["“«]([^"”»]+)["”»]/.exec(lifted.source);
+  if (quote) lifted.blank(quote.index, quote.index + quote[0].length);
+  const text = quote?.[1] ? normalizeText(quote[1]) : null;
+  const cut = cutter(lifted.source, index);
+  const the = "(?:(?:la|las|los|el|the|sus?|its|tod[oa]s|all|mis|my) )*";
+  const same = (value: number, other: number) => Math.abs(value - other) <= Math.abs(other) * 1e-9 || Math.round(value * 100) === Math.round(other * 100);
+  const level = cut.take(LEVEL_SAID);
+  // "Sacale la línea de 1,05 y la de 1.500": both go.
+  const second = level ? cut.take(`(?:y|and) (?:(?:el|la|the) )?(?:(?:de|del|en|one at|at) )?(${LEVEL_FIGURES})${NOT_A_LEVEL}`) : null;
+  if (level?.[4] && second?.[1]) level[4] = `${level[4]}, ${second[1]}`;
+  if (level?.[4]) {
+    const values = [...level[4].matchAll(new RegExp(LEVEL_FIGURE, "g"))].flatMap(([words]) => figureSaid(words, locale) ?? []);
+    return { fits: (layer) => layer.type === "rule" && values.some((item) => same(item.value, layer.value) || (item.scale >= 1e6 && same(item.value / 1e6, layer.value))), loose: false, rest: cut.rest() };
+  }
+  const labelled = (layer: ChartLayer) => text == null || normalizeText(layer.type === "note" ? layer.text : ("label" in layer && layer.label) || "") === text;
+  if (cut.take(`${the}(?:notas?|anotacion(?:es)?|etiquetas?|comentarios?|notes?|annotations?|labels?)`)) {
+    const [date] = findDates(cut.seen, today);
+    if (date) cut.blank(date.index - (/(?<![a-z0-9#])(?:(?:el|en|de|del|al|on|at|of|from|dia) )+$/.exec(cut.seen.slice(0, date.index))?.[0].length ?? 0), date.index + date.length);
+    return { fits: (layer) => layer.type === "note" && labelled(layer) && (!date || (layer.at >= date.start && layer.at <= date.end)), loose: false, rest: cut.rest() };
+  }
+  if (cut.take(`${the}(?:marcas?|marks?)`)) return { fits: (layer) => (layer.type === "note" || layer.type === "rule") && labelled(layer), loose: false, rest: cut.rest() };
+  if (cut.take(`${the}(?:capas|layers)`)) return { fits: () => true, loose: true, rest: cut.rest() };
+  if (cut.take(`${the}(?:lineas? horizontal(?:es)?|horizontal lines?|nivel(?:es)?|levels?)`)) return { fits: (layer) => layer.type === "rule" && labelled(layer), loose: true, rest: cut.rest() };
+  const named = cut.take(`${the}(${NAMED_LEVEL})`);
+  if (named?.[1]) {
+    const label = named[1].replace(/(?<=l)es$|s$/, "");
+    return { fits: (layer) => layer.type === "rule" && normalizeText(layer.label ?? "").split(" ").includes(label), loose: true, rest: cut.rest() };
+  }
+  if (cut.take(`${the}(?:lineas?|lines?)(?! (?:de |del )?(?:tendencia|proyeccion|temporal|tiempo)|line)`)) return { fits: (layer) => (layer.type === "rule" || layer.type === "line") && labelled(layer), loose: true, rest: cut.rest() };
+  return null;
+}
+
+// ── The dates that are compared ────────────────────────────────────────────
+
+const POINT_LETTERS = "ABCD";
+/** "2023-12-31 (A), 2024-06-30 (B) y hoy (C)": the dates of a comparison with the letter each widget shows. */
+const pointsInWords = (locale: AssistantLocale, points: string[]): string => {
+  const named = points.map((point, at) => `${point} (${POINT_LETTERS[at]})`);
+  return named.length < 2 ? named.join("") : `${named.slice(0, -1).join(", ")}${T[locale].bandsAnd}${named[named.length - 1]}`;
+};
+
+/**
+ * What is asked of the comparison itself: three or four dates to compare, one more, one less, one for another, its end,
+ * and what changed between two of its points. Two dates are still read by `readRequest`. It goes before every other
+ * reading: a model that sees a range or an event in a list of dates would keep two of them and drop the rest in silence.
+ */
+function compareReply(context: AssistantContext, raw: string, given: Hint | null): AssistantReply | null {
+  const { index, state, locale, today, extent } = context;
+  const t = T[locale];
+  const text = normalizeText(raw).replace(/[,;:!?]+(?= |$)|\.(?= |$)/g, "").trim();
+  const on = comparePoints(state.compare);
+  const told = (...lines: string[]): AssistantReply => ({ text: lines.join("\n"), actions: [], citations: [], understood: true, settled: true, suggestions: t.suggestions.slice(0, 4), read: "words" });
+  const clamp = (date: string) => (date < extent.from ? extent.from : date > extent.to ? extent.to : date);
+  const letterAt = (letter: string | undefined) => POINT_LETTERS.indexOf((letter ?? "").toUpperCase());
+  const point = "(?:(?:el|la|los|the) )?(?:(?:puntos?|fechas?|points?|dates?) )";
+  const asks = has(text, "cuanto|cuanta|que paso|how much|how|what|valia|valor|value|cambio|cambi\\w*|change\\w*|diferencia|difference|vari\\w*|sub\\w*|baj\\w*|cay\\w*|crec\\w*");
+  const pair = asks ? new RegExp(`(?<![a-z0-9])(?:entre|de|desde|between|from) ${point}?([a-d]) (?:y|a|al|hasta|and|to) ${point}?([a-d])(?![a-z0-9])`).exec(text) : null;
+  const single = asks && !pair ? new RegExp(`(?<![a-z0-9])(?:en|in|at) (?:${point}([a-d])|([b-d]))(?![a-z0-9])`).exec(text) : null;
+  if (pair || single) {
+    if (on.length === 0) return told(t.compareNone);
+    const letters = pair ? [pair[1], pair[2]] : [single?.[1] ?? single?.[2]];
+    const lost = letters.find((letter) => on[letterAt(letter)] == null);
+    if (lost) return told(t.compareNoPoint(lost.toUpperCase(), pointsInWords(locale, on)));
+    const match = (pair ?? single) as RegExpExecArray;
+    const left = `${text.slice(0, match.index)} ${text.slice(match.index + match[0].length)}`.replace(/\s+/g, " ").trim();
+    const known = (item: SeriesRef) => seriesRefIds(item).every((id) => index.has(id));
+    const named = findNames(left, index).hits.flatMap((hit) => hit.topic.refs ?? []).filter(known);
+    const refs = named.length > 0 ? named : (focused(context)?.series ?? context.carried ?? []);
+    if (refs.length === 0) return told(t.compareWhich);
+    const lines: string[] = [];
+    const reply = told();
+    const dates = letters.map((letter): DateHit => ({ index: 0, length: 0, start: on[letterAt(letter)] as string, end: on[letterAt(letter)] as string })).sort((a, b) => a.end.localeCompare(b.end));
+    answer(reply, lines, context, refs, dates, undefined);
+    return finish({ ...reply, suggestions: [] }, lines, context);
+  }
+
+  const mentions = has(text, "compar\\w*");
+  const names = findNames(text, index).hits.filter((hit) => (hit.topic.refs ?? []).length > 0);
+  // A year inside a title ("Bonar 2030") is no date, and the positions stay as they were.
+  const dated = names.reduce((current, hit) => `${current.slice(0, hit.index)}${"#".repeat(hit.end - hit.index)}${current.slice(hit.end)}`, text).replace(/base (?:100 )?(?:en |igual a )?(?:19|20)\d{2}/g, (words) => "#".repeat(words.length));
+  const dates = findDates(dated, today);
+  const spot = new RegExp(`(?<![a-z0-9])${point}([a-d])(?![a-z0-9])`).exec(text);
+  const removes = has(text, "(?:saca|quita|borra|elimina)(?:r|le|me)?|remove|delete|drop|take (?:off|out|away)");
+  const adds = has(text, "(?:agrega|suma|anadi|pone|inclui|meti)(?:r|le|me)?|add|include|put");
+  const changes = has(text, "(?:cambia|move|mueve|pasa|reemplaza|corre|pone)(?:r|le|me)?|change|replace|switch|set|make");
+  /** The comparison left with these dates, and the line that says so. */
+  const keep = (points: string[], ...notes: string[]): AssistantReply => {
+    const kept = [...new Set(points.map(clamp))].sort();
+    if (kept.length < 2) return { ...told(t.compareLast, ...notes), actions: [{ type: "clearCompare" }] };
+    const [first, last] = [kept[0] as string, kept[kept.length - 1] as string];
+    const from = first < state.range.from ? first : state.range.from;
+    const to = last > state.range.to ? last : state.range.to;
+    const wider = from !== state.range.from || to !== state.range.to;
+    return {
+      ...told(...notes, `${t.compare(pointsInWords(locale, kept))}${wider ? ` ${t.compareWider(from, to)}` : ""}`),
+      actions: [{ type: "setComparePoints", points: kept }, ...(wider ? [{ type: "setRange" as const, from, to }] : [])],
+      suggestions: [],
+    };
+  };
+  const holding = (date: DateHit) => on.findIndex((item) => item >= date.start && item <= date.end);
+
+  if (names.length === 0) {
+    const ends = dates.length === 0 && !spot && has(text, "(?:saca|quita|borra|elimina|cancela|termina|apaga|sin|remove|clear|stop|end|cancel)\\w* (?:de )?(?:la |the )?compar\\w*|(?:deja|para|basta|termina)(?:r)? de compar\\w*");
+    if (ends) return on.length > 0 ? { ...told(t.compareOff), actions: [{ type: "clearCompare" }], suggestions: [] } : told(t.compareNone);
+    const [first, second] = dates;
+    // "Cambiá el punto B a enero 2025", "cambiá junio 2024 por enero 2025 en la comparación".
+    if (changes && first && (spot || (mentions && second && !adds))) {
+      if (on.length === 0) return told(t.compareNone);
+      const at = spot ? letterAt(spot[1]) : holding(first);
+      const date = spot ? first : (second as DateHit);
+      if (on[at] == null) return told(spot ? t.compareNoPoint((spot[1] ?? "").toUpperCase(), pointsInWords(locale, on)) : t.compareNotThere(clamp(first.end), pointsInWords(locale, on)));
+      if (on.includes(clamp(date.end))) return told(t.compareThere(clamp(date.end), pointsInWords(locale, on)));
+      return keep(on.map((item, position) => (position === at ? date.end : item)));
+    }
+    // "Sacá junio 2024 de la comparación", "sacá el punto B".
+    if (removes && ((mentions && first) || spot)) {
+      if (on.length === 0) return told(t.compareNone);
+      const gone = new Set(spot ? [letterAt(spot[1])] : dates.map(holding));
+      if (spot && on[letterAt(spot[1])] == null) return told(t.compareNoPoint((spot[1] ?? "").toUpperCase(), pointsInWords(locale, on)));
+      const lost = spot ? undefined : dates.find((date) => holding(date) < 0);
+      if (lost) return told(t.compareNotThere(clamp(lost.end), pointsInWords(locale, on)));
+      return keep(on.filter((_, position) => !gone.has(position)));
+    }
+    // "Agregá marzo 2025 a la comparación", "compará también con marzo 2025".
+    const joins = has(text, "(?:a|en|to|in) (?:la |the )?compar\\w*") && adds;
+    if (first && (joins || (on.length > 0 && has(text, "compar\\w* (?:tambien|ademas)|(?:tambien|ademas|also) compar\\w*")))) {
+      if (on.length === 0) return dates.length > 1 ? keep(dates.map((date) => date.end)) : told(t.compareNone);
+      const fresh = [...new Set(dates.map((date) => clamp(date.end)))].filter((date) => !on.includes(date));
+      if (fresh.length === 0) return told(t.compareThere(clamp(first.end), pointsInWords(locale, on)));
+      if (on.length + fresh.length > MAX_COMPARE_POINTS) return told(t.compareFull(pointsInWords(locale, on)));
+      return keep([...on, ...fresh]);
+    }
+  }
+
+  // Three dates or more. The first four that are named are taken, and the ones left out are said.
+  if (!mentions || dates.length < 3 || removes) return null;
+  const points = [...new Set(dates.map((date) => clamp(date.end)))];
+  const taken = points.slice(0, MAX_COMPARE_POINTS);
+  const left = points.slice(MAX_COMPARE_POINTS);
+  const set = keep(taken, ...(left.length > 0 ? [t.compareMax([...taken].sort().join(", "), left.join(", "))] : []));
+  if (names.length === 0) return set;
+  // "Compará el dólar blue en diciembre 2023, junio 2024 y hoy": the series is asked for too.
+  const bare = dates
+    .reduceRight((current, date) => `${current.slice(0, date.index)} ${current.slice(date.index + date.length)}`, text)
+    .replace(/(?<![a-z0-9])compar\w*(?![a-z0-9])/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/(?: (?:y|e|en|entre|con|contra|a|al|de|del|vs|versus|and|in|at|on|between|with|against|to))+ *$/, "")
+    .trim();
+  const drawn = readOthers(context, bare, withoutTheirKind(given));
+  if (!drawn.understood) return set;
+  return { ...drawn, actions: [...drawn.actions.filter((action) => action.type !== "setCompare" && action.type !== "setRange"), ...set.actions], text: `${drawn.text}\n${set.text}`, settled: true };
+}
+
+// ── A title with no verb ───────────────────────────────────────────────────
+
+/**
+ * "Más ancho y título X", "riesgo país, título X": a title joined to another request with no verb of its own. The
+ * words before it are the rest of the request. Null in a question, and where "título" is not the word for a caption
+ * ("títulos públicos", "el título del Tesoro").
+ */
+const AFTER_TITLE =
+  /(?:\s*[,;]\s*(?:(?:y|e|and|con|with)\s+)?|\s+(?:y|e|and)\s+)(?=(?:(?:con|with)\s+)?(?:(?:un|una|a|an)\s+(?:pron[oó]stico|forecast|l[ií]nea|line|nota|note|piso|techo)|(?:pron[oó]stico|forecast|bandas|bands)\s+(?:a|de|of|with|con)\s+[\d±]|m[aá]s\s+(?:anch|chic|grande|angost)|wider|narrower|bigger|smaller|a\s+todo\s+el\s+ancho|full\s+width|en\s+(?:barras|l[ií]neas?|[aá]reas?)(?:\s|$)))/iu;
+/** "Una línea en 1.500 con título Techo": the words are the label of the line, and not the title of the widget. */
+const labelsALevel = (raw: string): boolean => /(?:l[ií]nea|nivel|nota|line|level|note|piso|techo)\s[^,;]*\d\S*\s+(?:(?:con|with)\s+(?:(?:el|un|the|a)\s+)?(?:t[ií]tulo|nombre|title|name)|que\s+se\s+llame|called)\s/iu.test(raw);
+
+function looseTitle(raw: string): { title: string; rest: string } | null {
+  const source = raw.trim().normalize("NFC");
+  if (/^(?:¿|que |qu[eé] |cu[aá]l|c[oó]mo |what |which |how )/i.test(source)) return null;
+  const said = /^(.*?)(?:^|[\s,;]+)(?:(?:y|e|and|con|with)\s+)?(?:(?:el|de|un|su|the|a|its)\s+)?(?:t[ií]tulo|title|titulad[oa]|titled)(?:\s*:\s*|\s+(?=["“«])|\s+)(.+)$/iu.exec(source);
+  if (!said?.[2]) return null;
+  const quoted = /^["“«]/.test(said[2]);
+  if (!quoted && /^(?:de|del|al?|to|from|p[uú]blicos?|nacional|soberano|ejecutivo|en|of|is|es)\s/i.test(said[2])) return null;
+  // "Sacale el título": it is taken off, and none is given.
+  if (new RegExp(`(?<![a-z0-9])(?:${TAKES_OFF}|sin|without)$`).test(orderText(said[1] ?? ""))) return null;
+  if (labelsALevel(source)) return null;
+  const before = said[1] ?? "";
+  const whole = /^["“«]([^"”»]+)["”»]\s*(.*)$/u.exec(said[2]);
+  // "Título X, y un pronóstico a 30 ruedas": one more order after the title, and not more of it.
+  const more = whole ? null : AFTER_TITLE.exec(said[2]);
+  const { text, place } = whole ? { text: whole[1] ?? "", place: whole[2] ?? "" } : more ? { text: said[2].slice(0, more.index), place: said[2].slice(more.index) } : withoutPlace(said[2]);
+  const title = text.replace(/^[\s"'“”«»‘’:]+|[\s"'“”«»‘’.,;]+$/g, "").trim();
+  return title.length > 0 ? { title, rest: `${before} ${place}`.replace(/\s+/g, " ").trim() } : null;
+}
+
+/** The title said beside the request for a new chart is that chart's. */
+function chartWithTitle(context: AssistantContext, raw: string, given: Hint | null): AssistantReply | null {
+  const said = looseTitle(raw);
+  if (!said || !findNames(normalizeText(said.rest), context.index).hits.some((hit) => (hit.topic.refs ?? []).length > 0 || hit.topic.preset != null)) return null;
+  const bare: AssistantContext = { ...context, state: { ...context.state, widgets: [] } };
+  const reply = chartAsked(bare, said.rest, given);
+  const [only, ...more] = draftsOf(reply);
+  if (!only || more.length > 0) return null;
+  return { ...reply, actions: sameDraft(reply, only, { ...only, title: said.title }), text: `${reply.text}\n${T[context.locale].titleDrawn(said.title)}`, settled: true };
+}
+
+// ── What the panel does not have yet ───────────────────────────────────────
+
+/**
+ * A chart form or a statistic people ask for that no widget draws. The reply names it, says it is not there yet, and
+ * says what was drawn in its place.
+ *
+ * To make one of them real: take its entry out of this table and read its words where the widget is built. The words
+ * then reach `readRequest` as any others do.
+ */
+interface MissingForm {
+  id: string;
+  /**
+   * The words that ask for it, with the figures that go with them ("20 ruedas y 2 desvíos"). No accents. They are taken
+   * out of the request, so none of them is read as something else.
+   */
+  said: RegExp;
+  name: Record<AssistantLocale, string>;
+  /** "nothing" where every widget the panel has would show something else than what was asked. */
+  instead: "draw" | "nothing";
+}
+
+const MISSING_FORMS: MissingForm[] = [
+  {
+    // The bands of `chartWithBands` measure how far a series strays from its mean. These would say how sure an estimate is.
+    // Beside a word for a forecast they are its interval, which `chartWithForecast` has already read.
+    id: "confidence",
+    said: /(?:(?:con|y|with|and) )?(?:sus |its |las |the )?(?:(?:bandas?|intervalos?) de confianza|confidence (?:bands?|intervals?))(?: (?:de|del|al|of|at) (?:the )?\d+(?:[.,]\d+)? ?%)?/,
+    name: { es: "bandas de confianza", en: "confidence bands" },
+    instead: "draw",
+  },
+  {
+    id: "pie",
+    said: /(?:(?:en|como|in|as) )?(?:(?:un|una|a) )?(?:(?:graficos?|graficas?|diagramas?) (?:de |en )?(?:forma de )?(?:tortas?|donas?|pastel|anillos?|circular(?:es)?)|(?:tortas?|donas?)|(?:pie|donut|doughnut) (?:charts?|graphs?)|(?:as a|in a) pie)/,
+    name: { es: "un gráfico de torta", en: "a pie chart" },
+    instead: "draw",
+  },
+  {
+    id: "histogram",
+    said: /(?:un |an? )?(?:histogramas?|histograms?)|distribucion de frecuencias|frequency distribution/,
+    name: { es: "un histograma", en: "a histogram" },
+    instead: "draw",
+  },
+  {
+    id: "candles",
+    said: /(?:(?:en|con|como|as|with|in) )?(?:(?:graficos?|charts?) (?:de|en) )?(?:velas(?: japonesas)?|candle(?:stick)?s?(?: charts?)?|ohlc(?: charts?)?)/,
+    name: { es: "un gráfico de velas", en: "a candlestick chart" },
+    instead: "draw",
+  },
+  {
+    id: "boxplot",
+    said: /(?:un |an? )?(?:diagramas? de cajas?(?: y bigotes)?|cajas? y bigotes|box ?plots?|box[ -]and[ -]whiskers?(?: plots?| charts?)?|(?:graficos? de )?violin(?: plots?)?)/,
+    name: { es: "un diagrama de cajas", en: "a box plot" },
+    instead: "draw",
+  },
+  {
+    id: "treemap",
+    said: /(?:un |an? )?(?:mapas? de arbol(?:es)?|tree ?maps?)/,
+    name: { es: "un mapa de árbol", en: "a treemap" },
+    instead: "draw",
+  },
+  {
+    id: "radar",
+    said: /(?:(?:un|a) )?(?:(?:graficos?|charts?) )?(?:de |en )?(?:radar(?: charts?)?|telarana|arana|spider charts?)/,
+    name: { es: "un gráfico de radar", en: "a radar chart" },
+    instead: "draw",
+  },
+  {
+    id: "gauge",
+    said: /(?:un |a )?(?:velocimetros?|gauges?(?: charts?)?)/,
+    name: { es: "un velocímetro", en: "a gauge" },
+    instead: "draw",
+  },
+  {
+    id: "bubbles",
+    said: /(?:(?:un|a) )?(?:graficos? de burbujas|burbujas|bubble charts?)/,
+    name: { es: "un gráfico de burbujas", en: "a bubble chart" },
+    instead: "draw",
+  },
+  {
+    // "Cascada de reservas" is a widget of the panel, the bridge.
+    id: "waterfall",
+    said: /(?:(?:un|a) )?(?:graficos? de )?(?:cascadas?|waterfalls?(?: charts?)?)(?!.*(?:reserv))(?<!reserves? waterfalls?)/,
+    name: { es: "un gráfico de cascada", en: "a waterfall chart" },
+    instead: "draw",
+  },
+  {
+    id: "map",
+    said: /(?:mapas? (?:geografic\w+|coropletic\w+|politicos?)|choropleths?(?: maps?)?|geographic(?:al)? maps?|mapas? (?:de|del) (?:la |el )?(?:argentina|provincias?|pais)(?![a-z])|mapas?(?! (?:de calor|del? (?:la |el )?(?:dinero|plata)|de arbol))(?: [a-z]+){0,8} por (?:provincias?|regiones|region|jurisdiccion(?:es)?|departamentos?|municipios?)|(?<!heat |tree |money )maps? of (?:argentina|the provinces)|(?<!heat |tree |money )maps?(?: [a-z]+){0,8} by (?:provinces?|regions?|districts?))/,
+    name: { es: "un mapa geográfico", en: "a geographic map" },
+    instead: "nothing",
+  },
+  {
+    id: "rsi",
+    said: /(?:(?:el|the) )?(?:rsi|indice de fuerza relativa|relative strength index|macd|estocastico|stochastic oscillator)(?: (?:de|of) \d+ [a-z]+)?/,
+    name: { es: "ese indicador técnico (RSI, MACD, estocástico)", en: "that technical indicator (RSI, MACD, stochastic)" },
+    instead: "draw",
+  },
+  {
+    id: "test",
+    said: /(?:(?:un|una|el|la|a|the) )?(?:(?:tests?|pruebas?) de )?(?:(?:causalidad|causality)(?: (?:de|of) granger)?|granger(?: causality)?(?: tests?)?|cointegra\w+|raiz unitaria|unit root|garch|arima)/,
+    name: { es: "esa prueba estadística", en: "that statistical test" },
+    instead: "draw",
+  },
+];
+
+interface FormsSaid {
+  forms: MissingForm[];
+  /** The request without the words that asked for them. */
+  rest: string;
+}
+
+/** The forms of `MISSING_FORMS` a request asks for. The words of a series' title are a name and ask for no chart. */
+function missingForms(context: AssistantContext, raw: string): FormsSaid | null {
+  const composed = raw.trim().normalize("NFC");
+  const plain = plainText(composed);
+  // Taking the accents off keeps every character in its place, so what is cut from one is cut from the other.
+  const source = plain.length === composed.length ? composed : plain;
+  let rest = source;
+  const forms: MissingForm[] = [];
+  for (const form of MISSING_FORMS) {
+    const match = new RegExp(`(?<![a-z0-9])(?:${form.said.source})(?![a-z0-9])`).exec(plainText(rest));
+    if (!match || match[0].trim().length === 0) continue;
+    const words = normalizeText(match[0]);
+    const text = normalizeText(rest);
+    const at = text.indexOf(words);
+    const titled = findNames(text, context.index).hits.some((hit) => hit.index <= at && hit.end >= at + words.length);
+    if (titled) continue;
+    forms.push(form);
+    rest = `${rest.slice(0, match.index)} ${rest.slice(match.index + match[0].length)}`;
+  }
+  return forms.length > 0 ? { forms, rest: tidied(rest) } : null;
+}
+
+/** What a reply drew, in words: "barras apiladas de X; líneas de Y, en variación porcentual". */
+function drawnAs(context: AssistantContext, drafts: WidgetDraft[]): string {
+  const t = T[context.locale];
+  return drafts
+    .map((draft) => {
+      const titles = (draft.series ?? []).map((item) => refTitle(context.index, item)).join(", ");
+      const form = draft.kind === "chart" ? t.marks[draft.mark ?? "line"] : t.kindNames[draft.kind];
+      const read = draft.transform && draft.transform !== "level" ? t.formReading(t.transforms[draft.transform]) : "";
+      const ahead = draft.projection ? t.formProjection(draft.projection) : "";
+      return titles ? t.formOf(form, `${titles}${read}${ahead}`) : form;
+    })
+    .join("; ");
+}
+
+/**
+ * A request for a chart the panel does not have: read without those words, with a first line that names the form and
+ * says what was drawn in its place. The model's answers were given about the words that are gone, so a before and after
+ * it saw in "bandas" is not taken from it.
+ */
+function withoutMissing(context: AssistantContext, raw: string, given: Hint | null): AssistantReply | null {
+  const asked = missingForms(context, raw);
+  if (!asked) return null;
+  const t = T[context.locale];
+  const told = (forms: MissingForm[]) => forms.map((form) => form.name[context.locale]).join(context.locale === "es" ? " y " : " and ");
+  const nothing = (forms: MissingForm[]): AssistantReply => ({ text: `${t.formMissing(told(forms))} ${t.formNothing}`, actions: [], citations: [], understood: true, settled: true, suggestions: t.suggestions.slice(0, 4), read: "words" });
+  const barred = asked.forms.filter((form) => form.instead === "nothing");
+  if (barred.length > 0) return nothing(barred);
+  const { forms } = asked;
+  const hint = given?.kind === "event" ? null : given;
+  if (namingWordCount(normalizeText(asked.rest)) === 0) return nothing(forms);
+  const reply = readPlain(context, asked.rest, hint);
+  const drafts = reply.actions.flatMap((action): WidgetDraft[] => (action.type === "addWidget" ? [action.widget] : []));
+  if (drafts.length === 0 && reply.understood && reply.actions.length === 0) {
+    // "Ya está en el panel": the widget that is there is what stands in for the form asked.
+    const fresh = readPlain({ ...context, state: { ...context.state, widgets: [] } }, asked.rest, hint);
+    const keys = fresh.actions.flatMap((action) => (action.type === "addWidget" ? (action.widget.series ?? []) : [])).map(seriesRefKey);
+    const held = context.state.widgets.find((widget) => widget.kind === "chart" && keys.length > 0 && keys.every((key) => widget.series.some((item) => seriesRefKey(item) === key)));
+    if (held) return { ...reply, text: `${t.formMissing(told(forms))} ${t.formAlready(drawnAs(context, [held]))}`, settled: true };
+  }
+  if (drafts.length === 0) return reply.understood && reply.actions.length > 0 ? { ...reply, text: `${t.formMissing(told(forms))}\n${reply.text}`, settled: true } : { ...nothing(forms), ...(reply.understood ? { text: `${t.formMissing(told(forms))}\n${reply.text}` } : {}) };
+  return { ...reply, text: `${t.formMissing(told(forms))} ${t.formInstead(drawnAs(context, drafts))}\n${reply.text}`, settled: true };
+}
+
+/**
+ * "Ratio GD30/XX99", "ratio entre el blue y patitas": a division with a side that names no series. A chart of the
+ * other side alone is not what was asked, so nothing is drawn and the reply says which name it did not find.
+ */
+function unknownSide(context: AssistantContext, raw: string, reply: AssistantReply): AssistantReply {
+  const drafts = reply.actions.flatMap((action): WidgetDraft[] => (action.type === "addWidget" ? [action.widget] : []));
+  if (drafts.length === 0 || computedBy(drafts).has("/")) return reply;
+  const plain = plainText(raw).replace(/[¿?¡!.,;:]+(?=\s|$)/g, " ");
+  const sides =
+    /(?<![a-z0-9])(?:ratio|cociente|relacion|division) (?:entre |de |del |between |of )?(.{2,60}?)(?:\s*\/\s*|\s+(?:y|e|sobre|contra|and|over|to)\s+)(.{2,60})$/.exec(plain) ??
+    /^(.{2,60}?)\s+(?:dividid[oa]s?(?: por| entre)?|divided by)\s+(.{2,60})$/.exec(plain) ??
+    /(?<![a-z0-9/])([a-z]{2,}\d*)\s?\/\s?([a-z]{2,}\d*)(?![a-z0-9/])/.exec(plain);
+  if (!sides?.[1] || !sides[2]) return reply;
+  const names = (side: string) => findNames(normalizeText(side), context.index).hits.some((hit) => (hit.topic.refs ?? []).length > 0);
+  const missing = [sides[1], sides[2]].filter((side) => !names(side) && namingWordCount(normalizeText(side)) > 0);
+  if (missing.length !== 1) return reply;
+  const t = T[context.locale];
+  const side = (missing[0] as string).trim().split(/\s+/).slice(0, 5).join(" ");
+  return { text: t.ratioUnknown(side), actions: [], citations: [], understood: true, settled: true, suggestions: t.suggestions.slice(0, 4), ...(reply.read ? { read: reply.read } : {}) };
+}
+
 function assistOne(context: AssistantContext, raw: string, given: Hint | null = null): AssistantReply {
+  return seriesOnFocus(context, raw) ?? compareReply(context, raw, given) ?? newWithPlace(context, raw, given) ?? editReply(context, raw) ?? aboutReply(context, raw) ?? chartAsked(context, raw, given);
+}
+
+/**
+ * A request for something new on the panel. What a chart is given besides its series is read first and in turn: its
+ * title, what is marked on it, its forecast, its bands and its dates. Each takes its own words out of the request, and
+ * the rest is read as if they had not been said.
+ */
+function chartAsked(context: AssistantContext, raw: string, given: Hint | null): AssistantReply {
+  return chartWithTitle(context, raw, given) ?? chartWithLayers(context, raw, given) ?? chartWithForecast(context, raw, given) ?? chartWithBands(context, raw, given) ?? readOthers(context, raw, given);
+}
+
+/** A request that edits nothing and asks nothing about a widget, with the words of its bands and its dates already read. */
+function readOthers(context: AssistantContext, raw: string, given: Hint | null): AssistantReply {
+  const missing = withoutMissing(context, raw, given);
+  if (missing) return missing;
+  const widget = ownWidget(context, raw, given);
+  if (widget) return widget;
+  // A kind that holds no series and was not built just now says nothing about the series the rest of the reading looks for.
+  const spent = given?.kind != null && (["bridge", "flows", "definitions", "simulation", "sources"] as DecisionKind[]).includes(given.kind);
+  return readPlain(context, raw, spent && given ? { ...given, kind: null } : given);
+}
+
+/**
+ * Words that ask for nothing by themselves, besides the ones `carriesNothing` knows: manners, ways to say "draw", and
+ * the reading a chart has when none is asked. A reply that leaves one of them out has left nothing out. No accents.
+ */
+const IDLE_WORDS = new Set(
+  (
+    "gustaria podrias podes puede puedo pueden puedas pudiera puedas querria deci decime decir contame saber conocer entender analizar analisis mirar mira mire fijate ayudame ayuda pasame pasa paso abri abrir trae traer busca buscar " +
+    "mostrame muestren mostras visualizar visualizacion representar representa presenta presentar incluir inclui incluya incluyendo anadi anadir pongas ponerlo ponelos ponelas juntalos meter mete " +
+    "evolucion historia historico historica historicos historicas trayectoria comportamiento recorrido movimiento movimientos dinamica curva curvas puntos figura imagen cuadro cuadros recuadro pantalla tablero dashboard " +
+    "argentina argentino argentina's argentine pais nacional nacionales oficial oficiales official publicado publicada publicados publicadas published total totales general mensual mensuales monthly anual anuales yearly trimestral quarterly " +
+    "siempre solo solamente nada mas menos bien mejor claro rapido asi igual luego despues antes primero segundo ultimo ultima ultimos ultimas entonces porque mientras hasta desde durante dentro partir segun " +
+    "cosa cosas tema algo alguna alguno algunas algunos otra otro otras otros nuevo nueva nuevos nuevas ambas parte partes vez veces mano lado forma manera modo tipo tipos medida cantidad monto montos numero numeros cifra cifras " +
+    "estan estaba estuvo estoy tengo hay habia haber ser sera hacia tal cual van viene vienen sale salen dice dicen llama llaman hablar respecto relacion acerca vino fueron tenes tenemos somos nosotros quien quienes " +
+    "vale valen valia costaba cuesta cuestan cotiza cotizan worth cost costs " +
+    "want need would like could can you see view display look let make have has get got into over about time through their them his her our your new another other just only same both each every some any all more less than then next first last since until " +
+    // Words of the readings, the forms and the lengths. One of them can repeat what another word says ("media móvil de
+    // 20 ruedas"), and an operation that is said and not drawn is caught by `nothingLeftOut`.
+    "mes meses dia dias rueda ruedas sesion sesiones semana semanas trimestre trimestres semestre ano anos day days month months week weeks quarter quarters year years session sessions enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre " +
+    "termino terminos real reales constante constantes nominal nominales terms variacion variaciones cambio crecimiento growth change changes interanual media medias promedio movil moviles moving rolling average averages suavizada suavizado smoothed retornos rendimientos returns volatil " +
+    "barra barras apilada apiladas apilado apilados stacked bars bar area areas tabla tablas table tables mapa calor heat map tarjeta tile card numerito dolares pesos dollars porcentaje porciento percent percentage ratio cociente relativo base sum suma resta acumulado " +
+    "efecto descontando descontar sacale sacarle sacandole quitando queda aparte separado separados plus nomas comparar compare comparado comparada comparison proximo proximos proxima proximas next pasado pasada atras adelante medido medida medidos colocado colocados colocada colocadas " +
+    "tan away far lejos cerca pesan pesa gana ganan ganaron dos tres cuatro cinco seis two three four five six primera segunda diferencia alrededor bcra indec central banco mundial bank world tesoro treasury ministerio economia gobierno plata " +
+    "between against versus evolution history historical series chart line lines trend figure figures number numbers amount amounts data value values level levels think know tell explain happened does did done"
+  ).split(" "),
+);
+
+/**
+ * The words of a request that had no part in what was drawn: taken out, the reading is the same, and they are neither
+ * ordinary words nor part of the name of what was drawn. A dropped word is told and never passed over: it can be the
+ * one that mattered to the reader.
+ */
+function withUnused(context: AssistantContext, raw: string, given: Hint | null, reply: AssistantReply): AssistantReply {
+  const drafts = reply.actions.flatMap((action): WidgetDraft[] => (action.type === "addWidget" ? [action.widget] : []));
+  if (!reply.understood || drafts.length === 0) return reply;
+  // A before and after is told with the measure it took, and a widget that holds no series is named by a whole phrase.
+  if (drafts.some((draft) => draft.kind === "event" || (draft.series ?? []).length === 0)) return reply;
+  const drawn = (read: AssistantReply) => JSON.stringify(read.actions);
+  const signature = drawn(reply);
+  // What a model read has no words of its own to point at, unless the words alone read the same.
+  if (given && drawn(readCore(context, raw, null)) !== signature) return reply;
+  const text = normalizeText(raw);
+  const blank = findNames(text, context.index).hits.reduce((current, hit) => `${current.slice(0, hit.index)}${" ".repeat(hit.end - hit.index)}${current.slice(hit.end)}`, text);
+  const metas = drafts.flatMap((draft) => (draft.series ?? []).flatMap(seriesRefIds)).flatMap((id) => context.index.get(id) ?? []);
+  const named = normalizeText([...metas.flatMap((meta) => [meta.id, meta.title, meta.unit, meta.publisher, meta.formula ?? ""]), reply.text].join(" "));
+  const candidates: Array<{ word: string; at: number }> = [];
+  for (const match of blank.matchAll(/(?<![a-z0-9/.%])[a-z]{3,}(?![a-z0-9/%])/g)) {
+    const word = match[0];
+    const stem = word.length > 5 ? word.slice(0, -2) : word;
+    if (carriesNothing(word) || IDLE_WORDS.has(word) || new RegExp(`(?<![a-z])${stem}`).test(named)) continue;
+    candidates.push({ word, at: match.index });
+  }
+  if (candidates.length === 0 || candidates.length > 12) return reply;
+  const without = (gone: Array<{ word: string; at: number }>) => gone.reduceRight((current, item) => `${current.slice(0, item.at)} ${current.slice(item.at + item.word.length)}`, text).replace(/\s+/g, " ").trim();
+  const idle = (gone: Array<{ word: string; at: number }>): boolean => {
+    const rest = without(gone);
+    if (rest.length === 0) return false;
+    return drawn(readCore(context, rest, null)) === signature;
+  };
+  const unused = idle(candidates) ? candidates : candidates.length === 1 ? [] : candidates.filter((item) => idle([item]));
+  if (unused.length === 0) return reply;
+  // Words said one after the other are told as one phrase.
+  const phrases: string[] = [];
+  let end = -2;
+  for (const item of unused) {
+    if (/^ ?$/.test(text.slice(end, item.at)) && phrases.length > 0) phrases[phrases.length - 1] += ` ${item.word}`;
+    else phrases.push(item.word);
+    end = item.at + item.word.length;
+  }
+  return { ...reply, text: `${reply.text}\n${T[context.locale].unusedWords([...new Set(phrases)].map((phrase) => `«${phrase}»`).join(", "))}` };
+}
+
+/** One request whose words ask for nothing the panel lacks. */
+function readPlain(context: AssistantContext, raw: string, given: Hint | null = null): AssistantReply {
+  return withUnused(context, raw, given, readCore(context, raw, given));
+}
+
+function readCore(context: AssistantContext, raw: string, given: Hint | null = null): AssistantReply {
   const two = twoLengths(raw);
-  if (two) return withOtherLength(context, assistOne(context, two.text, given), two);
+  if (two) return withOtherLength(context, readCore(context, two.text, given), two);
   const curve = curvePair(raw);
-  if (curve !== raw) return assistOne(context, curve, given);
-  return asFigure(raw, nothingLeftOut(context, raw, readRequest(context, raw, given)));
+  if (curve !== raw) return readCore(context, curve, given);
+  return asFigure(raw, unknownSide(context, raw, nothingLeftOut(context, raw, readRequest(context, raw, given))));
 }
 
 /**
@@ -4316,7 +7650,7 @@ function readRequest(context: AssistantContext, raw: string, given: Hint | null 
     lines.push(t.simulation);
     text = text.replace(baseYear[0], " ");
   }
-  const purchasesOff = has(text, "compras?") && /cero|apag|sin compras|zero|off/.test(text);
+  const purchasesOff = has(text, "compras?|purchases") && /cero|apag|sin compras|(?<![a-z])(?:zero|off|(?:without|no) purchases)(?![a-z])/.test(text);
   if (purchasesOff) {
     const date = findDates(text, today)[0];
     if (date) {
@@ -4326,7 +7660,7 @@ function readRequest(context: AssistantContext, raw: string, given: Hint | null 
     }
   }
   const shock = /(-?\d+(?:[.,]\d+)?)\s*%/.exec(text);
-  const shockStock = /(?:stock|pesos)\s+(?:de\s+)?(\d+(?:\.\d+)?)/.exec(text);
+  const shockStock = /(?:stock|pesos)\s+(?:de\s+|of\s+)?(\d+(?:\.\d+)?)/.exec(text);
   const shockFx = /(?<![a-z0-9])(?:a|en|at)\s+(\d+(?:\.\d+)?)(?![0-9%/-])/.exec(text);
   if (shock && shockStock && shockFx && has(text, "shock|salto|sube|devalu|tipo de cambio|dolar")) {
     reply.actions.push({
@@ -4360,9 +7694,13 @@ function readRequest(context: AssistantContext, raw: string, given: Hint | null 
     return finish(reply, lines, context);
   }
   // Loading a view replaces every widget, so the word has to be the noun: "dejame a la vista la tasa" asks for no view.
-  const viewWords = text.replace(/(?<![a-z])(?:a la|a simple|a primera|en|punto de|puntos de|con) vista(?![a-z])|in view|point of view/g, " ");
+  // So does "agregá al tablero la inflación": the dashboard is where it goes. "Pasá al tablero de reservas" names a view.
+  const viewWords = text.replace(/(?<![a-z])(?:a la|a simple|a primera|en|punto de|puntos de|con) vista(?![a-z])|in view|point of view/g, " ").replace(
+    has(text, "(?:agrega|suma|anadi)(?:r|me)?|add") ? /(?<![a-z])(?:al|en el|a mi|to the|on the|in the|to my) (?:tablero|dashboard)(?![a-z])/g : /(?!)/g,
+    " ",
+  );
   if (has(viewWords, "vista|tablero|view|dashboard|panel de|panel del")) {
-    const found = PRESET_WORDS.find((entry) => entry.keys.some((key) => has(text, key)));
+    const found: { preset: PresetId } | undefined = has(viewWords, FORECASTS_VIEW) ? { preset: "forecasts" } : PRESET_WORDS.find((entry) => entry.keys.some((key) => has(text, key)));
     if (found) {
       const debt = index.list("debt").filter((item) => index.has(item.id)).map((item) => item.id);
       reply.actions.push({ type: "replaceWidgets", widgets: presetWidgets(found.preset, debt) });
@@ -4530,6 +7868,11 @@ function readRequest(context: AssistantContext, raw: string, given: Hint | null 
   if (account) {
     const asksNumber = sure === "stat" || (!sure && has(text, "cuanto (?:es|da|dan|suma|suman|queda|quedan)|how much (?:is|are)"));
     const mark: Mark = has(text, "barras?|bars?|columnas?") ? "bars" : has(text, "area") ? "area" : "line";
+    // "Ratio GD29/AL29, últimos 3 meses": the account and the range it is read over. The length of a window is not a range, nor is a year in a title.
+    const beside = findNames(text, index)
+      .hits.reduce((current, hit) => `${current.slice(0, hit.index)}${" ".repeat(hit.end - hit.index)}${current.slice(hit.end)}`, text)
+      .replace(WINDOW_SAID, (_match: string, lead: string, length: string) => " ".repeat(lead.length + length.length));
+    rangeBeside(context, beside, reply, lines);
     reply.actions.push({ type: "addWidget", widget: { kind: asksNumber ? "stat" : sure === "table" || (!sure && has(text, "tabla|table")) ? "table" : "chart", series: [account], mark } });
     lines.push(t.account(refTitle(index, account)));
     const grouped = "expr" in account ? groupedReading(account.expr, raw) : null;
@@ -4679,13 +8022,15 @@ function readRequest(context: AssistantContext, raw: string, given: Hint | null 
       // Both points have to be on screen, so the range grows to hold them.
       const from = first < state.range.from ? first : state.range.from;
       const to = second > state.range.to ? second : state.range.to;
-      if (from !== state.range.from || to !== state.range.to) reply.actions.push({ type: "setRange", from, to });
-      lines.push(t.compare(first, second));
+      const wider = from !== state.range.from || to !== state.range.to;
+      if (wider) reply.actions.push({ type: "setRange", from, to });
+      lines.push(`${t.compare(pointsInWords(context.locale, [first, second]))}${wider ? ` ${t.compareWider(from, to)}` : ""}`);
     }
   } else if (!question && !wantsEvent) {
     const relative = relativeRange(text, today);
     if (relative) range = relative;
-    else if (everything) range = { ...context.extent };
+    // "Show everything since 2023" says where it starts.
+    else if (everything && dates.length === 0) range = { ...context.extent };
     else if (term) range = { from: term.from, to: term.to ?? today };
     else if (dates.length >= 2 && dates[0] && dates[1]) range = { from: dates[0].start, to: dates[1].end };
     else if (dates.length === 1 && dates[0]) {
@@ -4831,7 +8176,7 @@ function readRequest(context: AssistantContext, raw: string, given: Hint | null 
       const cited = cite(index, item.seriesId, dayNumber(today));
       if (!cited) continue;
       reply.citations.push(cited);
-      lines.push(t.valueAt(item.title, formatValue(cited.value, context.locale), cited.unit, cited.period));
+      lines.push(t.valueAt(item.title, figureShown(cited.value, cited.unit, context.locale), cited.period));
     }
     // The stock has no open series, but the panel does have debt data. Say where it is.
     if (definition.id === "debt.stock.gross") lines.push(t.debtPointers);
@@ -5615,14 +8960,15 @@ function cite(index: SeriesIndex, id: string, day: number): Citation | null {
   const meta = index.get(id);
   const found = index.at(id, day);
   if (!meta || !found) return null;
+  const shown = unitShown(meta.unit);
   return {
     seriesId: id,
     title: meta.title,
     publisher: meta.publisher,
     period: isoDay(found.day),
     vintage: index.vintage,
-    value: found.value,
-    unit: meta.unit,
+    value: found.value * shown.scale,
+    unit: shown.unit,
   };
 }
 
@@ -5655,8 +9001,12 @@ function answer(
         continue;
       }
       const pct = a.value !== 0 ? `${formatValue((b.value / a.value - 1) * 100, locale)}%` : "";
+      const shown = unitShown(unit);
+      // The unit is said once. Between two percentages the difference is in points, and "%" goes on both.
+      const share = shown.unit.startsWith("%");
+      const delta = `${formatValue((b.value - a.value) * shown.scale, locale)}${share ? ` ${t.points}` : ""}`;
       lines.push(
-        t.change(title, `${formatValue(a.value, locale)} ${unit}`, formatValue(b.value, locale), isoDay(a.day), isoDay(b.day), formatValue(b.value - a.value, locale), pct),
+        t.change(title, figureShown(a.value, unit, locale), `${formatValue(b.value * shown.scale, locale)}${share ? "%" : ""}`, isoDay(a.day), isoDay(b.day), delta, pct),
       );
     } else {
       const day = dayNumber(dates[0]?.end ?? today);
@@ -5666,7 +9016,7 @@ function answer(
         lines.push(t.noData(title));
         continue;
       }
-      lines.push(t.valueAt(title, formatValue(found.value, locale), unit, isoDay(found.day)));
+      lines.push(t.valueAt(title, figureShown(found.value, unit, locale), isoDay(found.day)));
     }
     for (const id of seriesRefIds(item)) {
       const cited = cite(index, id, dayNumber(span?.to ?? dates[0]?.end ?? today));
@@ -5695,7 +9045,13 @@ function finish(reply: AssistantReply, lines: string[], context: AssistantContex
   const drafts = reply.actions.flatMap((action) =>
     action.type === "addWidget" ? [action.widget] : action.type === "replaceWidgets" ? action.widgets : [],
   );
-  const ids = new Set([...citations.map((item) => item.seriesId), ...drafts.flatMap((draft) => (draft.series ?? []).flatMap(seriesRefIds))]);
+  // So does an edit that puts one on a widget that did not have it.
+  const put = reply.actions.flatMap((action) => {
+    if (action.type !== "updateWidget") return [];
+    const had = new Set((context.state.widgets.find((widget) => widget.id === action.id)?.series ?? []).flatMap(seriesRefIds));
+    return (action.patch.series ?? []).flatMap(seriesRefIds).filter((id) => !had.has(id));
+  });
+  const ids = new Set([...citations.map((item) => item.seriesId), ...drafts.flatMap((draft) => (draft.series ?? []).flatMap(seriesRefIds)), ...put]);
   const marked = [...ids].map((id) => context.index.get(id)).filter((meta): meta is SeriesMeta => meta != null && isUnofficialSeries(meta));
   // What a site relays and what this panel calculates from it are told apart: the second is nobody's figure but ours.
   const relayed = marked

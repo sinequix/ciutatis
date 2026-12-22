@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ChartLine, Copy as CopyIcon, Download, GripVertical, Maximize2, Merge, Minimize2, MoreHorizontal, Pencil, Plus, Table2, Trash2 } from "lucide-react";
+import { ChartLine, Copy as CopyIcon, Download, GripVertical, Maximize2, Merge, Minimize2, MoreHorizontal, Pencil, Plus, Sparkles, Table2, Trash2, TrendingUp } from "lucide-react";
 import {
   DEFINITION_TEXT_ES,
   POLICY_EVENTS,
@@ -9,37 +9,51 @@ import {
   SERIES_KINDS,
   SOURCES,
   UNOFFICIAL_SOURCE_ID,
+  comparePoints,
   definitionsFor,
   isRestrictedSeries,
   isUnofficialSeries,
   seriesRefKey,
   fxShockOnPesoStock,
+  indexAtOrBefore,
   projectTrend,
   purchaseVersusStock,
   purchasesOff,
   rebaseRealExchangeRate,
   reservesBridge,
+  widgetRange,
   widgetTitle,
+  type SeriesRef,
   type SimulationResult,
   type WidgetSpan,
   type WidgetSpec,
 } from "@ciutatis/economy";
 import { CorrelationBody, EventBody, HeatmapBody, RegressionBody, ScatterBody } from "./Analytics";
-import { Sparkline, TimeChart, type PlotEvent, type PlotProjection, type PlotSeries } from "./Chart";
+import { BandsBar, BandsCaption, bandsPlot } from "./Bands";
+import { ChartScale, Sparkline, TimeChart, useChartScale, type PlotBand, type PlotEdge, type PlotEvent, type PlotFan, type PlotLine, type PlotNote, type PlotProjection, type PlotRule, type PlotSeries } from "./Chart";
+import { CompareBody, MaturitiesNotice, isCompared } from "./Compare";
+import { CommitInput, Legend, OwnRange, PeriodPills, type LegendItem } from "./Controls";
+import { FORECAST_KEY, ForecastBar, ForecastCaption, defaultForecast, forecastPeriod, forecastPlot, forecastZoom } from "./Forecast";
+import { InfoButton } from "./Info";
 import { AuctionsBody, MaturitiesBody, SankeyBody } from "./Money";
+import { CountUp, HighlightRing } from "./Motion";
 import {
   buildSeries,
   dayNumber,
   downloadText,
+  drawnRefs,
   formatDay,
+  formatEdge,
   formatNumber,
   formatSigned,
   isoDay,
+  refFrequency,
   refUnofficial,
   seriesColor,
   seriesCsv,
   type BuiltSeries,
   type PanelContext,
+  type UnitInfo,
 } from "./lib";
 
 const SPAN_CLASS: Record<WidgetSpan, string> = {
@@ -87,6 +101,16 @@ export function titleFor(widget: WidgetSpec, context: PanelContext): string {
 
 // ── Card ───────────────────────────────────────────────────────────────────
 
+/** The title of a card and its buttons. On a card too narrow for both, the buttons go on a line of their own above the title. */
+function CardHeader({ heading, children }: { heading: ReactNode; children: ReactNode }) {
+  return (
+    <header className="flex flex-wrap-reverse items-end gap-x-1 px-2 pt-2">
+      <div className="flex min-w-0 flex-1 basis-40 items-start gap-1">{heading}</div>
+      <div className="ml-auto flex shrink-0 items-center gap-0.5">{children}</div>
+    </header>
+  );
+}
+
 export function WidgetCard({ widget, context, onEdit }: { widget: WidgetSpec; context: PanelContext; onEdit: (widget: WidgetSpec) => void }) {
   const { t, dispatch, state } = context;
   const sortable = useSortable({ id: widget.id });
@@ -94,10 +118,11 @@ export function WidgetCard({ widget, context, onEdit }: { widget: WidgetSpec; co
   const [merging, setMerging] = useState(false);
   const [table, setTable] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [body, scale] = useChartScale<HTMLDivElement>(expanded);
   const menuRef = useRef<HTMLDivElement>(null);
   const hasSeries = SERIES_KINDS.includes(widget.kind);
-  // The kinds that have a second reading as rows.
-  const hasTable = widget.kind === "chart" || widget.kind === "scatter" || widget.kind === "regression" || widget.kind === "event" || widget.kind === "sankey";
+  // The kinds that have a second reading as rows. With a comparison on, all but the chart have their figures in the card already.
+  const hasTable = widget.kind === "chart" || (!isCompared(widget, context.compare) && ["scatter", "regression", "event", "sankey"].includes(widget.kind));
 
   useEffect(() => {
     if (!menu) return;
@@ -132,41 +157,72 @@ export function WidgetCard({ widget, context, onEdit }: { widget: WidgetSpec; co
   };
   const itemClass =
     "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-[var(--ink)] hover:bg-[var(--panel-strong)] focus:outline-none focus-visible:bg-[var(--panel-strong)]";
+  const iconClass =
+    "grid h-6 w-6 shrink-0 place-items-center rounded text-[var(--muted)] transition-colors hover:bg-[var(--panel-strong)] hover:text-[var(--ink)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]";
+  const title = titleFor(widget, context);
+  const asking = context.askingId === widget.id;
+  const heading = (
+    <>
+      {expanded ? null : (
+        <button
+          type="button"
+          className="mt-0.5 grid h-6 w-5 shrink-0 cursor-grab touch-none place-items-center rounded text-[var(--muted)] hover:bg-[var(--panel-strong)] hover:text-[var(--ink)] active:cursor-grabbing"
+          aria-label={t.drag}
+          title={t.drag}
+          {...sortable.attributes}
+          {...sortable.listeners}
+        >
+          <GripVertical className="h-3.5 w-3.5" />
+        </button>
+      )}
+      <h3 className={`min-w-0 flex-1 font-serif leading-snug text-[var(--ink)] ${expanded ? "pl-1 text-xl" : "py-0.5 text-[15px]"}`} title={title}>
+        <span className="line-clamp-2">{title}</span>
+        {drawnRefs(widget).some((item) => refUnofficial(context.index, item)) ? <UnofficialBadge context={context} /> : null}
+      </h3>
+    </>
+  );
 
   return (
     <article
       ref={sortable.setNodeRef}
+      id={`economy-widget-${widget.id}`}
+      data-widget-id={widget.id}
       style={expanded ? undefined : { transform: CSS.Transform.toString(sortable.transform), transition: sortable.transition }}
       className={
         expanded
           ? "fixed inset-2 z-40 flex min-w-0 flex-col overflow-y-auto rounded-md border border-[var(--border-strong)] bg-[var(--panel)] shadow-2xl sm:inset-6"
-          : `${SPAN_CLASS[widget.span]} relative flex min-w-0 flex-col rounded-md border border-[var(--border)] bg-[var(--panel)] shadow-[0_1px_2px_rgba(28,25,23,0.04)] ${
+          : `${SPAN_CLASS[widget.span]} relative flex min-w-0 flex-col rounded-md border ${asking ? "border-[var(--accent)]" : "border-[var(--border)]"} bg-[var(--panel)] shadow-[0_1px_2px_rgba(28,25,23,0.04)] transition-colors ${
               sortable.isDragging ? "z-20 opacity-80 shadow-lg" : ""
             }`
       }
     >
-      <header className="flex items-start gap-1 px-2 pt-2">
-        {expanded ? null : (
+      {!expanded && context.highlightId === widget.id ? <HighlightRing tick={context.highlightTick ?? 0} /> : null}
+      <CardHeader heading={heading}>
+        <InfoButton widget={widget} title={title} context={context} className={iconClass} />
+        {context.onAskAbout ? (
           <button
             type="button"
-            className="mt-0.5 grid h-6 w-5 shrink-0 cursor-grab touch-none place-items-center rounded text-[var(--muted)] hover:bg-[var(--panel-strong)] hover:text-[var(--ink)] active:cursor-grabbing"
-            aria-label={t.drag}
-            title={t.drag}
-            {...sortable.attributes}
-            {...sortable.listeners}
+            onClick={() => {
+              // An expanded card covers the chat that this opens.
+              setExpanded(false);
+              context.onAskAbout?.(widget.id);
+            }}
+            aria-label={`${t.info.ask}: ${title}`}
+            title={t.info.ask}
+            aria-pressed={asking}
+            className={`flex h-6 shrink-0 items-center gap-1 rounded px-1.5 text-[11px] font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+              asking ? "bg-[var(--ink)] text-white" : "text-[var(--muted-strong)] hover:bg-[var(--panel-strong)] hover:text-[var(--ink)]"
+            }`}
           >
-            <GripVertical className="h-3.5 w-3.5" />
+            <Sparkles className="h-3.5 w-3.5" />
+            {t.info.askShort}
           </button>
-        )}
-        <h3 className={`min-w-0 flex-1 py-0.5 font-semibold leading-snug text-[var(--ink)] ${expanded ? "pl-1 text-base" : "text-[13px]"}`} title={titleFor(widget, context)}>
-          <span className="line-clamp-2">{titleFor(widget, context)}</span>
-          {widget.series.some((item) => refUnofficial(context.index, item)) ? <UnofficialBadge context={context} /> : null}
-        </h3>
+        ) : null}
         {hasTable ? (
           <button
             type="button"
             onClick={() => setTable((value) => !value)}
-            className="grid h-6 w-6 shrink-0 place-items-center rounded text-[var(--muted)] hover:bg-[var(--panel-strong)] hover:text-[var(--ink)]"
+            className={iconClass}
             aria-label={table ? t.showChart : t.showTable}
             title={table ? t.showChart : t.showTable}
             aria-pressed={table}
@@ -178,7 +234,7 @@ export function WidgetCard({ widget, context, onEdit }: { widget: WidgetSpec; co
           <button
             type="button"
             onClick={() => setExpanded((value) => !value)}
-            className="grid h-6 w-6 shrink-0 place-items-center rounded text-[var(--muted)] hover:bg-[var(--panel-strong)] hover:text-[var(--ink)]"
+            className={iconClass}
             aria-label={expanded ? t.collapse : t.expand}
             title={expanded ? t.collapse : t.expand}
             aria-pressed={expanded}
@@ -190,7 +246,7 @@ export function WidgetCard({ widget, context, onEdit }: { widget: WidgetSpec; co
           <button
             type="button"
             onClick={() => setMenu((value) => !value)}
-            className="grid h-6 w-6 place-items-center rounded text-[var(--muted)] hover:bg-[var(--panel-strong)] hover:text-[var(--ink)]"
+            className={iconClass}
             aria-label={t.menu}
             aria-haspopup="menu"
             aria-expanded={menu}
@@ -227,6 +283,21 @@ export function WidgetCard({ widget, context, onEdit }: { widget: WidgetSpec; co
                     <CopyIcon className="h-3.5 w-3.5 text-[var(--muted)]" />
                     {t.duplicate}
                   </button>
+                  {widget.kind === "chart" && widget.mark !== "stack" && !widget.forecast && widget.series[0] ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={itemClass}
+                      onClick={act(() => {
+                        const frequency = refFrequency(context.index, widget.series[0] as SeriesRef);
+                        setTable(false);
+                        dispatch({ type: "updateWidget", id: widget.id, patch: { forecast: defaultForecast(frequency), period: forecastPeriod(frequency, widget.period) } });
+                      })}
+                    >
+                      <TrendingUp className="h-3.5 w-3.5 text-[var(--muted)]" />
+                      {t.forecast.add}
+                    </button>
+                  ) : null}
                   {hasSeries && targets.length > 0 ? (
                     <button type="button" role="menuitem" className={itemClass} onClick={() => setMerging(true)}>
                       <Merge className="h-3.5 w-3.5 text-[var(--muted)]" />
@@ -241,13 +312,19 @@ export function WidgetCard({ widget, context, onEdit }: { widget: WidgetSpec; co
                       onClick={act(() =>
                         downloadText(
                           `economia-${widget.id}.csv`,
-                          seriesCsv(buildSeries(context, widget, context.range, context.compare), context.index.vintage),
+                          seriesCsv(buildSeries(context, widget, context.range), context.index.vintage),
                         ),
                       )}
                     >
                       <Download className="h-3.5 w-3.5 text-[var(--muted)]" />
                       {t.download}
                     </button>
+                  ) : null}
+                  {/* A chart with bands already has these on the card. */}
+                  {widget.kind === "chart" && !widget.bands ? (
+                    <div className="border-t border-[var(--border)] px-2 py-1.5">
+                      <PeriodPills period={widget.period} context={context} dates={false} onPick={(period) => dispatch({ type: "updateWidget", id: widget.id, patch: { period } })} />
+                    </div>
                   ) : null}
                   <div className="flex items-center gap-1 px-2 py-1.5">
                     <span className="mr-auto text-xs text-[var(--muted)]">{t.size}</span>
@@ -281,9 +358,13 @@ export function WidgetCard({ widget, context, onEdit }: { widget: WidgetSpec; co
             </div>
           ) : null}
         </div>
-      </header>
+      </CardHeader>
       <div className="min-w-0 flex-1 px-3 pb-3 pt-1">
-        <WidgetBody widget={widget} context={context} table={table} tall={expanded} />
+        <div ref={body}>
+          <ChartScale value={scale}>
+            <WidgetBody widget={widget} context={context} table={table} tall={expanded} />
+          </ChartScale>
+        </div>
       </div>
     </article>
   );
@@ -305,9 +386,11 @@ export function WidgetBody({
   /** The card fills the screen, so a chart can take more height. */
   tall?: boolean;
 }) {
+  // The preview of the builder shows the widget being made. Compared, it would leave out the bands and the forecast that are being chosen.
+  if (!readOnly && isCompared(widget, context.compare)) return <CompareBody widget={widget} context={context} table={table} />;
   switch (widget.kind) {
     case "chart":
-      return table ? <TableBody widget={widget} context={context} /> : <ChartBody widget={widget} context={context} tall={tall} />;
+      return table ? <TableBody widget={widget} context={context} readOnly={readOnly} /> : <ChartBody widget={widget} context={context} tall={tall} readOnly={readOnly} />;
     case "scatter":
       return <ScatterBody widget={widget} context={context} table={table} />;
     case "correlation":
@@ -323,7 +406,12 @@ export function WidgetBody({
     case "auctions":
       return <AuctionsBody widget={widget} context={context} tall={tall} />;
     case "maturities":
-      return <MaturitiesBody context={context} tall={tall} table={table} />;
+      return (
+        <>
+          {readOnly ? null : <MaturitiesNotice context={context} />}
+          <MaturitiesBody context={context} tall={tall} table={table} />
+        </>
+      );
     case "stat":
       return <StatBody widget={widget} context={context} />;
     case "table":
@@ -344,13 +432,20 @@ export function WidgetBody({
 }
 
 function useBuilt(widget: WidgetSpec, context: PanelContext): BuiltSeries[] {
-  const { index, t, today, range, compare } = context;
+  const { index, t, today } = context;
+  const { from, to } = widgetRange(widget.period, context.range);
   return useMemo(
-    () => buildSeries({ index, t, today }, widget, range, compare),
-    // The series list and the transform are the only parts of the widget that change the numbers.
+    () => buildSeries({ index, t, today }, widget, { from, to }),
+    // The parts of the widget that change the numbers. Which bands it has does not: only whether it has them, which pairs the closes by day.
+    // Nor does which forecast it has: only whether it has one, which asks for the whole history of the first series.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [index, t, today, widget.series, widget.transform, range.from, range.to, compare?.a, compare?.b],
+    [index, t, today, widget.series, widget.transform, widget.layers, widget.bands != null, widget.forecast != null, from, to],
   );
+}
+
+/** False while the reader drags the timeline. A chart then follows the drag as it is and does not start its motion over. */
+function isSettled({ range, state }: PanelContext): boolean {
+  return range.from === state.range.from && range.to === state.range.to;
 }
 
 function Empty({ built, context }: { built: BuiltSeries[]; context: PanelContext }) {
@@ -371,7 +466,7 @@ function Empty({ built, context }: { built: BuiltSeries[]; context: PanelContext
 function UnofficialBadge({ context, label, note }: { context: PanelContext; label?: string; note?: string }) {
   return (
     <span
-      className="mt-1 block w-fit rounded-sm border border-[var(--border-strong)] px-1 py-0.5 text-[10px] font-normal uppercase leading-none tracking-wide text-[var(--muted-strong)]"
+      className="mt-1 block w-fit rounded-sm border border-[var(--border-strong)] px-1 py-0.5 font-sans text-[10px] font-normal uppercase leading-none tracking-wide text-[var(--muted-strong)]"
       title={note ?? context.t.unofficialNote}
     >
       {label ?? context.t.unofficial}
@@ -402,60 +497,94 @@ function SourceLine({ built, context }: { built: BuiltSeries[]; context: PanelCo
   );
 }
 
-function Legend({ built }: { built: BuiltSeries[] }) {
-  if (built.length < 2) return null;
-  return (
-    <ul className="mb-1 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-[var(--muted-strong)]">
-      {built.map((item) => (
-        <li key={item.key} className="flex min-w-0 items-center gap-1.5">
-          <span className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: item.color }} />
-          <span className="truncate" title={item.label}>
-            {item.label}
-          </span>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
 function toPlot(item: BuiltSeries, mark?: PlotSeries["mark"]): PlotSeries {
   return { key: item.key, label: item.label, color: item.color, days: item.points.days, values: item.points.values, gap: item.gap, frequency: item.frequency, mark };
 }
 
-function ChartBody({ widget, context, tall = false }: { widget: WidgetSpec; context: PanelContext; tall?: boolean }) {
-  const { t, locale, range, compare } = context;
+/** The area between two series, on the days of the one with more points. The other is read as the chart reads it: its last value, while it is recent. */
+function plotBetween(lower: BuiltSeries, upper: BuiltSeries, key: string, label: string): PlotBand {
+  const [finer, other] = lower.points.days.length >= upper.points.days.length ? [lower, upper] : [upper, lower];
+  const band: PlotBand = { key, label, color: lower.color, days: [], lower: [], upper: [], gap: finer.gap, opacity: 0.12, read: true };
+  finer.points.days.forEach((day, position) => {
+    const index = indexAtOrBefore(other.points.days, day);
+    if (index < 0 || day - (other.points.days[index] ?? 0) > other.gap) return;
+    const own = finer.points.values[position] ?? Number.NaN;
+    const read = other.points.values[index] ?? Number.NaN;
+    band.days.push(day);
+    band.lower.push(finer === lower ? own : read);
+    band.upper.push(finer === lower ? read : own);
+  });
+  return band;
+}
+
+/** One set of axes: everything a chart draws in one unit. */
+interface Panel {
+  unit: UnitInfo;
+  names: string[];
+  series: PlotSeries[];
+  lines: PlotLine[];
+  bands: PlotBand[];
+  edges: PlotEdge[];
+  projections: PlotProjection[];
+  fans: PlotFan[];
+  note?: (day: number) => string | null;
+  digits?: number;
+}
+
+const NOTHING_HIDDEN: ReadonlySet<string> = new Set();
+/** With more lines than this, their last values would cover one another. */
+const MAX_LABELLED_LINES = 3;
+
+function ChartBody({ widget, context, tall = false, readOnly = false }: { widget: WidgetSpec; context: PanelContext; tall?: boolean; readOnly?: boolean }) {
+  const { t, locale } = context;
+  const { index, today } = context;
+  const { from, to } = widgetRange(widget.period, context.range);
+  const fromDay = dayNumber(from);
+  const toDay = dayNumber(to);
   const built = useBuilt(widget, context);
-  // A series keeps its own mark by its place in the widget, not by its place among the ones that have data.
-  const markOf = (item: BuiltSeries) => widget.marks?.[widget.series.findIndex((ref) => seriesRefKey(ref) === item.key)];
+  // What the reader turned off in the legend. It is a way of looking, so it is not part of the widget.
+  const [hidden, setHidden] = useState(NOTHING_HIDDEN);
+  // The widget's own series. The rest of `built` comes from its layers.
+  const own = useMemo(() => {
+    const keys = new Set(widget.series.map(seriesRefKey));
+    return built.filter((item) => keys.has(item.key));
+  }, [built, widget.series]);
   const events = useMemo<PlotEvent[]>(
     () =>
       widget.events
-        ? POLICY_EVENTS.filter((event) => event.date >= range.from && event.date <= range.to).map((event) => ({
+        ? POLICY_EVENTS.filter((event) => event.date >= from && event.date <= to).map((event) => ({
             id: event.id,
             day: dayNumber(event.date),
             label: event[locale],
           }))
         : [],
-    [widget.events, range.from, range.to, locale],
+    [widget.events, from, to, locale],
   );
-  // Two units never share an axis. Each unit gets its own panel on the same dates.
-  const groups = useMemo(() => {
-    const byUnit = new Map<string, BuiltSeries[]>();
-    for (const item of built) {
-      const list = byUnit.get(item.unit.label);
-      if (list) list.push(item);
-      else byUnit.set(item.unit.label, [item]);
-    }
-    return [...byUnit.entries()];
-  }, [built]);
+
+  // The mean and the ±kσ of the first series. A stack has no line to put them around.
+  const spec = widget.mark === "stack" ? undefined : widget.bands;
+  const banded = spec ? own.find((item) => item.lead) : undefined;
+  const sigma = useMemo(() => (spec && banded ? bandsPlot(banded, spec, fromDay, hidden, { t, locale }) : null), [spec, banded, fromDay, hidden, t, locale]);
+
+  // The forecast of the first series. A stack has no line for it to start from.
+  const ahead = widget.mark === "stack" ? undefined : widget.forecast;
+  const source = ahead ? own.find((item) => item.history) : undefined;
+  const forecast = useMemo(
+    () => (ahead && source ? forecastPlot(source, ahead, widget.transform, toDay, { t, locale, index, today }, sigma?.digits) : null),
+    [ahead, source, widget.transform, toDay, t, locale, index, today, sigma?.digits],
+  );
+  const fan = forecast?.fan ?? null;
+  const zoom = fan ? forecastZoom(fan, fromDay, toDay, context.range) : null;
 
   // A straight line fitted to each line or area series over the range drawn, and its continuation. Not data: nothing below reads it.
   const trends = useMemo(() => {
     const periods = widget.projection;
-    if (!periods || built.length > 3 || widget.mark === "stack") return [];
-    return built.flatMap((item) => {
-      const own = widget.marks?.[widget.series.findIndex((ref) => seriesRefKey(ref) === item.key)] ?? widget.mark;
-      if (own !== "line" && own !== "area") return [];
+    if (!periods || own.length > 3 || widget.mark === "stack") return [];
+    return own.flatMap((item) => {
+      // Two dashed lines past the same datum would be read as two forecasts, and only one of them is.
+      if (fan && item === source) return [];
+      const mark = widget.marks?.[widget.series.findIndex((ref) => seriesRefKey(ref) === item.key)] ?? widget.mark;
+      if (mark !== "line" && mark !== "area") return [];
       const days: number[] = [];
       const values: number[] = [];
       item.points.days.forEach((day, position) => {
@@ -469,34 +598,188 @@ function ChartBody({ widget, context, tall = false }: { widget: WidgetSpec; cont
       const plot: PlotProjection = { key: item.key, color: item.color, fitted: trend.fitted, ahead: trend.ahead };
       return [{ item, plot, slope: trend.slope, r2: trend.r2 }];
     });
-  }, [built, widget.projection, widget.mark, widget.marks, widget.series]);
+  }, [own, fan, source, widget.projection, widget.mark, widget.marks, widget.series]);
 
-  if (built.every((item) => item.points.days.length === 0)) return <Empty built={built} context={context} />;
-  const reach = trends.reduce((end, trend) => Math.max(end, trend.plot.ahead.days[trend.plot.ahead.days.length - 1] ?? end), 0);
+  // Two units never share an axis. Each unit gets its own panel on the same dates.
+  const { panels, legend, undrawn } = useMemo(() => {
+    const byUnit = new Map<string, Panel>();
+    const panelFor = (unit: UnitInfo) => {
+      const found = byUnit.get(unit.label);
+      if (found) return found;
+      const added: Panel = { unit, names: [], series: [], lines: [], bands: [], edges: [], projections: [], fans: [] };
+      byUnit.set(unit.label, added);
+      return added;
+    };
+    const layered = sigma != null || fan != null || (widget.layers ?? []).some((layer) => layer.type === "line" || layer.type === "band");
+    const legend: LegendItem[] = [];
+    const undrawn: string[] = [];
+    // A series keeps its own mark by its place in the widget, not by its place among the ones that have data.
+    const markOf = (item: BuiltSeries) => widget.marks?.[widget.series.findIndex((ref) => seriesRefKey(ref) === item.key)];
+
+    for (const item of own) {
+      const mark = markOf(item);
+      legend.push({ key: item.key, label: item.label, color: item.color, style: layered && (mark ?? widget.mark) === "line" ? "solid" : undefined });
+      // Its panel keeps its place when the series is hidden and something else is drawn there.
+      const panel = panelFor(item.unit);
+      if (hidden.has(item.key)) continue;
+      panel.names.push(item.label);
+      panel.series.push(toPlot(item, mark));
+      const trend = trends.find((entry) => entry.item === item);
+      if (trend) panel.projections.push(trend.plot);
+    }
+    if (sigma && banded) {
+      const panel = panelFor(banded.unit);
+      panel.lines.push(...sigma.lines);
+      panel.bands.push(...sigma.bands);
+      panel.edges.push(...sigma.edges);
+      panel.note = sigma.note;
+      panel.digits = sigma.digits;
+      legend.splice(1, 0, ...sigma.legend);
+    }
+    if (fan && forecast && source) {
+      legend.splice(1, 0, forecast.legend);
+      // It starts at the last value of its series, so it goes away with it.
+      if (!hidden.has(FORECAST_KEY) && !hidden.has(source.key)) {
+        const panel = panelFor(source.unit);
+        panel.fans.push(fan);
+        // The bands stop at the last datum and the right edge is the forecast's: their levels are in the legend, the tooltip and the text below.
+        panel.edges = [...forecast.edges];
+        panel.digits = forecast.digits;
+      }
+    }
+    widget.layers?.forEach((layer, position) => {
+      const key = `layer-${position}`;
+      const find = (ref: SeriesRef) => built.find((item) => item.key === seriesRefKey(ref));
+      if (layer.type === "line") {
+        const item = find(layer.ref);
+        if (!item) return;
+        const label = layer.label ?? item.label;
+        const style = layer.style ?? "solid";
+        legend.push({ key, label, color: item.color, style });
+        if (hidden.has(key)) return;
+        const panel = panelFor(item.unit);
+        panel.names.push(label);
+        panel.lines.push({ key, label, color: item.color, days: item.points.days, values: item.points.values, gap: item.gap, style, width: 1.75, read: true });
+      } else if (layer.type === "band") {
+        const lower = find(layer.lower);
+        const upper = find(layer.upper);
+        if (!lower || !upper) return;
+        const label = layer.label ?? `${lower.label} – ${upper.label}`;
+        if (lower.unit.label !== upper.unit.label) {
+          undrawn.push(t.chart.layerUnits(label));
+          return;
+        }
+        legend.push({ key, label, color: lower.color });
+        if (hidden.has(key)) return;
+        const panel = panelFor(lower.unit);
+        panel.names.push(label);
+        panel.bands.push(plotBetween(lower, upper, key, label));
+      }
+    });
+
+    const panels = [...byUnit.values()].filter((panel) => panel.series.length + panel.lines.length + panel.bands.length > 0);
+    for (const panel of panels) {
+      // Next to a trend line or a forecast the right edge is not where the last value is.
+      if (panel.note || trends.length > 0 || panel.fans.length > 0 || widget.mark === "stack") continue;
+      const drawn = panel.series.filter((item) => (item.mark ?? widget.mark) === "line" || (item.mark ?? widget.mark) === "area");
+      if (drawn.length > MAX_LABELLED_LINES) continue;
+      for (const item of drawn) {
+        const value = item.values.findLast((entry) => Number.isFinite(entry));
+        if (value != null) panel.edges.push({ key: `last-${item.key}`, value, text: `${formatEdge(value, locale)}${panel.unit.suffix}`, color: item.color, tone: "var(--ink)" });
+      }
+    }
+    return { panels, legend, undrawn };
+  }, [built, own, banded, sigma, source, forecast, fan, trends, hidden, widget.layers, widget.marks, widget.mark, widget.series, t, locale]);
+
+  const rules = useMemo<PlotRule[]>(
+    () => (widget.layers ?? []).flatMap((layer, position) => (layer.type === "rule" ? [{ key: `layer-${position}`, value: layer.value, label: layer.label, style: layer.style }] : [])),
+    [widget.layers],
+  );
+  const notes = useMemo<PlotNote[]>(
+    () => (widget.layers ?? []).flatMap((layer, position) => (layer.type === "note" ? [{ key: `layer-${position}`, day: dayNumber(layer.at), text: layer.text }] : [])),
+    [widget.layers],
+  );
+
+  const bandsBar = spec && banded ? <BandsBar widget={{ ...widget, bands: spec }} item={banded} context={context} readOnly={readOnly} /> : null;
+  const bar = (
+    <>
+      {bandsBar}
+      {/* The bar of a chart with bands already says which dates it draws, and changes them. */}
+      {bandsBar && !readOnly ? null : <OwnRange widget={widget} context={context} readOnly={readOnly} />}
+      {ahead && source && forecast && !readOnly ? <ForecastBar widget={widget} spec={ahead} item={source} made={forecast.made} zoom={zoom} context={context} /> : null}
+    </>
+  );
+  const forecastNote =
+    forecast && source ? (
+      <ForecastCaption plot={forecast} item={source} widget={widget} noTrend={fan != null && widget.projection != null && own.length <= 3} context={context} readOnly={readOnly} />
+    ) : null;
+  if (built.every((item) => item.points.days.length === 0)) {
+    return (
+      <div>
+        {bar}
+        <Empty built={built} context={context} />
+        {forecastNote}
+      </div>
+    );
+  }
+  // Every unit has the same dates under it, so the axis of all goes as far as the longest line past the data.
+  const reach = [...trends.map((trend) => trend.plot.ahead.days), fan?.days ?? []].reduce((end, days) => Math.max(end, days[days.length - 1] ?? end), 0);
   const trendUnit = new Set(trends.map((trend) => trend.item.frequency)).size === 1 ? t.periods[trends[0]?.item.frequency ?? "D"] : t.analysis.trend.mixed;
-  const height = tall ? (groups.length > 1 ? 240 : 420) : groups.length > 1 ? 132 : widget.span === 1 ? 150 : 216;
+  const height = tall ? (panels.length > 1 ? 240 : 420) : panels.length > 1 ? 132 : widget.span === 1 ? 150 : bandsBar || fan ? 248 : 216;
   return (
     <div>
-      <Legend built={built} />
-      {groups.map(([unit, items]) => (
-        <div key={unit}>
-          <p className="text-[11px] text-[var(--muted)]">{unit}</p>
+      {bar}
+      <Legend items={legend} hidden={hidden} onChange={setHidden} context={context} />
+      {panels.map((panel, position) => (
+        <div key={panel.unit.label}>
+          <p className="text-[11px] text-[var(--muted)]">{panel.unit.label}</p>
           <TimeChart
-            series={items.map((item) => toPlot(item, markOf(item)))}
-            fromDay={dayNumber(range.from)}
-            toDay={dayNumber(range.to)}
+            series={panel.series}
+            lines={panel.lines}
+            bands={panel.bands}
+            edges={panel.edges}
+            marker={panel.edges.length > 0}
+            // A rule is one number, so it belongs to the first unit drawn. A note is a date, so it goes on every panel.
+            rules={position === 0 ? rules : undefined}
+            notes={notes}
+            hoverNote={panel.note}
+            digits={panel.digits}
+            fromDay={fromDay}
+            toDay={toDay}
             mark={widget.mark}
             height={height}
-            compare={compare ? { aDay: dayNumber(compare.a), bDay: dayNumber(compare.b) } : null}
             events={events}
             locale={locale}
-            suffix={items[0]?.unit.suffix ?? ""}
-            label={`${items.map((item) => item.label).join(", ")}. ${unit}. ${range.from} – ${range.to}.`}
+            suffix={panel.unit.suffix}
+            label={`${panel.names.join(", ")}. ${panel.unit.label}. ${from} – ${to}.${panel.fans.length > 0 ? ` ${t.forecast.label}` : ""}`}
             totalLabel={t.total}
-            projections={trends.filter((trend) => items.includes(trend.item)).map((trend) => trend.plot)}
+            projections={panel.projections}
+            fans={panel.fans}
             extendTo={reach}
+            replay={isSettled(context)}
           />
         </div>
+      ))}
+      {sigma && spec && banded ? <BandsCaption plot={sigma} spec={spec} item={banded} context={context} /> : null}
+      {forecastNote}
+      {widget.forecast && !ahead ? (
+        <p className="mt-1 text-[11px] text-[var(--muted-strong)]">
+          {t.forecast.stacked}{" "}
+          {readOnly ? null : (
+            <button
+              type="button"
+              className="font-medium text-[var(--ink)] underline decoration-[var(--border-strong)] underline-offset-2 hover:decoration-[var(--ink)]"
+              onClick={() => context.dispatch({ type: "updateWidget", id: widget.id, patch: { forecast: undefined } })}
+            >
+              {t.forecast.remove}
+            </button>
+          )}
+        </p>
+      ) : null}
+      {undrawn.map((text) => (
+        <p key={text} className="mt-1 text-[11px] text-[var(--muted-strong)]">
+          {text}
+        </p>
       ))}
       {trends.length > 0 && widget.projection ? (
         <div className="mt-1 space-y-0.5 text-[11px] leading-snug text-[var(--muted)]">
@@ -518,7 +801,7 @@ function ChartBody({ widget, context, tall = false }: { widget: WidgetSpec; cont
         <details className="mt-1 text-[11px] text-[var(--muted-strong)]">
           <summary className="cursor-pointer select-none text-[var(--muted)] hover:text-[var(--ink)]">▼ {t.event.inRange(events.length)}</summary>
           <ul className="mt-1 max-h-40 space-y-0.5 overflow-y-auto">
-            {POLICY_EVENTS.filter((event) => event.date >= range.from && event.date <= range.to).map((event) => (
+            {POLICY_EVENTS.filter((event) => event.date >= from && event.date <= to).map((event) => (
               <li key={event.id} className="flex gap-2">
                 <span className="shrink-0 tabular-nums text-[var(--muted)]">{event.date}</span>
                 <a href={event.sourceUrl} target="_blank" rel="noreferrer" className="underline decoration-[var(--border-strong)] underline-offset-2 hover:text-[var(--ink)]">
@@ -529,136 +812,13 @@ function ChartBody({ widget, context, tall = false }: { widget: WidgetSpec; cont
           </ul>
         </details>
       ) : null}
-      <CompareReadout built={built} context={context} />
       <SourceLine built={built} context={context} />
     </div>
   );
 }
 
-function CompareReadout({ built, context }: { built: BuiltSeries[]; context: PanelContext }) {
-  const { t, locale, compare } = context;
-  if (!compare) return null;
-  return (
-    <div className="mt-2 overflow-x-auto rounded border border-[var(--border)]">
-      <table className="w-full min-w-[18rem] text-left text-[11px]">
-        <thead className="bg-[var(--panel-strong)] text-[var(--muted-strong)]">
-          <tr>
-            <th className="px-2 py-1 font-medium" />
-            <th className="px-2 py-1 text-right font-medium">A</th>
-            <th className="px-2 py-1 text-right font-medium">B</th>
-            <th className="px-2 py-1 text-right font-medium">{t.change}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {built.map((item) => {
-            const a = item.compare?.a ?? null;
-            const b = item.compare?.b ?? null;
-            const delta = a && b ? b.value - a.value : null;
-            const percent = a && b && a.value !== 0 && item.unit.suffix !== "%" ? (b.value / a.value - 1) * 100 : null;
-            const cell = (point: { day: number; value: number } | null, wanted: string) =>
-              point ? (
-                <>
-                  <span className="block font-semibold tabular-nums text-[var(--ink)]">
-                    {formatNumber(point.value, locale)}
-                    {item.unit.suffix}
-                  </span>
-                  <span className="block text-[10px] text-[var(--muted)]">
-                    {formatDay(point.day, locale, item.frequency)}
-                    {dayNumber(wanted) - point.day > item.gap ? ` · ${t.staleAt}` : ""}
-                  </span>
-                </>
-              ) : (
-                <span className="text-[var(--muted)]">—</span>
-              );
-            return (
-              <tr key={item.key} className="border-t border-[var(--border)] align-top">
-                <th scope="row" className="max-w-[10rem] px-2 py-1 font-normal text-[var(--muted-strong)]">
-                  <span className="flex items-center gap-1.5">
-                    <span className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: item.color }} />
-                    <span className="truncate" title={item.label}>
-                      {item.label}
-                    </span>
-                  </span>
-                </th>
-                <td className="px-2 py-1 text-right">{cell(a, compare.a)}</td>
-                <td className="px-2 py-1 text-right">{cell(b, compare.b)}</td>
-                <td className="px-2 py-1 text-right">
-                  {delta == null ? (
-                    <span className="text-[var(--muted)]">—</span>
-                  ) : (
-                    <>
-                      <span className="block font-semibold tabular-nums text-[var(--ink)]">
-                        {formatSigned(delta, locale)}
-                        {item.unit.suffix === "%" ? " p.p." : ""}
-                      </span>
-                      {percent != null ? <span className="block text-[10px] tabular-nums text-[var(--muted-strong)]">{formatSigned(percent, locale, 1)}%</span> : null}
-                    </>
-                  )}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-/** The same A, B and difference as the table, stacked so it fits a one-column card. */
-function CompareStack({ item, context }: { item: BuiltSeries; context: PanelContext }) {
-  const { t, locale, compare } = context;
-  if (!compare) return null;
-  const a = item.compare?.a ?? null;
-  const b = item.compare?.b ?? null;
-  const delta = a && b ? b.value - a.value : null;
-  const percent = a && b && a.value !== 0 && item.unit.suffix !== "%" ? (b.value / a.value - 1) * 100 : null;
-  const row = (tag: string, point: { day: number; value: number } | null, wanted: string) => (
-    <div className="flex items-baseline gap-2 px-2 py-1">
-      <dt className="grid h-4 w-4 shrink-0 place-items-center self-center rounded-sm bg-[var(--ink)] text-[9px] font-bold text-white">{tag}</dt>
-      <dd className="min-w-0 flex-1">
-        {point ? (
-          <>
-            <span className="font-semibold tabular-nums text-[var(--ink)]">
-              {formatNumber(point.value, locale)}
-              {item.unit.suffix}
-            </span>{" "}
-            <span className="text-[10px] text-[var(--muted)]">
-              {formatDay(point.day, locale, item.frequency)}
-              {dayNumber(wanted) - point.day > item.gap ? ` · ${t.staleAt}` : ""}
-            </span>
-          </>
-        ) : (
-          <span className="text-[var(--muted)]">—</span>
-        )}
-      </dd>
-    </div>
-  );
-  return (
-    <dl className="mt-2 divide-y divide-[var(--border)] rounded border border-[var(--border)] text-[11px]">
-      {row("A", a, compare.a)}
-      {row("B", b, compare.b)}
-      <div className="flex flex-wrap items-baseline gap-x-2 bg-[var(--panel-strong)] px-2 py-1">
-        <dt className="shrink-0 text-[var(--muted-strong)]">{t.change}</dt>
-        <dd className="flex min-w-0 flex-1 flex-wrap justify-end gap-x-1.5 tabular-nums">
-          {delta == null ? (
-            <span className="text-[var(--muted)]">—</span>
-          ) : (
-            <>
-              <span className="font-semibold text-[var(--ink)]">
-                {formatSigned(delta, locale)}
-                {item.unit.suffix === "%" ? " p.p." : ""}
-              </span>
-              {percent != null ? <span className="text-[var(--muted-strong)]">{formatSigned(percent, locale, 1)}%</span> : null}
-            </>
-          )}
-        </dd>
-      </div>
-    </dl>
-  );
-}
-
 function StatBody({ widget, context }: { widget: WidgetSpec; context: PanelContext }) {
-  const { t, locale, compare } = context;
+  const { t, locale } = context;
   const built = useBuilt(widget, context);
   const item = built[0];
   if (!item) return null;
@@ -673,7 +833,7 @@ function StatBody({ widget, context }: { widget: WidgetSpec; context: PanelConte
   return (
     <div>
       <p className="text-[26px] font-semibold leading-tight tracking-tight tabular-nums text-[var(--ink)]">
-        {formatNumber(lastValue, locale)}
+        <CountUp value={lastValue} from={firstValue} format={(value) => formatNumber(value, locale)} live={isSettled(context)} />
         {item.unit.suffix ? <span className="text-lg">{item.unit.suffix}</span> : null}
       </p>
       <p className="truncate text-[11px] text-[var(--muted)]" title={item.unit.label}>
@@ -689,9 +849,17 @@ function StatBody({ widget, context }: { widget: WidgetSpec; context: PanelConte
         </p>
       ) : null}
       <div className="mt-1">
-        <Sparkline days={item.points.days} values={item.points.values} color={seriesColor(0)} />
+        <Sparkline
+          days={item.points.days}
+          values={item.points.values}
+          color={seriesColor(0)}
+          locale={locale}
+          frequency={item.frequency}
+          suffix={item.unit.suffix}
+          replay={isSettled(context)}
+        />
       </div>
-      {compare ? <CompareStack item={item} context={context} /> : null}
+      {/* The reading of the line opens over this row. */}
       <p className="mt-1 truncate text-[11px] text-[var(--muted)]" title={item.publisher}>
         {item.publisher}
       </p>
@@ -701,7 +869,7 @@ function StatBody({ widget, context }: { widget: WidgetSpec; context: PanelConte
 
 const TABLE_ROWS = 60;
 
-function TableBody({ widget, context }: { widget: WidgetSpec; context: PanelContext }) {
+function TableBody({ widget, context, readOnly = false }: { widget: WidgetSpec; context: PanelContext; readOnly?: boolean }) {
   const { t, locale } = context;
   const built = useBuilt(widget, context);
   const rows = useMemo(() => {
@@ -722,6 +890,7 @@ function TableBody({ widget, context }: { widget: WidgetSpec; context: PanelCont
   const finest = (["D", "M", "Q", "S", "A"] as const).find((frequency) => built.some((item) => item.frequency === frequency)) ?? "D";
   return (
     <div>
+      <OwnRange widget={widget} context={context} readOnly={readOnly} />
       <div className="max-h-72 overflow-auto rounded border border-[var(--border)]">
         <table className="w-full text-left text-xs">
           <thead className="sticky top-0 bg-[var(--panel-strong)] text-[var(--muted-strong)]">
@@ -762,10 +931,9 @@ function Failed({ message }: { message: string }) {
 }
 
 function BridgeBody({ context }: { context: PanelContext }) {
-  const { t, locale, store, index, range, compare } = context;
-  const wanted = compare?.b ?? range.to;
-  const found = index.at(SERIES.reserves, dayNumber(wanted));
-  const date = found ? isoDay(found.day) : wanted;
+  const { t, locale, store, index, range } = context;
+  const found = index.at(SERIES.reserves, dayNumber(range.to));
+  const date = found ? isoDay(found.day) : range.to;
   const { data, error } = useAsync(() => reservesBridge(store, date), [store, date]);
   if (error) return <Failed message={error} />;
   if (!data) return <div className="h-32 animate-pulse rounded bg-[var(--panel-strong)]" />;
@@ -773,7 +941,7 @@ function BridgeBody({ context }: { context: PanelContext }) {
   return (
     <div>
       <p className="text-[11px] text-[var(--muted)]">
-        {t.bridgeDate}: {formatDay(dayNumber(date), locale)} · millones de USD
+        {t.bridgeDate}: {formatDay(dayNumber(date), locale)} · {t.usdMillions}
       </p>
       <ul className="mt-2 space-y-2">
         {data.map((step) => (
@@ -807,9 +975,8 @@ function BridgeBody({ context }: { context: PanelContext }) {
 }
 
 function FlowsBody({ context }: { context: PanelContext }) {
-  const { t, locale, store, range, compare } = context;
-  const from = compare?.a ?? range.from;
-  const to = compare?.b ?? range.to;
+  const { t, locale, store } = context;
+  const { from, to } = context.range;
   const { data, error } = useAsync(() => purchaseVersusStock(store, from, to), [store, from, to]);
   if (error) return <Failed message={error} />;
   if (!data) return <div className="h-32 animate-pulse rounded bg-[var(--panel-strong)]" />;
@@ -822,7 +989,7 @@ function FlowsBody({ context }: { context: PanelContext }) {
   return (
     <div>
       <p className="text-[11px] text-[var(--muted)]">
-        {t.flowsTitle(formatDay(dayNumber(from), locale), formatDay(dayNumber(to), locale))} · millones de USD
+        {t.flowsTitle(formatDay(dayNumber(from), locale), formatDay(dayNumber(to), locale))} · {t.usdMillions}
       </p>
       <ul className="mt-1">
         {data.flows.map((flow) => row(flow.title, flow.sum))}
@@ -898,29 +1065,6 @@ function DefinitionsBody({ widget, context, readOnly }: { widget: WidgetSpec; co
   );
 }
 
-/** A field that commits on Enter or on leaving it, so each keystroke is not an undo step. */
-function CommitInput({ value, type, label, onCommit, min, max }: { value: string; type: "number" | "date"; label: string; onCommit: (value: string) => void; min?: string; max?: string }) {
-  const [draft, setDraft] = useState(value);
-  useEffect(() => setDraft(value), [value]);
-  return (
-    <label className="flex flex-col gap-1 text-[11px] text-[var(--muted-strong)]">
-      {label}
-      <input
-        type={type}
-        value={draft}
-        min={min}
-        max={max}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={() => draft !== value && onCommit(draft)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") event.currentTarget.blur();
-        }}
-        className="h-8 w-full min-w-0 rounded border border-[var(--border-strong)] bg-[var(--panel)] px-2 text-xs tabular-nums text-[var(--ink)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-      />
-    </label>
-  );
-}
-
 function SimulationNotes({ result }: { result: SimulationResult }) {
   return (
     <details className="mt-2 text-[11px] text-[var(--muted)]">
@@ -961,6 +1105,10 @@ function SimulationBody({ widget, context, readOnly }: { widget: WidgetSpec; con
       return { key: item.id, label: item.title, color: seriesColor(position), days, values, gap: 12, frequency: "D" as const };
     });
   }, [data, range.from, range.to]);
+  const [hidden, setHidden] = useState(NOTHING_HIDDEN);
+  const shown = useMemo(() => plots.filter((item) => !hidden.has(item.key)), [plots, hidden]);
+  // A simulation has no comparative body. Its line keeps the dates, so they can be found on it.
+  const points = useMemo(() => comparePoints(compare).map(dayNumber), [compare]);
 
   if (!spec) return null;
   const update = (simulation: NonNullable<WidgetSpec["simulation"]>) => dispatch({ type: "updateWidget", id: widget.id, patch: { simulation } });
@@ -1027,25 +1175,17 @@ function SimulationBody({ widget, context, readOnly }: { widget: WidgetSpec; con
           <Failed message={t.noData} />
         ) : (
           <>
-            {plots.length > 1 ? (
-              <ul className="mb-1 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-[var(--muted-strong)]">
-                {plots.map((item) => (
-                  <li key={item.key} className="flex items-center gap-1.5">
-                    <span className="inline-block h-2 w-2 rounded-full" style={{ background: item.color }} />
-                    {item.label}
-                  </li>
-                ))}
-              </ul>
-            ) : null}
+            <Legend items={plots} hidden={hidden} onChange={setHidden} context={context} />
             <TimeChart
-              series={plots}
+              series={shown}
               fromDay={dayNumber(range.from)}
               toDay={dayNumber(range.to)}
               mark="line"
               height={200}
-              compare={compare ? { aDay: dayNumber(compare.a), bDay: dayNumber(compare.b) } : null}
+              points={points}
               locale={locale}
               label={data.label}
+              replay={isSettled(context)}
             />
           </>
         )

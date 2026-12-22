@@ -1,5 +1,5 @@
 import { assist, refTitle, type AssistantContext, type AssistantReply, type GuideModel } from "./assistant.js";
-import { assistWithModel } from "./assistant.js";
+import { assistWithModel, withOwnRange, withPlaceOf } from "./assistant.js";
 import type { SeriesRef, WidgetDraft } from "./dashboard.js";
 import { DECISION_SELECTOR, type DecisionRequest, type DecisionSeries, type ShapeAnswers } from "./decision.js";
 import { FORMULA_FUNCTIONS, MAX_FORMULA_CHARS, MAX_FORMULA_SERIES, formatFormula, parseFormula } from "./formula.js";
@@ -24,8 +24,8 @@ import { MAX_GUIDE_CHARS } from "./types.js";
  * canonical text of a formula that was parsed and evaluated.
  */
 
-/** Part of the cache key and of the measurement record: change it with the prompt. */
-export const FORMULA_WRITER_VERSION = "w4";
+/** Part of the cache key and of the measurement record: change it with the prompt, and with the readings the answer is weighed against. */
+export const FORMULA_WRITER_VERSION = "w8";
 
 export interface WriterMessage {
   role: "system" | "user";
@@ -238,6 +238,8 @@ export type WeakReason = "unread" | "nothing drawn" | "computed" | "composed";
  * Nothing here knows what the answer should be.
  */
 export function weakReading(reply: AssistantReply, shapes: Array<ShapeAnswers | null>): WeakReason | null {
+  // An edit of the panel, an answer about a widget or a chart the panel does not have: no formula is what was asked.
+  if (reply.settled) return null;
   if (!reply.understood) return "unread";
   const widgets = widgetsOf(reply);
   if (widgets.length === 0) return reply.actions.length === 0 ? "nothing drawn" : null;
@@ -409,6 +411,8 @@ export async function assistWithWriter(
   const first = await assistWithModel(panel, message, model);
   // A formula the reader typed is drawn as typed: nothing to write.
   if (first.asked === false) return first;
+  // The worker reads the message on an empty panel, so it cannot tell that this one edits a widget. The page can.
+  if (first.reply.settled) return first;
   const text = message.trim();
   if (text.length === 0 || text.length > MAX_GUIDE_CHARS) return first;
   // The worker decides on its own whether the reading is weak: it reads the message too, with the same model answers.
@@ -423,8 +427,13 @@ export async function assistWithWriter(
   const applied = assist(context, answer.formula);
   // The formula is read again here, with the panel as it is now: it has to draw something or the reading stands.
   if (!applied.understood || widgetsOf(applied).length === 0) return { ...first, answer };
+  // The formula says nothing of the dates: the ones the request gave its chart go to the chart that takes its place.
+  const [read, ...others] = widgetsOf(first.reply);
+  const ranged = read?.period && others.length === 0 ? withOwnRange(context, applied, read.period) : applied;
+  // Nor of its place: "agregá … arriba de todo" keeps the one the request gave it.
+  const drawn = withPlaceOf(first.reply, ranged);
   return {
-    reply: { ...applied, text: writtenText(applied.text), read: first.reply.read ?? "model" },
+    reply: { ...drawn, text: writtenText(drawn.text), read: first.reply.read ?? "model" },
     answered: true,
     written: { formula: answer.formula, model: answer.model },
     answer,

@@ -1292,7 +1292,7 @@ describe("chat grammar for crosses, events, auctions and routes", () => {
   });
 
   it("loads the new views with every widget they list", () => {
-    for (const preset of ["markets", "analysis", "debt", "fiscal"] as const) {
+    for (const preset of ["markets", "analysis", "debt", "fiscal", "forecasts"] as const) {
       assert.ok(PRESET_IDS.includes(preset));
       const drafts = presetWidgets(preset);
       const state = reduceDashboard(blank, { type: "replaceWidgets", widgets: drafts }, known);
