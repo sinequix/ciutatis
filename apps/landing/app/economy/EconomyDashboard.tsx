@@ -133,7 +133,9 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
   const addressed = useRef(false);
   const shown = useRef<{ view: PresetId | null; panelId: string | null }>({ view: null, panelId: null });
   // The panel the address names did not open. It stays there while the page says so, and a reload tries again.
-  const missing = panelId == null && saved.notOpened?.id != null;
+  // The same while it is still being looked for.
+  const missing = panelId == null && (saved.notOpened?.id != null || saved.lookingFor?.id != null);
+  const { cameLate } = saved;
   const undecided = kept?.over === "panel" || missing;
   useEffect(() => {
     if (!loaded) return;
@@ -147,9 +149,12 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
     const same = shown.current.view === view && shown.current.panelId === panelId;
     shown.current = { view, panelId };
     if (same && missing) return;
+    // The panel the page was to open with came late, and nobody pressed anything: Back is still the page before this one.
+    const byItself = panelId != null && cameLate.current === panelId;
+    if (byItself) cameLate.current = null;
     const { search } = window.location;
-    if (readView(search) !== view || readSaved(search) !== panelId) writeAddress(view, "push", panelId);
-  }, [loaded, view, panelId, undecided, missing, writeAddress]);
+    if (readView(search) !== view || readSaved(search) !== panelId) writeAddress(view, byItself ? "replace" : "push", panelId);
+  }, [loaded, view, panelId, undecided, missing, writeAddress, cameLate]);
 
   /** The reader closed the notice of a panel that did not open: the address is of what is on screen again. */
   function letGo() {

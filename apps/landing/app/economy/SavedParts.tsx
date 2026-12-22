@@ -87,6 +87,7 @@ export function SavedStrips({ saved, onBack, onClose }: { saved: SavedPanels; on
   return (
     <>
       {saved.notStored ? <Strip role="alert" text={t.storageFailed} /> : null}
+      {saved.lookingFor ? <Strip text={t.lookingFor} /> : null}
 
       {notOpened ? (
         <Strip

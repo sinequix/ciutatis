@@ -53,23 +53,46 @@ export interface Opening {
   panel: OpenSaved | null;
   dropped: DroppedParts | null;
   notOpened: NotOpened | null;
+  /** The panel is still being looked for, and the page opens without it. `id` is the one in the address, if it names one. */
+  late: { id: string | null; found: Promise<Opening> } | null;
+}
+
+/** How long an empty page waits for a panel of the account. An account that answers takes less, and the draft is not seen before it. */
+const START_WAIT_MS = 1_200;
+
+const NOTHING = { panel: null, dropped: null, notOpened: null, late: null };
+
+interface Start {
+  search: string;
+  shared: boolean;
+  rules: PanelRules;
+  today: string;
 }
 
 /**
  * The panel of the account to open the page with, if there is one: the one in the address, or the one that was open the
- * last time when the address names nothing. Only then does the page wait for the account. A page without any opens at once.
+ * last time when the address names nothing. Only then does the page wait for the account, and not for long: a slow one
+ * finds the page already in use. A page without any opens at once.
  */
-export async function openAtStart({ search, shared, rules, today }: { search: string; shared: boolean; rules: PanelRules; today: string }): Promise<Opening> {
-  const nothing = { panel: null, dropped: null, notOpened: null };
-  if (!SAVING) return { ...nothing, session: { known: false } };
-  const asked = readSession();
-  const stored = readKey(SHELF_KEY);
-  const holds = shelfHolds(stored);
+export async function openAtStart({ search, shared, rules, today }: Start): Promise<Opening> {
+  if (!SAVING) return { ...NOTHING, session: { known: false } };
+  const session = readSession();
   const named = shared ? null : readSaved(search);
-  const last = !shared && !named && !readView(search) && holds.open;
-  if (!named && !last) return { ...nothing, session: asked };
+  const last = !shared && !named && !readView(search) && shelfHolds(readKey(SHELF_KEY)).open;
+  if (!named && !last) return { ...NOTHING, session };
+  const found = lookFor(named, session, rules, today);
+  let timer = 0;
+  const enough = new Promise<Opening>((resolve) => {
+    timer = window.setTimeout(() => resolve({ ...NOTHING, session, late: { id: named, found } }), START_WAIT_MS);
+  });
+  return Promise.race([found, enough]).finally(() => window.clearTimeout(timer));
+}
 
+async function lookFor(named: string | null, asked: Promise<Session>, rules: PanelRules, today: string): Promise<Opening> {
+  const nothing = NOTHING;
   const session = await asked;
+  // Read after the wait: another tab can have written there meanwhile.
+  const stored = readKey(SHELF_KEY);
   if (!session.known) return { ...nothing, session, notOpened: { id: named, title: "", why: "unavailable" } };
   if (!session.user) return { ...nothing, session, notOpened: named ? { id: named, title: "", why: "signed-out" } : null };
   const shelf = readShelf(stored, session.user.id);
@@ -79,13 +102,24 @@ export async function openAtStart({ search, shared, rules, today }: { search: st
   const answer = await readPanel(session.user.id, id);
   if (answer.ok) {
     const opened = settled(answer.data.panel, copy, rules, today, answer.data.dropped);
-    if (opened) return { session, ...opened, notOpened: null };
+    if (opened) return { ...nothing, session, ...opened };
   }
   const alone = !answer.ok && answer.failure === "not-found" && copy ? settledAlone(id, copy, rules, today) : null;
   const title = (answer.ok ? answer.data.panel.title : answer.title) || copy?.title || (shelf.open?.id === id ? shelf.open.title : "");
   // It came, and this page cannot read it: a page older than the panel, for one.
   const notOpened: NotOpened = { id, title, why: answer.ok ? "unreadable" : answer.failure };
-  return alone ? { session, ...alone, notOpened: null } : { ...nothing, session, notOpened };
+  return alone ? { ...nothing, session, ...alone } : { ...nothing, session, notOpened };
+}
+
+/** Whether the reader presses or types anything from now on. A page they are using does not change under their hands. */
+function watchReader(): { pressed: boolean; stop: () => void } {
+  const events = ["pointerdown", "click", "keydown"] as const;
+  const watch = { pressed: false, stop: () => events.forEach((name) => window.removeEventListener(name, note, true)) };
+  function note() {
+    watch.pressed = true;
+  }
+  for (const name of events) window.addEventListener(name, note, true);
+  return watch;
 }
 
 /** What signing in was for. A save always says what it was of. */
@@ -148,6 +182,10 @@ export function useSavedPanels({
   const [dialog, setDialog] = useState<SavedDialog | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [notOpened, setNotOpened] = useState<NotOpened | null>(null);
+  /** The panel to open the page with is taking long, and the page opened without it. */
+  const [lookingFor, setLookingFor] = useState<{ id: string | null } | null>(null);
+  /** The panel that came late and opened by itself, until the address has it. That is not a step the reader can go back from. */
+  const cameLate = useRef<string | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -299,7 +337,11 @@ export function useSavedPanels({
     if (lost) setNotice({ text: SAVED_COPY[locale].draftLost, tone: "error", action: undefined });
     else if (start.dropped && lostSomething(start.dropped)) setNotice({ text: SAVED_COPY[locale].dropped(start.dropped), tone: "done", action: undefined });
     if (!SAVING) return;
+    const late = start.late ? await waitFor(start.late) : null;
     const session = await start.session;
+    // They signed in by themselves while the page waited. When it was somebody else, what was found is not theirs.
+    if (believed.current && !(session.known && session.user?.id === believed.current)) return;
+    if (late) placeLate(late.start, late.pressed);
     if (!session.known) return setWho("unknown");
     setWho(session.user);
     if (session.user) {
@@ -312,6 +354,30 @@ export function useSavedPanels({
     // The page opens once, in the language it opened in.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  async function waitFor({ id, found }: NonNullable<Opening["late"]>): Promise<{ start: Opening; pressed: boolean }> {
+    setLookingFor({ id });
+    const reader = watchReader();
+    const start = await found.catch((): Opening => ({ ...NOTHING, session: { known: false }, notOpened: { id, title: "", why: "generic" } }));
+    reader.stop();
+    setLookingFor(null);
+    return { start, pressed: reader.pressed };
+  }
+
+  /**
+   * A panel that came when the page was already open. It takes its place as if it had come in time when nobody touched the
+   * page, and otherwise it is offered: the reader is on something else by now. Until here nobody owned what this tab has, so
+   * nothing was written about which panel was open the last time.
+   */
+  function placeLate({ panel, dropped, notOpened: why }: Opening, pressed: boolean) {
+    const { history: now, loaded: ready } = page.current;
+    setNotOpened(why);
+    if (!panel || !now || !ready || now.present.panel != null) return;
+    if (pressed) return send({ type: "beside", left: { id: panel.id, title: panel.title, chosen: false } });
+    cameLate.current = panel.id;
+    send({ type: "init", state: now.present.state, view: now.present.view, panel, draft: now.draft, rules: ready.rules });
+    if (dropped && lostSomething(dropped)) say(SAVED_COPY[locale].dropped(dropped));
+  }
 
   // What the browser has for the person who arrived: a panel left with edits, and a draft that is not in the account.
   useEffect(() => {
@@ -691,6 +757,8 @@ export function useSavedPanels({
     dialog,
     notice,
     notOpened,
+    lookingFor,
+    cameLate,
     opening,
     working,
     problem,

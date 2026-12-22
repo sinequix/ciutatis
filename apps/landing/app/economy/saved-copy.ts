@@ -28,6 +28,7 @@ const es = {
   undo: "Deshacer",
   retry: "Reintentar",
   opening: "Abriendo…",
+  lookingFor: "Estamos buscando tu panel guardado. Mientras tanto podés usar este.",
 
   // Notices on the panel
   savedStrip: "Este es un panel guardado. Elegir una vista no lo cambia.",
@@ -165,6 +166,7 @@ const en: SavedCopy = {
   undo: "Undo",
   retry: "Try again",
   opening: "Opening…",
+  lookingFor: "We are looking for your saved panel. You can use this one in the meantime.",
 
   savedStrip: "This is a saved panel. Picking a view does not change it.",
   toDraft: "Go to my draft",
