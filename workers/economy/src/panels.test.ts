@@ -434,6 +434,29 @@ describe("two tabs with the same panel", () => {
   });
 });
 
+describe("a panel nested very deep", () => {
+  it("is refused or saved without its extra parts, at any depth, and never answers 500", async () => {
+    const good = JSON.stringify(panel(chart("w1", first)));
+    const statuses = new Set<number>();
+    // Up to what fits in the size a body can have. The checks that go down into it run out of stack at different depths.
+    for (let depth = 500; depth <= 38_000; depth = Math.ceil(depth * 1.12)) {
+      const deep = "[".repeat(depth) + "]".repeat(depth);
+      const states = [
+        good.replace('"compare":null', `"compare":${deep}`),
+        good.replace('"id":"w1"', `"id":"w1","later":${deep}`),
+        good.replace('"version":1', `"version":1,"later":${deep}`),
+      ];
+      for (const [at, state] of states.entries()) {
+        const { status, json } = await call("POST", "", { raw: `{"title":"x","state":${state}}` });
+        statuses.add(status);
+        assert.ok(status === 201 || (status === 400 && json.reason === "invalid") || status === 413, `${status} at depth ${depth}, place ${at}`);
+        if (status === 201) await env.DB.prepare("DELETE FROM economy_panels").run();
+      }
+    }
+    assert.ok(statuses.has(201) && statuses.has(400));
+  });
+});
+
 describe("how many panels", () => {
   it(`holds ${MAX_SAVED_PANELS} for each person, and a deleted one leaves its place`, async () => {
     const ids: string[] = [];

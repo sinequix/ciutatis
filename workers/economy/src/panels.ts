@@ -150,19 +150,22 @@ async function readState(value: unknown, raw: R2Bucket | undefined): Promise<{ j
   const refuseRestricted = (candidate: unknown) => {
     if (restrictedSeriesIn(candidate).length > 0) throw new Refusal(400, "restricted-series", "the panel uses a series that cannot be stored");
   };
-  try {
-    // Before the validation: it would take the series out, and the panel would be saved as another one.
-    refuseRestricted(value);
-  } catch (error) {
-    // A panel nested thousands of levels deep runs out of stack. It is not one of ours.
-    if (error instanceof RangeError) throw new Refusal(400, "invalid", "state is not a panel");
-    throw error;
-  }
+  const notPanel = () => new Refusal(400, "invalid", "state is not a panel");
+  /** Everything that goes down into what was sent. Nested thousands of levels deep it runs out of stack, and it is not one of ours. */
+  const within = <T>(read: () => T): T => {
+    try {
+      return read();
+    } catch (error) {
+      throw error instanceof RangeError ? notPanel() : error;
+    }
+  };
+  // Before the validation: it would take the series out, and the panel would be saved as another one.
+  within(() => refuseRestricted(value));
   const ids = await publishedIds(raw);
   // Without the list of published series a check would take out widgets that are fine. Better not to save.
   if (!ids) throw new Refusal(503, "unavailable", "published series unavailable");
-  const checked = checkDashboard(value, (id) => ids.has(id));
-  if (!checked) throw new Refusal(400, "invalid", "state is not a panel");
+  const checked = within(() => checkDashboard(value, (id) => ids.has(id)));
+  if (!checked) throw notPanel();
   if (checked.state.widgets.length === 0 && checked.dropped.widgets > 0) {
     throw new Refusal(400, "nothing-left", "none of the widgets can be stored", { dropped: checked.dropped });
   }
