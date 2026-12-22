@@ -19,6 +19,7 @@ import {
   saveBody,
   settled,
   settledAlone,
+  shareFieldsFor,
   stillOn,
   shelfAfter,
   shelfAsked,
@@ -409,6 +410,16 @@ test("a save the session ended on goes on with what was sent, and not with what 
   assert.ok(stillOn(sent, edited.history));
   assert.ok(!stillOn(sent, run(edited, drop("w2")).history));
   assert.ok(stillOn(sent, run(edited, drop("w2"), undo).history));
+});
+
+test("the title and the note typed to publish a panel are not offered for another one, and the signature is", () => {
+  const [one, two] = ["p1", "p2"].map((id) => onScreen(openSaved(reader(), id).history)!);
+  const nobody = { displayName: "", handle: "", role: "", organization: "" };
+  const empty = shareFieldsFor(null, one!, nobody);
+  assert.deepEqual(empty, { panel: "p1", title: "Panel p1", note: "", days: 0, author: nobody });
+  const typed = { ...empty, title: "Reservas, en corto", note: "Para el jueves", days: 30, author: { ...nobody, displayName: "Ana P." } };
+  assert.deepEqual(shareFieldsFor(typed, one!, nobody), typed);
+  assert.deepEqual(shareFieldsFor(typed, two!, nobody), { panel: "p2", title: "Panel p2", note: "", days: 0, author: typed.author });
 });
 
 test("a panel saved while the reader went on to something else changes nothing on screen", () => {

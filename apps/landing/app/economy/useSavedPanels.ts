@@ -26,6 +26,7 @@ import {
   type OpenSaved,
   type Pressed,
   type SavedSummary,
+  type ShareFields,
 } from "./saved";
 import { SAVING, changePanel, createPanel, readPanel, type Failure } from "./saved-api";
 import { SAVED_COPY } from "./saved-copy";
@@ -130,15 +131,6 @@ export interface SaveFields {
   title: string;
   note: string;
   followLatest: boolean;
-}
-
-/** What the dialog that publishes has typed in it. */
-export interface ShareFields {
-  title: string;
-  note: string;
-  /** Zero is without an expiry. */
-  days: number;
-  author: { displayName: string; handle: string; role: string; organization: string };
 }
 
 export type SavedDialog =

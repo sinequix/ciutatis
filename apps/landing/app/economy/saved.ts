@@ -1,4 +1,4 @@
-import { NOTHING_DROPPED, canonicalJson, checkDashboard, endsAtLatest, followLatest, type DashboardState, type DroppedParts } from "@ciutatis/economy";
+import { MAX_SHARE_TITLE, NOTHING_DROPPED, canonicalJson, checkDashboard, endsAtLatest, followLatest, type DashboardState, type DroppedParts } from "@ciutatis/economy";
 import { hasOwnWork, withinLimits, type DraftPanel, type LeftPanel, type OpenedPanel, type PanelHistory, type PanelRules } from "./views";
 
 /**
@@ -73,6 +73,26 @@ export const pressedToSave = (panel: OpenSaved): Pressed => ({ panel: panel.id, 
 
 /** Whether that is still what is on screen. The browser's Back button works behind a dialog, and can bring something else. */
 export const stillOn = (pressed: Pressed, history: PanelHistory): boolean => pressed.panel === history.present.panel && sameContent(pressed.state, history.present.state);
+
+/** What the dialog that publishes has typed in it. */
+export interface ShareFields {
+  /** The panel it was typed for. */
+  panel: string;
+  title: string;
+  note: string;
+  /** Zero is without an expiry. */
+  days: number;
+  author: { displayName: string; handle: string; role: string; organization: string };
+}
+
+/**
+ * What that dialog starts with. What was typed before a sign-in comes back for the same panel. Back can have brought another
+ * one behind it, and then only the signature does: that is of the person.
+ */
+export function shareFieldsFor(typed: ShareFields | null, panel: OpenSaved, author: ShareFields["author"]): ShareFields {
+  if (typed?.panel === panel.id) return typed;
+  return { panel: panel.id, title: panel.title.slice(0, MAX_SHARE_TITLE), note: "", days: 0, author: typed?.author ?? author };
+}
 
 /**
  * What a tab does when it asks again who is here. `believed` is whose panels it has. With nobody signed in those go off the

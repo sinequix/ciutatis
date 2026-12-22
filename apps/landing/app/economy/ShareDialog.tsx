@@ -7,11 +7,11 @@ import { VerifyEmailNotice } from "../account/AccountLinks";
 import { titleFor } from "./Card";
 import { CopyButton, shareUrl } from "./MyShares";
 import type { PanelContext } from "./lib";
-import type { OpenSaved } from "./saved";
+import { shareFieldsFor, type OpenSaved, type ShareFields } from "./saved";
 import { publishPanel, readProfile, writeProfile, type PublicProfile, type ShareFailed, type ShareField, type ShareSummary } from "./share-api";
 import { SHARE_COPY, whyLeftOut } from "./share-copy";
 import { FOCUS_RING } from "./shell";
-import type { SavedPanels, ShareFields } from "./useSavedPanels";
+import type { SavedPanels } from "./useSavedPanels";
 
 const FIELD = "w-full min-w-0 rounded border border-[var(--border-strong)] bg-[var(--panel)] px-2 text-base text-[var(--ink)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] aria-invalid:border-[var(--accent)] sm:text-sm";
 const LABEL = "block text-xs font-semibold text-[var(--ink)]";
@@ -216,7 +216,7 @@ function ShareForm({
   const t = SHARE_COPY[locale];
   const ids = useId();
   const form = useRef<HTMLFormElement>(null);
-  const [fields, setFields] = useState<ShareFields>(() => saved.shareFields ?? { title: panel.title.slice(0, MAX_SHARE_TITLE), note: "", days: 0, author: asTyped(profile) });
+  const [fields, setFields] = useState<ShareFields>(() => shareFieldsFor(saved.shareFields, panel, asTyped(profile)));
   const [signing, setSigning] = useState(profile == null || saved.shareFields != null);
   const [working, setWorking] = useState(false);
   const [problem, setProblem] = useState<{ text: string; field?: ShareField } | null>(null);
