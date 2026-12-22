@@ -304,17 +304,16 @@ export async function publishShare(env: SharesEnv, c: Context<PersonVars>, panel
   }
   if (writtenIn(plan.state).some(hasAddress)) throw new Refusal(400, "address", "a text of the panel has a web address", { field: "panel" });
 
-  const id = newShareId();
-  const key = `shares/${id}.json`;
+  // Not named after the id: a file is never written over another one.
+  const key = `shares/${crypto.randomUUID()}.json`;
   // The file goes first: a link that exists always has its numbers.
   await SHARES.put(key, JSON.stringify(freezeSeries(packed, new Set(plan.seriesIds))), { httpMetadata: { contentType: "application/json; charset=utf-8" } });
-  let row: ShareRow | null = null;
-  try {
-    // The counts and the write are one statement, so two tabs cannot both take the last place.
-    row = await env.DB.prepare(
+  // The counts and the write are one statement, so two tabs cannot both take the last place.
+  const write = (id: string) =>
+    env.DB.prepare(
       `INSERT INTO economy_shares (user_id, created_at, id, panel_id, title, note, state_json, locale, vintage, data_key, source_ids_json, has_unofficial, report_salt, expires_at)
        SELECT ?1, ?2, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15
-       WHERE ${LIVE_COUNT} < ${MAX_LIVE_SHARES} AND ${DAY_COUNT} < ${MAX_SHARES_PER_DAY}
+       WHERE ${LIVE_COUNT} < ${MAX_LIVE_SHARES} AND ${DAY_COUNT} < ${MAX_SHARES_PER_DAY} AND NOT EXISTS (SELECT 1 FROM economy_shares WHERE id = ?4)
        RETURNING ${COLUMNS}`,
     )
       .bind(
@@ -335,13 +334,21 @@ export async function publishShare(env: SharesEnv, c: Context<PersonVars>, panel
         expiresAt,
       )
       .first<ShareRow>();
-  } finally {
-    // Also when the write failed: numbers without a link are of nobody.
-    if (!row) await SHARES.delete(key).catch((error: unknown) => console.error("[economy] numbers without a link were not deleted", error));
-  }
-  if (!row) {
-    await checkLimits(env, userId, now);
-    throw new Error("a link was not written");
+  let row: ShareRow | null = null;
+  try {
+    for (let tries = 0; !row && tries < 3; tries += 1) {
+      row = await write(newShareId());
+      // Nothing was written: there is no place left, which this throws, or somebody has that id, and another one is drawn.
+      if (!row) await checkLimits(env, userId, now);
+    }
+    if (!row) throw new Error("a link was not written");
+  } catch (error) {
+    // The write can have been done and its answer lost. The numbers go only when it is known that no link has them.
+    row = await env.DB.prepare(`SELECT ${COLUMNS} FROM economy_shares WHERE user_id = ?1 AND data_key = ?2`).bind(userId, key).first<ShareRow>();
+    if (!row) {
+      await SHARES.delete(key).catch((problem: unknown) => console.error("[economy] numbers without a link were not deleted", problem));
+      throw error;
+    }
   }
   return c.json({ share: summary(row, new Date(now).toISOString()), leftOut: plan.leftOut }, 201);
 }

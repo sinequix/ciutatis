@@ -407,6 +407,46 @@ describe("publishing", () => {
     assert.equal((await publish(saved)).status, 500);
     assert.equal(bucket.files.size, 0);
   });
+
+  it("takes another id when somebody has the one it drew, and never touches their numbers", async () => {
+    const { saved, share } = await published();
+    const before = (await visit(share.id, "/data")).text;
+    const letters = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    const real = crypto.getRandomValues.bind(crypto);
+    let drawn = 0;
+    mock.method(crypto, "getRandomValues", (bytes: Uint8Array) => {
+      // Only the draws of an id are 20 bytes long.
+      if (bytes.length !== 20 || (drawn += 1) > 1) return real(bytes);
+      bytes.set([...share.id].map((letter) => letters.indexOf(letter)));
+      return bytes;
+    });
+    const other = await publish(saved, { title: "Otro" });
+    assert.ok(drawn > 0);
+    assert.equal(other.status, 201, other.text);
+    assert.notEqual(other.json.share.id, share.id);
+    assert.equal((await visit(share.id, "/data")).text, before);
+    assert.equal((await visit(other.json.share.id, "/data")).status, 200);
+    assert.equal(bucket.files.size, 2);
+  });
+
+  it("keeps the numbers of a link that was written, also when its answer was lost", async () => {
+    await profile();
+    const saved = await save();
+    const real = env.DB;
+    env.DB = {
+      ...real,
+      prepare(sql: string) {
+        const statement = real.prepare(sql);
+        if (!sql.startsWith("INSERT INTO economy_shares")) return statement;
+        return { bind: (...values: unknown[]) => ({ first: async () => (await statement.bind(...values).first(), Promise.reject(new Error("the connection was lost"))) }) };
+      },
+    } as D1Database;
+    await publish(saved);
+    env.DB = real;
+    const { shares } = (await call("GET", "/me/shares")).json;
+    assert.equal(shares.length, 1);
+    assert.equal((await visit(shares[0].id, "/data")).status, 200);
+  });
 });
 
 describe("how many links", () => {
