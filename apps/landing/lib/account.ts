@@ -134,6 +134,23 @@ export async function fetchAccountUser(): Promise<AccountUser | null> {
   return (await getAccount<{ user?: AccountUser | null }>("/session"))?.user ?? null;
 }
 
+/** Who is here, or that nobody could say: somebody who lost the connection is not somebody who signed out. */
+export type Session = { known: true; user: AccountUser | null } | { known: false };
+
+export async function readSession(timeoutMs = 6_000): Promise<Session> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch("/api/public/auth/session", { credentials: "include", signal: controller.signal });
+    const body = response.ok ? ((await response.json()) as { user?: AccountUser | null } | null) : null;
+    return body && typeof body === "object" && "user" in body ? { known: true, user: body.user?.id ? body.user : null } : { known: false };
+  } catch {
+    return { known: false };
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 export async function fetchAccountConfig(): Promise<AccountConfig> {
   const config = await getAccount<Partial<AccountConfig>>("/config");
   return { turnstileSiteKey: config?.turnstileSiteKey ?? null, emailAvailable: config?.emailAvailable === true };

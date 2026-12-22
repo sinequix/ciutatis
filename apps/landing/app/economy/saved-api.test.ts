@@ -1,0 +1,56 @@
+// What each answer of the account means, and that there are words for it in both languages.
+// Run: cd packages/economy && pnpm exec tsx --test ../../apps/landing/app/economy/saved-api.test.ts
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { FAILURES, failureFrom, summaryFrom } from "./saved-api";
+import { SAVED_COPY, savedDate } from "./saved-copy";
+import { SHELL_COPY } from "./shell-copy";
+import { COPY } from "./lib";
+
+test("every answer of the worker that is not a panel has its own reason", () => {
+  const reason = (status: number, body: unknown) => failureFrom(status, body).failure;
+  assert.equal(reason(401, { reason: "signed-out" }), "signed-out");
+  assert.deepEqual(failureFrom(409, { reason: "conflict", updatedAt: "v2" }), { ok: false, failure: "conflict", updatedAt: "v2" });
+  // Without a version there is nothing to compare with, or to save over.
+  assert.equal(reason(409, null), "generic");
+  assert.equal(reason(413, null), "too-large");
+  assert.equal(reason(403, { reason: "panel-limit", limit: 50 }), "panel-limit");
+  assert.equal(reason(404, { reason: "not-found" }), "not-found");
+  // The routes are not there: that is not a deleted panel, and the page must not say so.
+  assert.equal(reason(404, { error: "Not found" }), "unavailable");
+  assert.equal(reason(404, null), "unavailable");
+  for (const name of ["title", "note", "nothing-left", "restricted-series"]) assert.equal(reason(400, { reason: name }), name);
+  for (const body of [{ reason: "session-unavailable" }, { reason: "unavailable" }, null, "<html>"]) assert.equal(reason(503, body), "unavailable");
+  assert.equal(reason(500, { error: "internal error" }), "unavailable");
+  assert.equal(reason(403, { reason: "origin" }), "generic");
+  assert.equal(reason(400, { reason: "invalid" }), "generic");
+});
+
+test("an item that is not a panel is left out of the list", () => {
+  assert.equal(summaryFrom(null), null);
+  assert.equal(summaryFrom({ id: "a" }), null);
+  assert.deepEqual(summaryFrom({ id: "a", updatedAt: "v1", title: 3, widgets: "2" }), { id: "a", title: "", note: "", followLatest: false, widgets: 0, createdAt: "", updatedAt: "v1" });
+});
+
+test("there are words for every failure, and the same texts in both languages", () => {
+  const { es, en } = SAVED_COPY;
+  assert.deepEqual(Object.keys(en).sort(), Object.keys(es).sort());
+  for (const failure of FAILURES) {
+    assert.ok(es.failures[failure] && en.failures[failure]);
+    assert.notEqual(es.failures[failure], en.failures[failure]);
+  }
+  assert.equal(es.dropped({ widgets: 2, changed: 1, compare: false }), "No incluimos 2 widgets: usan series que no publicamos. Un widget quedó con menos series.");
+});
+
+test("the panel of the browser is a draft in every notice, and never a saved panel", () => {
+  const notices = (["es", "en"] as const).flatMap((locale) => [COPY[locale].sharedNotice, COPY[locale].sharedBack, SHELL_COPY[locale].viewOver("X"), SHELL_COPY[locale].otherOver]);
+  for (const text of notices) {
+    assert.match(text, /borrador|draft/);
+    assert.doesNotMatch(text, /guardad|saved/i);
+  }
+});
+
+test("a date that cannot be read is not written", () => {
+  assert.equal(savedDate("", "es"), "");
+  assert.match(savedDate("2026-12-22T15:04:00.000Z", "es", true), /2026 a las /);
+});

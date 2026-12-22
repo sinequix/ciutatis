@@ -392,8 +392,9 @@ function savedAs(history: PanelHistory, panel: OpenSaved, sent: DashboardState, 
   // What the server left out goes from the screen too. What the reader changed while it travelled is an edit on top of it.
   const settle = (state: DashboardState) => (state === sent && !whole ? panel.saved : state);
   if (before) {
-    const panels = { ...history.panels, [panel.id]: { ...panel, work: settle(before.work) } };
-    return { ...history, panels, present: from === panel.id ? { ...present, state: settle(present.state) } : present };
+    const next = { ...history, panels: { ...history.panels, [panel.id]: { ...panel, work: settle(before.work) } } };
+    // What was left out goes as a step, so an undo brings it back to the screen.
+    return from === panel.id && settle(present.state) !== present.state ? pushed(next, { ...present, state: panel.saved }, history.nextSerial) : next;
   }
   const panels: Record<string, OpenSaved> = { ...history.panels, [panel.id]: panel };
   // They went on to something else while it travelled. The panel is in the account, and nothing on screen changes.

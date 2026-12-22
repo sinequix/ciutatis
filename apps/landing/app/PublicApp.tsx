@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import {
   AlertCircle,
@@ -69,6 +69,7 @@ import CivicMap from "./components/CivicMap";
 import { ECONOMY_SHELL } from "./economy/shell";
 
 const EconomyDashboard = dynamic(() => import("./economy/EconomyDashboard"));
+const AccountPanels = dynamic(() => import("./economy/AccountPanels"));
 
 /** The site's container. The economy panel has a wider one, and the header and the footer take it there. */
 const SITE_SHELL = "mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-12";
@@ -1970,6 +1971,10 @@ function AccountDashboard({ locale, user, onSignedOut }: { locale: Locale; user:
   const [requests, setRequests] = useState<MeRequest[] | null>(null);
   const [contributions, setContributions] = useState<MeContribution[] | null>(null);
   const [signingOut, setSigningOut] = useState(false);
+  // Before the session is closed, the saved panels say whether this browser has edits that are not in the account.
+  const [panelsReady, setPanelsReady] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const onPanelsReady = useCallback(() => setPanelsReady(true), []);
 
   useEffect(() => {
     let active = true;
@@ -2010,10 +2015,22 @@ function AccountDashboard({ locale, user, onSignedOut }: { locale: Locale; user:
           <p className="text-base font-medium text-[var(--ink)]">{user.name}</p>
           <p className="text-sm text-[var(--muted-strong)]">{user.email}</p>
         </div>
-        <button type="button" className="ghost-button" onClick={signOut} disabled={signingOut}>
+        <button type="button" className="ghost-button" onClick={() => (panelsReady ? setLeaving(true) : void signOut())} disabled={signingOut}>
           {t.signOut}
         </button>
       </div>
+
+      <AccountPanels
+        locale={locale}
+        owner={user.id}
+        leaving={leaving}
+        onReady={onPanelsReady}
+        onLeave={() => {
+          setLeaving(false);
+          void signOut();
+        }}
+        onStay={() => setLeaving(false)}
+      />
 
       <section>
         <h3 className="mb-3 text-lg font-medium text-[var(--ink)] font-serif">{t.requestsTitle}</h3>

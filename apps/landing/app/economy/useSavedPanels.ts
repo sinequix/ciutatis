@@ -1,0 +1,576 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch } from "react";
+import { lostSomething, type DashboardState, type DroppedParts } from "@ciutatis/economy";
+import { readSession, type AccountUser, type Session } from "../../lib/account";
+import type { Locale } from "../../lib/routes";
+import {
+  DRAFT_KEY,
+  SHELF_KEY,
+  asksAboutDraft,
+  draftAfter,
+  isUnsaved,
+  onScreen,
+  readShelf,
+  saveBody,
+  settled,
+  settledAlone,
+  shelfAfter,
+  shelfAsked,
+  shelfHolds,
+  unsavedIn,
+  type DraftOnDisk,
+  type OpenSaved,
+  type SavedSummary,
+} from "./saved";
+import { SAVING, changePanel, createPanel, readPanel, type Failure } from "./saved-api";
+import { SAVED_COPY } from "./saved-copy";
+import { readKey, usePanelList, writeKey } from "./usePanelList";
+import { hasOwnWork, readSaved, readView, type DraftPanel, type PanelHistory, type PanelHistoryAction, type PanelRules } from "./views";
+
+/**
+ * The panels of the account on the economy page: the calls, the dialogs and the two keys of the
+ * browser. What each step does to the draft and to an open panel is in `views.ts` and `saved.ts`.
+ *
+ * The account is written from two places here, `put` and `create`, and both run only from a press of
+ * the reader: "Guardar", the save dialog, "Guardar encima", or signing in to finish one of them.
+ */
+
+/** Why a panel that the address names, or that was open the last time, is not on screen. */
+export interface NotOpened {
+  /** Null when the session could not be read, so the page does not know which one it was. */
+  id: string | null;
+  title: string;
+  why: Failure | "left-behind";
+}
+
+/** What the page opened with. */
+export interface Opening {
+  session: Session | Promise<Session>;
+  panel: OpenSaved | null;
+  dropped: DroppedParts | null;
+  notOpened: NotOpened | null;
+}
+
+/**
+ * The panel of the account to open the page with, if there is one: the one in the address, or the one that was open the
+ * last time when the address names nothing. Only then does the page wait for the account. A page without any opens at once.
+ */
+export async function openAtStart({ search, shared, rules, today }: { search: string; shared: boolean; rules: PanelRules; today: string }): Promise<Opening> {
+  const nothing = { panel: null, dropped: null, notOpened: null };
+  if (!SAVING) return { ...nothing, session: { known: false } };
+  const asked = readSession();
+  const stored = readKey(SHELF_KEY);
+  const holds = shelfHolds(stored);
+  const named = shared ? null : readSaved(search);
+  const last = !shared && !named && !readView(search) && holds.open;
+  if (!named && !last) return { ...nothing, session: asked };
+
+  const session = await asked;
+  if (!session.known) return { ...nothing, session, notOpened: { id: named, title: "", why: "unavailable" } };
+  if (!session.user) return { ...nothing, session, notOpened: named ? { id: named, title: "", why: "signed-out" } : null };
+  const shelf = readShelf(stored, session.user.id);
+  const id = named ?? shelf.open?.id;
+  if (!id) return { ...nothing, session };
+  const copy = shelf.copies[id] ?? null;
+  const answer = await readPanel(id);
+  if (answer.ok) {
+    const opened = settled(answer.data.panel, copy, rules, today, answer.data.dropped);
+    if (opened) return { session, ...opened, notOpened: null };
+  }
+  const alone = !answer.ok && answer.failure === "not-found" && copy ? settledAlone(id, copy, rules, today) : null;
+  const title = copy?.title || (shelf.open?.id === id ? shelf.open.title : "");
+  const notOpened: NotOpened = { id, title, why: answer.ok ? "generic" : answer.failure };
+  return alone ? { session, ...alone, notOpened: null } : { ...nothing, session, notOpened };
+}
+
+/** What signing in was for. */
+export type After = { kind: "save" } | { kind: "open"; id: string | null };
+
+export interface SaveFields {
+  title: string;
+  note: string;
+  followLatest: boolean;
+}
+
+export type SavedDialog =
+  | { kind: "signin"; after: After; ended: boolean }
+  | { kind: "save"; how: "draft" | "copy"; reason?: string }
+  | { kind: "conflict"; id: string; updatedAt: string }
+  | { kind: "panels" };
+
+export interface Notice {
+  text: string;
+  tone: "done" | "error";
+  action?: { label: string; run: () => void };
+}
+
+interface Page {
+  history: PanelHistory | null;
+  loaded: { rules: PanelRules; today: string } | null;
+  /** The person whose panels this tab has open. It stays after their session ends, so their edits keep being stored for them. */
+  owner: string | null;
+}
+
+export function useSavedPanels({
+  locale,
+  loaded,
+  history,
+  send,
+}: {
+  locale: Locale;
+  loaded: Page["loaded"];
+  history: PanelHistory | null;
+  send: Dispatch<PanelHistoryAction>;
+}) {
+  const t = SAVED_COPY[locale];
+  /** Null for nobody, "unknown" when the account did not answer, undefined until it does. */
+  const [who, setWho] = useState<AccountUser | null | "unknown" | undefined>(undefined);
+  const [owner, setOwner] = useState<string | null>(null);
+  const [arrived, setArrived] = useState(false);
+  const [question, setQuestion] = useState(false);
+  const [dialog, setDialog] = useState<SavedDialog | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [notOpened, setNotOpened] = useState<NotOpened | null>(null);
+  const [opening, setOpening] = useState<string | null>(null);
+  const [working, setWorking] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [notStored, setNotStored] = useState(false);
+  /** What was typed in the save dialog, when it had to give its place to the sign-in. */
+  const [fields, setFields] = useState<SaveFields | null>(null);
+
+  // What an answer that took a while finds on the page when it arrives.
+  const page = useRef<Page>({ history, loaded, owner });
+  useLayoutEffect(() => {
+    page.current = { history, loaded, owner };
+  });
+  const tab = useRef("");
+  const disk = useRef<DraftOnDisk>({ draft: undefined, text: null });
+  const writing = useRef(false);
+  const turn = useRef(0);
+
+  // ── The browser's storage ────────────────────────────────────────────────
+
+  const persist = useCallback(() => {
+    const { history: now, loaded: ready, owner: whose } = page.current;
+    if (!now || !ready) return;
+    let kept = true;
+    const draft = draftAfter(readKey(DRAFT_KEY), disk.current, now.draft);
+    if (draft !== undefined) {
+      kept = writeKey(DRAFT_KEY, draft);
+      if (kept) disk.current = { draft: now.draft, text: draft };
+    }
+    if (whose) {
+      tab.current ||= crypto.randomUUID?.() ?? String(Math.random());
+      const shelf = shelfAfter(readKey(SHELF_KEY), whose, now, tab.current, ready.today);
+      if (shelf != null) kept = writeKey(SHELF_KEY, shelf) && kept;
+    }
+    setNotStored(!kept);
+  }, []);
+
+  useEffect(() => {
+    if (!history) return;
+    const timer = window.setTimeout(persist, 300);
+    return () => window.clearTimeout(timer);
+  }, [history, owner, persist]);
+
+  // The last change does not wait for its turn when the page goes away.
+  useEffect(() => {
+    const onHide = () => {
+      if (document.visibilityState === "hidden") persist();
+    };
+    window.addEventListener("pagehide", persist);
+    document.addEventListener("visibilitychange", onHide);
+    return () => {
+      window.removeEventListener("pagehide", persist);
+      document.removeEventListener("visibilitychange", onHide);
+      persist();
+    };
+  }, [persist]);
+
+  // ── What the page says ───────────────────────────────────────────────────
+
+  const say = useCallback((text: string, action?: Notice["action"]) => setNotice({ text, tone: "done", action }), []);
+  const fail = useCallback((text: string, action?: Notice["action"]) => setNotice({ text, tone: "error", action }), []);
+
+  // A notice with something to press, or of something that failed, stays until it is closed.
+  useEffect(() => {
+    if (!notice || notice.action || notice.tone === "error") return;
+    const timer = window.setTimeout(() => setNotice(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  const close = useCallback(() => {
+    setDialog(null);
+    setProblem(null);
+    setFields(null);
+  }, []);
+
+  // ── Who is here ──────────────────────────────────────────────────────────
+
+  /**
+   * The person who signed in. When the panels of this tab are another person's, they go off the screen: their edits stay
+   * stored for whoever made them. True when the panel on screen was one of those.
+   */
+  function adopt(user: AccountUser): boolean {
+    const { history: now, loaded: ready, owner: before } = page.current;
+    setOwner(user.id);
+    setWho(user);
+    setNotOpened(null);
+    setArrived(true);
+    if (!now || !ready || !before || before === user.id) return false;
+    persist();
+    const theirs = now.present.panel != null;
+    for (const id of Object.keys(now.panels)) send({ type: "forget", id, rules: ready.rules });
+    if (theirs) say(t.otherAccount);
+    return theirs;
+  }
+
+  /** Once, after the page opened. `text` is the stored draft it opened with. */
+  const arrive = useCallback(async (start: Opening, onDisk: DraftOnDisk) => {
+    disk.current = onDisk;
+    setNotOpened(start.notOpened);
+    if (start.dropped && lostSomething(start.dropped)) setNotice({ text: SAVED_COPY[locale].dropped(start.dropped), tone: "done", action: undefined });
+    if (!SAVING) return;
+    const session = await start.session;
+    if (!session.known) return setWho("unknown");
+    setWho(session.user);
+    if (session.user) {
+      setOwner(session.user.id);
+      setArrived(true);
+    } else if (shelfHolds(readKey(SHELF_KEY)).unsaved) {
+      setNotOpened((now) => now ?? { id: null, title: "", why: "left-behind" });
+    }
+    // The page opens once, in the language it opened in.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // What the browser has for the person who arrived: a panel left with edits, and a draft that is not in the account.
+  useEffect(() => {
+    if (!arrived || !owner || !history || !loaded) return;
+    setArrived(false);
+    const stored = readKey(SHELF_KEY);
+    const { open, copies } = readShelf(stored, owner);
+    if (open && (copies[open.id] || notOpened?.id === open.id)) send({ type: "beside", left: { id: open.id, title: open.title, chosen: false } });
+    if (asksAboutDraft(stored, owner, history.draft, loaded.rules)) setQuestion(true);
+  }, [arrived, owner, history, loaded, notOpened, send]);
+
+  function answered() {
+    setQuestion(false);
+    const { owner: whose } = page.current;
+    if (whose) writeKey(SHELF_KEY, shelfAsked(readKey(SHELF_KEY), whose));
+  }
+
+  /** The panel that was on screen when it was deleted, to put it back there. */
+  const lastRemoved = useRef<OpenSaved | null>(null);
+  const panels = usePanelList(owner, {
+    onRemoving: persist,
+    onRemoved: (id) => {
+      const { history: now, loaded: ready } = page.current;
+      lastRemoved.current = now?.present.panel === id ? (now.panels[id] ?? null) : null;
+      if (ready) send({ type: "forget", id, rules: ready.rules });
+    },
+    onRestored: (id) => {
+      const { loaded: ready } = page.current;
+      const back = lastRemoved.current;
+      lastRemoved.current = null;
+      if (ready && back?.id === id) send({ type: "open", panel: back, rules: ready.rules });
+    },
+    onRenamed: (panel, from) => send({ type: "renamed", id: panel.id, title: panel.title, note: panel.note, from, updatedAt: panel.updatedAt }),
+    onSignedOut: () => {
+      setWho(null);
+      setDialog({ kind: "signin", after: { kind: "open", id: null }, ended: true });
+    },
+  });
+  const { refresh } = panels;
+
+  // ── Opening ──────────────────────────────────────────────────────────────
+
+  /** `seen` is the version the list has. `whose` is given right after a sign-in, before the page knows it. */
+  async function open(id: string, { seen, whose }: { seen?: string; whose?: string } = {}) {
+    const { history: now, loaded: ready } = page.current;
+    if (!now || !ready) return;
+    const { rules, today } = ready;
+    const here = now.panels[id];
+    if (here && (isUnsaved(here) || now.present.panel === id)) {
+      if (seen && seen !== here.updatedAt && isUnsaved(here)) send({ type: "newer", id, updatedAt: seen });
+      send({ type: "panel", id, rules });
+      setNotOpened(null);
+      return close();
+    }
+    const mine = ++turn.current;
+    persist();
+    setOpening(id);
+    setProblem(null);
+    const answer = await readPanel(id);
+    // They pressed something else while this one was on its way.
+    if (mine !== turn.current) return;
+    setOpening(null);
+    const later = page.current.history?.panels[id];
+    if (later && isUnsaved(later)) {
+      send({ type: "panel", id, rules });
+      return close();
+    }
+    const person = whose ?? page.current.owner;
+    const copy = person ? (readShelf(readKey(SHELF_KEY), person).copies[id] ?? null) : null;
+    const result = answer.ok ? settled(answer.data.panel, copy, rules, today, answer.data.dropped) : answer.failure === "not-found" && copy ? settledAlone(id, copy, rules, today) : null;
+    if (result) {
+      send({ type: "open", panel: result.panel, rules });
+      setNotOpened(null);
+      if (!answer.ok) fail(t.deletedElsewhere);
+      else if (lostSomething(result.dropped)) say(t.dropped(result.dropped));
+      return close();
+    }
+    const failure = answer.ok ? "generic" : answer.failure;
+    if (here) {
+      // It opened before in this visit, and nothing in it was changed since.
+      send({ type: "panel", id, rules });
+      return close();
+    }
+    if (failure === "signed-out" && dialog?.kind === "panels") {
+      setWho(null);
+      return setDialog({ kind: "signin", after: { kind: "open", id }, ended: true });
+    }
+    if (dialog?.kind === "panels") return setProblem(t.failures[failure]);
+    setNotOpened({ id, title: "", why: failure });
+  }
+
+  // ── Saving ───────────────────────────────────────────────────────────────
+
+  /** Writes the open panel in the account. `over` is the newer version the reader chose to replace. */
+  async function put(panel: OpenSaved, over?: string) {
+    const { loaded: ready } = page.current;
+    if (!ready || writing.current) return;
+    writing.current = true;
+    setWorking(true);
+    setProblem(null);
+    const sent: DashboardState = panel.work;
+    const body = saveBody(panel, ready.today);
+    const answer = await changePanel(panel.id, over ? { ...body, updatedAt: over } : body);
+    writing.current = false;
+    setWorking(false);
+    if (answer.ok) {
+      const back = settled(answer.data.panel, null, ready.rules, ready.today, answer.data.dropped);
+      if (back) {
+        const whole = !lostSomething(back.dropped);
+        send({ type: "saved", panel: back.panel, sent, whole });
+        say(whole ? t.saved : `${t.saved}. ${t.dropped(back.dropped)}`);
+        return close();
+      }
+    }
+    const failure = answer.ok ? "generic" : answer.failure;
+    if (!answer.ok && answer.failure === "conflict" && answer.updatedAt) {
+      send({ type: "newer", id: panel.id, updatedAt: answer.updatedAt });
+      return setDialog({ kind: "conflict", id: panel.id, updatedAt: answer.updatedAt });
+    }
+    if (failure === "signed-out") {
+      setWho(null);
+      return setDialog({ kind: "signin", after: { kind: "save" }, ended: true });
+    }
+    if (failure === "not-found") return setDialog({ kind: "save", how: "copy", reason: t.deletedElsewhere });
+    const why = `${t.failures[failure]} ${t.notLost}`;
+    // In the dialog of the newer version it is said there: the page behind is out of reach.
+    if (over) setProblem(why);
+    else fail(why);
+  }
+
+  /** Saves what is on screen as a new panel. */
+  async function create(values: SaveFields) {
+    const { history: now, loaded: ready } = page.current;
+    if (!now || !ready || writing.current) return;
+    writing.current = true;
+    setWorking(true);
+    setProblem(null);
+    setFields(values);
+    const sent = now.present.state;
+    const wasDraft = now.present.panel == null && !now.present.kept;
+    const answer = await createPanel({ ...values, state: sent });
+    writing.current = false;
+    setWorking(false);
+    const back = answer.ok ? settled(answer.data.panel, null, ready.rules, ready.today, answer.data.dropped) : null;
+    if (back) {
+      const whole = !lostSomething(back.dropped);
+      send({ type: "saved", panel: back.panel, sent, whole });
+      if (wasDraft) answered();
+      say(whole ? t.savedIn(back.panel.title) : `${t.savedIn(back.panel.title)}. ${t.dropped(back.dropped)}`);
+      return close();
+    }
+    const failure = answer.ok ? "generic" : answer.failure;
+    if (failure === "signed-out") {
+      setWho(null);
+      return setDialog({ kind: "signin", after: { kind: "save" }, ended: true });
+    }
+    setProblem(`${t.failures[failure]} ${t.notLost}`);
+  }
+
+  function nameIt(how: "draft" | "copy") {
+    setProblem(null);
+    setDialog({ kind: "save", how });
+    void refresh();
+  }
+
+  /** "Guardar": a panel of the account is saved where it was, and anything else gets a name first. */
+  async function save() {
+    if (writing.current) return;
+    if (who === undefined || who === "unknown") {
+      writing.current = true;
+      setWorking(true);
+      const session = await readSession();
+      writing.current = false;
+      setWorking(false);
+      if (!session.known) return fail(`${t.failures.unavailable} ${t.notLost}`);
+      if (!session.user) {
+        setWho(null);
+        return setDialog({ kind: "signin", after: { kind: "save" }, ended: false });
+      }
+      if (adopt(session.user)) return;
+    } else if (who === null) {
+      return setDialog({ kind: "signin", after: { kind: "save" }, ended: false });
+    }
+    const now = page.current.history;
+    const panel = now && onScreen(now);
+    if (!panel) return nameIt("draft");
+    if (!isUnsaved(panel)) return say(t.nothingToSave);
+    await put(panel);
+  }
+
+  /** Goes on with what the sign-in was for. */
+  function signedIn(user: AccountUser) {
+    const after: After = dialog?.kind === "signin" ? dialog.after : { kind: "open", id: null };
+    setDialog(null);
+    const now = page.current.history;
+    if (adopt(user) || !now) return;
+    const panel = onScreen(now);
+    if (after.kind === "save") {
+      // What was typed is still there, for a session that ended in the middle of a "Guardar como…".
+      if (!panel || fields) return nameIt(panel ? "copy" : "draft");
+      return isUnsaved(panel) ? void put(panel) : say(t.nothingToSave);
+    }
+    const id = after.id ?? (now.present.panel == null ? readShelf(readKey(SHELF_KEY), user.id).open?.id : undefined);
+    if (id) void open(id, { whose: user.id });
+  }
+
+  // ── The two versions of a conflict ───────────────────────────────────────
+
+  async function seeNewest() {
+    const { history: now, loaded: ready } = page.current;
+    const mine = now && onScreen(now);
+    if (!mine || !ready || writing.current) return;
+    writing.current = true;
+    setWorking(true);
+    setProblem(null);
+    const answer = await readPanel(mine.id);
+    writing.current = false;
+    setWorking(false);
+    const newest = answer.ok ? settled(answer.data.panel, null, ready.rules, ready.today, answer.data.dropped) : null;
+    if (!newest) return setProblem(`${t.failures[answer.ok ? "generic" : answer.failure]} ${t.notLost}`);
+    send({ type: "open", panel: newest.panel, rules: ready.rules });
+    say(t.newestOpen, { label: t.backToMine, run: () => send({ type: "open", panel: { ...mine, newer: newest.panel.updatedAt }, rules: ready.rules }) });
+    close();
+  }
+
+  function saveOver() {
+    const now = page.current.history;
+    const mine = now && onScreen(now);
+    if (mine && dialog?.kind === "conflict") void put(mine, dialog.updatedAt);
+  }
+
+  // ── The draft of this browser ────────────────────────────────────────────
+
+  function toDraft() {
+    const { history: now, loaded: ready } = page.current;
+    if (!now || !ready) return;
+    send(now.present.kept ? { type: "own", rules: ready.rules } : { type: "draft", rules: ready.rules });
+  }
+
+  function saveDraft() {
+    toDraft();
+    nameIt("draft");
+  }
+
+  function discardDraft() {
+    const { history: now, loaded: ready } = page.current;
+    const draft: DraftPanel | null = now?.draft ?? null;
+    answered();
+    if (!ready || !draft) return;
+    send({ type: "discard", rules: ready.rules });
+    say(t.discarded, { label: t.undo, run: () => send({ type: "recover", draft, rules: ready.rules }) });
+  }
+
+  // ── What the page draws ──────────────────────────────────────────────────
+
+  const panel = history ? onScreen(history) : null;
+  const unsaved = useMemo(() => (panel ? isUnsaved(panel) : false), [panel]);
+  const draftWork = history?.draft && loaded && hasOwnWork(history.draft.state.widgets, loaded.rules) ? history.draft : null;
+  const left = history?.present.left ?? null;
+  const leftPanel = left ? history?.panels[left.id] : undefined;
+  // A panel that was not opened in this visit has its edits in the storage only.
+  const leftUnsaved = useMemo(() => {
+    if (!left) return false;
+    return leftPanel ? isUnsaved(leftPanel) : owner != null && readShelf(readKey(SHELF_KEY), owner).copies[left.id] != null;
+  }, [left, leftPanel, owner]);
+
+  /** The panels with edits that are only here. Read when the list opens. */
+  function withEdits(): ReadonlySet<string> {
+    const ids = new Set(owner ? unsavedIn(readKey(SHELF_KEY), owner).map((item) => item.id) : []);
+    for (const item of Object.values(history?.panels ?? {})) {
+      if (isUnsaved(item)) ids.add(item.id);
+      else ids.delete(item.id);
+    }
+    return ids;
+  }
+
+  return {
+    t,
+    who,
+    signedIn: who != null && who !== "unknown",
+    present: history?.present.state ?? null,
+    panel,
+    unsaved,
+    draftWork,
+    left: left && left.id !== notOpened?.id && (leftUnsaved || !left.chosen) ? { ...left, unsaved: leftUnsaved } : null,
+    question: question && draftWork != null,
+    dialog,
+    notice,
+    notOpened,
+    opening,
+    working,
+    problem,
+    fields,
+    notStored: notStored && (unsaved || draftWork != null),
+    panels,
+    withEdits,
+    arrive,
+    persist,
+    open,
+    save,
+    saveAs: () => nameIt("copy"),
+    create,
+    onSignedIn: signedIn,
+    close,
+    seeNewest,
+    saveOver,
+    toDraft,
+    saveDraft,
+    keepDraft: answered,
+    discardDraft,
+    showPanels: () => {
+      persist();
+      setProblem(null);
+      setDialog({ kind: "panels" });
+      void refresh();
+    },
+    signIn: (after: After) => setDialog({ kind: "signin", after, ended: false }),
+    showConflict: () => {
+      if (panel?.newer) setDialog({ kind: "conflict", id: panel.id, updatedAt: panel.newer });
+    },
+    closeNotice: () => setNotice(null),
+    closeNotOpened: () => setNotOpened(null),
+    /** Tries again to open what did not open. Without knowing who is here, the page starts again: it cannot tell whose edits to put on the panel. */
+    retry: () => {
+      if (notOpened?.id && owner) void open(notOpened.id);
+      else window.location.reload();
+    },
+  };
+}
+
+export type SavedPanels = ReturnType<typeof useSavedPanels>;
+export type { SavedSummary };

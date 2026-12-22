@@ -28,11 +28,14 @@ import { WidgetCard } from "./Widgets";
 import { COPY, clampIso, formatDay, dayNumber, type PanelContext } from "./lib";
 import { ECONOMY_SHELL, FOCUS_RING, revealCard } from "./shell";
 import { SHELL_COPY } from "./shell-copy";
-import { hasSharedPanel, isModified, openPanel, panelHistoryReducer, panelRules, readView, shownInstead, storedPanel, viewSearch, type PanelRules } from "./views";
+import { DRAFT_KEY } from "./saved";
+import { SAVING } from "./saved-api";
+import { SaveTools, SavedDialogs, SavedMark, SavedNotice, SavedStrips } from "./SavedParts";
+import { readKey } from "./usePanelList";
+import { openAtStart, useSavedPanels } from "./useSavedPanels";
+import { hasSharedPanel, isModified, openPanel, panelHistoryReducer, panelRules, readSaved, readView, shownInstead, viewSearch, type PanelRules } from "./views";
 
 type Range = { from: string; to: string };
-
-const STORAGE_KEY = "ciutatis.economy.panel.v1";
 
 interface Loaded {
   index: SeriesIndex;
@@ -59,16 +62,6 @@ const DOCK_GAP = 64;
 const DOCK_MIN = 256;
 /** How long a card stays marked after a chat link: longer than the ring's own animation. */
 const HIGHLIGHT_MS = 3000;
-
-function save(panel: Parameters<typeof storedPanel>[0]): void {
-  const stored = storedPanel(panel);
-  if (stored == null) return;
-  try {
-    window.localStorage.setItem(STORAGE_KEY, stored);
-  } catch {
-    // Storage can be full or blocked. The panel still works for this visit.
-  }
-}
 
 function shiftMonths(iso: string, months: number): string {
   const date = new Date(`${iso}T00:00:00Z`);
@@ -116,6 +109,9 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [history, send] = useReducer(panelHistoryReducer, null);
+  // The draft of this browser and the panels of the account: what is stored of each, and the dialogs to save and open them.
+  const saved = useSavedPanels({ locale, loaded, history, send });
+  const { arrive, open: openSaved } = saved;
   const [preview, setPreview] = useState<{ range?: Range; compare?: CompareSpec } | null>(null);
   const [builder, setBuilder] = useState<{ widget: WidgetSpec | null } | null>(null);
   const [dockOpen, setDockOpen] = useState(true);
@@ -144,7 +140,7 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
   useEffect(() => {
     let cancelled = false;
     void loadSnapshot()
-      .then((mod) => {
+      .then(async (mod) => {
         if (cancelled) return;
         const packed = packedFile(mod);
         const index = new SeriesIndex(packed);
@@ -153,14 +149,15 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
         const extent = { from: first != null ? isoDay(first) : shiftMonths(today, -120), to: today };
         const rules = panelRules((id) => index.has(id), extent);
         const fallback: DashboardState = { version: 1, range: { from: clampIso(shiftMonths(today, -60), extent.from, today), to: today }, compare: null, widgets: [] };
-        let stored: string | null = null;
-        try {
-          stored = window.localStorage.getItem(STORAGE_KEY);
-        } catch {
-          // Storage can be blocked. A shared link still opens.
-          stored = null;
-        }
-        const opened = openPanel({ search: window.location.search, hash: window.location.hash, stored }, rules, fallback);
+        const { search, hash } = window.location;
+        const start = await openAtStart({ search, shared: hasSharedPanel(hash), rules, today });
+        if (cancelled) return;
+        // Read after the wait for the account: another tab can have changed the draft meanwhile.
+        const stored = readKey(DRAFT_KEY);
+        const opened = openPanel({ search, hash, stored }, rules, fallback);
+        // The draft when something else opens over it. When the draft is what opens, it is stored again as it is on screen.
+        const aside = opened.kept ?? (start.panel && stored ? { state: opened.state, view: opened.view } : null);
+        void arrive(start, { draft: start.panel || opened.kept ? aside : undefined, text: stored });
         setLoaded({
           index,
           store: new IndexedStore(index),
@@ -170,7 +167,7 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
           points: packed.data.reduce((total, item) => total + item.t.length, 0),
           rules,
         });
-        send({ type: "init", state: opened.state, view: opened.view, kept: opened.kept, rules });
+        send({ type: "init", state: opened.state, view: opened.view, kept: opened.kept, panel: start.panel ?? undefined, draft: aside, rules });
       })
       .catch(() => {
         if (!cancelled) setLoadFailed(true);
@@ -178,41 +175,25 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [arrive]);
 
   const entry = history?.present ?? null;
   const present = entry?.state ?? null;
   const view = entry?.view ?? null;
+  /** The panel of the account on screen. */
+  const panelId = entry?.panel ?? null;
   const serials = entry?.serials;
   // The reader's own panel while another one is over it: one from the address, or a view they pressed or asked the chat for. Nothing is saved until they choose.
   const kept = entry?.kept ?? null;
   const modified = loaded && entry ? isModified(entry, loaded.rules) : false;
 
-  /** A change of the reader's own panel is still waiting for its turn to be saved. */
-  const unsaved = useRef(false);
-  useEffect(() => {
-    if (!entry) return;
-    if (entry.kept) {
-      // Set aside before its last change was saved: the storage has to hold the panel as it was left.
-      if (unsaved.current) save(entry.kept);
-      unsaved.current = false;
-      return;
-    }
-    unsaved.current = true;
-    const timer = window.setTimeout(() => {
-      save(entry);
-      unsaved.current = false;
-    }, 300);
-    return () => window.clearTimeout(timer);
-  }, [entry]);
-
   // ── The address ──────────────────────────────────────────────────────────
 
-  /** Writes the view to the address and takes a shared panel out of it. Next copies its own keys into the entry when the state is null. */
+  /** Writes the view, or the panel of the account, to the address and takes a shared panel out of it. Next copies its own keys into the entry when the state is null. */
   const writeAddress = useCallback(
-    (to: PresetId | null, how: "push" | "replace") => {
+    (to: PresetId | null, how: "push" | "replace", panel: string | null = null) => {
       const { pathname, search, hash } = window.location;
-      const url = `${pathname}${viewSearch(search, to, locale)}${hasSharedPanel(hash) ? "" : hash}`;
+      const url = `${pathname}${viewSearch(search, to, locale, panel)}${hasSharedPanel(hash) ? "" : hash}`;
       if (how === "push") window.history.pushState(null, "", url);
       else window.history.replaceState(null, "", url);
     },
@@ -222,17 +203,31 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
   // The address follows the panel, whatever changed the view: a link of the row, the chat, undo. Each change is a step
   // the browser can go back from. Going back changes the address first, and then there is nothing to write.
   const addressed = useRef(false);
-  const undecided = kept?.over === "panel";
+  const shown = useRef<{ view: PresetId | null; panelId: string | null }>({ view: null, panelId: null });
+  // The panel the address names did not open. It stays there while the page says so, and a reload tries again.
+  const missing = panelId == null && saved.notOpened?.id != null;
+  const undecided = kept?.over === "panel" || missing;
   useEffect(() => {
     if (!loaded) return;
     if (!addressed.current) {
       addressed.current = true;
       // A shared panel the reader has not decided on stays in the address, so a reload shows it again.
-      if (!undecided) writeAddress(view, "replace");
+      if (!undecided) writeAddress(view, "replace", panelId);
+      shown.current = { view, panelId };
       return;
     }
-    if (readView(window.location.search) !== view) writeAddress(view, "push");
-  }, [loaded, view, undecided, writeAddress]);
+    const same = shown.current.view === view && shown.current.panelId === panelId;
+    shown.current = { view, panelId };
+    if (same && missing) return;
+    const { search } = window.location;
+    if (readView(search) !== view || readSaved(search) !== panelId) writeAddress(view, "push", panelId);
+  }, [loaded, view, panelId, undecided, missing, writeAddress]);
+
+  /** The reader closed the notice of a panel that did not open: the address is of what is on screen again. */
+  function letGo() {
+    saved.closeNotOpened();
+    if (missing) writeAddress(view, "replace", panelId);
+  }
 
   const openView = useCallback(
     (to: PresetId | null) => {
@@ -241,18 +236,26 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
     [loaded],
   );
 
+  const popped = useRef(() => {});
   useEffect(() => {
-    const onPop = () => {
+    popped.current = () => {
+      const { search, hash } = window.location;
+      const id = SAVING ? readSaved(search) : null;
       // A shared panel opens the way it does on arrival, with the reader's own one kept.
-      if (hasSharedPanel(window.location.hash)) window.location.reload();
-      else openView(readView(window.location.search));
+      if (hasSharedPanel(hash)) window.location.reload();
+      else if (id) void openSaved(id);
+      else openView(readView(search));
     };
+  });
+  useEffect(() => {
+    const onPop = () => popped.current();
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
-  }, [openView]);
+  }, []);
 
+  /** A panel of the account goes back to what is saved, and anything else to its view as published. */
   function resetView() {
-    if (loaded) send({ type: "view", view: view ?? "overview", clean: true, rules: loaded.rules });
+    if (loaded) send(panelId ? { type: "revert", rules: loaded.rules } : { type: "view", view: view ?? "overview", clean: true, rules: loaded.rules });
   }
 
   function keepThisPanel() {
@@ -437,7 +440,7 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
     function onKey(event: KeyboardEvent) {
       if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "z") return;
       const target = event.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable || target.closest("dialog"))) return;
       event.preventDefault();
       send({ type: event.shiftKey ? "redo" : "undo" });
     }
@@ -547,20 +550,21 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
   const shell = ECONOMY_SHELL;
   const tool = `inline-flex h-8 items-center gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--panel)] px-2.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--panel-strong)] disabled:opacity-40 ${FOCUS_RING}`;
   const instead = kept ? shownInstead(kept, view) : null;
-  const resetLabel =view ? s.viewResetNamed(t.presets[view]) : t.reset;
+  const resetLabel = saved.panel ? saved.t.revert : view ? s.viewResetNamed(t.presets[view]) : t.reset;
 
   return (
     <div className="w-full pb-16">
       {/* One line: the title and what the data is as of, and the panel's own tools on the right. */}
       <div className={`${shell} flex flex-wrap items-center justify-between gap-x-6 gap-y-2 py-3 md:flex-nowrap`}>
         <div className="flex w-full min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5 md:w-auto md:flex-1">
-          <h1 className="font-serif text-xl leading-tight text-[var(--ink)] sm:text-2xl">{t.title}</h1>
+          <h1 className="font-serif text-xl leading-tight text-[var(--ink)] [overflow-wrap:anywhere] sm:text-2xl">{saved.panel?.title ?? t.title}</h1>
           <p className="text-[11px] tabular-nums text-[var(--muted)]">
             {t.snapshot(
               formatDay(dayNumber(loaded.today), locale),
               loaded.index.list().filter((item) => loaded.index.has(item.id)).length,
               new Intl.NumberFormat(locale === "es" ? "es-AR" : "en-US").format(loaded.points),
             )}
+            {SAVING ? <SavedMark saved={saved} /> : null}
           </p>
         </div>
         {/* On a phone the tools take their own line and wrap inside it; from md they sit beside the title, whole. */}
@@ -581,9 +585,10 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
               {copied === "ok" ? t.shared : copied === "failed" ? t.shareFailed : copied === "tooLong" ? t.shareTooLong : t.share}
             </span>
           </button>
-          <button type="button" className={tool} onClick={resetView} disabled={view != null && !modified} title={resetLabel} aria-label={resetLabel}>
+          <button type="button" className={tool} onClick={resetView} disabled={saved.panel ? !saved.unsaved : view != null && !modified} title={resetLabel} aria-label={resetLabel}>
             <RotateCcw className="h-3.5 w-3.5" />
           </button>
+          {SAVING ? <SaveTools saved={saved} /> : null}
           {!dockOpen ? (
             <button
               ref={dockButton}
@@ -631,6 +636,7 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
               </button>
             </div>
           ) : null}
+          {SAVING ? <SavedStrips saved={saved} onClose={letGo} onBack={(id) => (history?.panels[id] ? send({ type: "panel", id, rules: loaded.rules }) : void openSaved(id))} /> : null}
 
           {present.widgets.length === 0 ? (
             <div className="grid min-h-56 place-items-center rounded-md border border-dashed border-[var(--border-strong)] px-6 py-12 text-center text-sm text-[var(--muted-strong)]">
@@ -704,6 +710,12 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
       ) : null}
 
       {builder ? <Builder context={context} initial={builder.widget} onClose={() => setBuilder(null)} /> : null}
+      {SAVING ? (
+        <>
+          <SavedDialogs saved={saved} locale={locale} today={loaded.today} name={view ? t.presets[view] : null} />
+          <SavedNotice saved={saved} />
+        </>
+      ) : null}
     </div>
   );
 }

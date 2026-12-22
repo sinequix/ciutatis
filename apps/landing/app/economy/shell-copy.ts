@@ -10,8 +10,8 @@ const es = {
   viewReset: "Volver a la vista",
   viewResetNamed: (view: string) => `Volver a la vista ${view} como se publica`,
   viewOver: (view: string) =>
-    `Estás viendo la vista ${view}. Tu panel guardado sigue como estaba. Lo que cambies acá no se guarda hasta que elijas.`,
-  otherOver: "Este no es tu panel guardado, que sigue como estaba. Lo que cambies acá no se guarda hasta que elijas.",
+    `Estás viendo la vista ${view}. Tu borrador sigue como estaba. Lo que cambies acá no lo reemplaza hasta que elijas.`,
+  otherOver: "Este no es tu borrador, que sigue como estaba. Lo que cambies acá no lo reemplaza hasta que elijas.",
   viewKeep: "Quedarme con esta vista",
   // Chat list
   messages: "Mensajes",
@@ -42,8 +42,8 @@ const en: ShellCopy = {
   viewReset: "Back to the view",
   viewResetNamed: (view) => `Back to the ${view} view as published`,
   viewOver: (view) =>
-    `You are viewing the ${view} view. Your saved panel is unchanged. Edits here are not saved until you choose.`,
-  otherOver: "This is not your saved panel, which is unchanged. Edits here are not saved until you choose.",
+    `You are viewing the ${view} view. Your draft is unchanged. Edits here do not replace it until you choose.`,
+  otherOver: "This is not your draft, which is unchanged. Edits here do not replace it until you choose.",
   viewKeep: "Keep this view",
   messages: "Messages",
   newReply: "New reply",
