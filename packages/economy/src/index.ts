@@ -262,6 +262,20 @@ export {
   type AuctionResultsDataset,
 } from "./auction-results.js";
 export { BOND_TERMS, BOND_YIELD_SERIES, BOND_YIELD_SOURCE_ID, bondYield, cashFlows, settlementDay, type BondTerms, type CashFlow } from "./bonds.js";
+export {
+  MAX_PANEL_NOTE,
+  MAX_PANEL_STATE_BYTES,
+  MAX_PANEL_TITLE,
+  MAX_SAVED_PANELS,
+  NOTHING_DROPPED,
+  canonicalJson,
+  checkDashboard,
+  endsAtLatest,
+  followLatest,
+  lostSomething,
+  restrictedSeriesIn,
+} from "./saved.js";
+export type { DroppedParts } from "./saved.js";
 export { DEFINITION_GROUPS, MAX_GUIDE_CHARS, MAX_OBSERVATIONS, MAX_SERIES_IDS, RATE_LIMIT, RATE_WINDOW_MS } from "./types.js";
 export { EconomyInputError, addDays, isSeriesId, parseGroup, parseIsoDate, parseLimit, parseOptionalDate, parseSeriesIds, tokensMatch } from "./validate.js";
 export {
