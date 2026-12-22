@@ -264,8 +264,11 @@ export function useSavedPanels({
     turn.current += 1;
     setOpening(null);
     setNotice(null);
+    // Whoever comes is asked about the draft on their own account, in the effect below, if they were not yet.
+    setQuestion(false);
+    lastRemoved.current = null;
     const theirs = now.present.panel != null;
-    for (const id of Object.keys(now.panels)) send({ type: "forget", id, rules: ready.rules });
+    send({ type: "newPerson", rules: ready.rules });
     if (theirs) say(t.otherAccount);
     return theirs;
   }

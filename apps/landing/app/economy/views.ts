@@ -210,6 +210,8 @@ export type PanelHistoryAction =
   | { type: "newer"; id: string; updatedAt: string }
   /** The panel was deleted. Its steps go, so an undo cannot bring it back as a draft. */
   | { type: "forget"; id: string; rules: PanelRules }
+  /** Somebody else is signed in now: no step has, or names, a panel of the one before. The draft is of the browser, and stays. */
+  | { type: "newPerson"; rules: PanelRules }
   /** The page is on something else, and the panel that was open the last time is offered beside it. */
   | { type: "beside"; left: LeftPanel }
   /** The reader closed the notice about the panel they left. Its edits stay stored. */
@@ -496,6 +498,11 @@ function stepped(history: PanelHistory | null, action: PanelHistoryAction): Pane
     return panel ? { ...history, panels: { ...history.panels, [action.id]: { ...panel, newer: action.updatedAt } } } : history;
   }
   if (action.type === "forget") return forgotten(history, action.id, action.rules);
+  if (action.type === "newPerson") {
+    const without = Object.keys(history.panels).reduce((now, id) => forgotten(now, id, action.rules), history);
+    // A panel that was only offered, and never opened in this visit, is in no list: its notice goes as well.
+    return stepped(without, { type: "leave" });
+  }
   if (action.type === "beside") {
     if (history.present.panel != null || history.present.left) return history;
     return everyStep(history, (entry) => (entry.panel == null && !entry.left ? { ...entry, left: action.left } : entry));

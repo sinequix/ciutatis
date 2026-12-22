@@ -571,6 +571,22 @@ test("edits left behind by somebody who signed out are kept for them, and not sh
   assert.deepEqual(unsavedIn(beto, ANA), [{ id: "p1", title: "Panel p1" }]);
 });
 
+test("when another person signs in, no step names a panel of the one before, opened in this visit or not", () => {
+  const behind = reload(run(openSaved(reader(), "p1"), drop("w1"), { type: "draft" }));
+  assert.deepEqual([behind.history.present.left?.title, Object.keys(behind.history.panels)], ["Panel p1", []]);
+  const open = run(openSaved(run(behind, tab("debt")), "p2"), drop("w1"));
+  for (const world of [behind, run(behind, tab("debt"), tab("fx"), undo), open, run(open, tab("fx"), undo)]) {
+    const after = panelHistoryReducer(world.history, { type: "newPerson", rules });
+    assert.ok(after);
+    assert.doesNotMatch(JSON.stringify(after), /"p1"|"p2"|Panel p/);
+    assert.deepEqual(after.draft, world.history.draft);
+    // Nor does what the browser keeps for them. What it keeps for the one before is as it was.
+    const shelf = shelfAfter(world.shelf, "beto", after, "two", TODAY) ?? world.shelf;
+    assert.equal(readShelf(shelf, "beto").open, null);
+    assert.deepEqual(readShelf(shelf, ANA), readShelf(world.shelf, ANA));
+  }
+});
+
 test("edits behind a draft the reader chose are offered after a reload, and the draft is still what opens", () => {
   const chose = run(openSaved(reader(), "p1"), drop("w1"), { type: "draft" });
   const again = reload(reload(chose));
