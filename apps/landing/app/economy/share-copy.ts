@@ -126,6 +126,8 @@ const es = {
   maybeDone: "No llegó la respuesta, y puede haber quedado publicado. Podés apretar Publicar otra vez: si no cambiás nada, no se publica dos veces. Si vas a cambiar algo, fijate antes en Mis publicaciones.",
   /** A text of the panel itself, which the dialog does not have a box for. */
   addressInPanel: "Un título o una nota del panel lleva una dirección web, y lo publicado no puede llevarlas. Sacala, guardá el panel y probá de nuevo.",
+  nameInText: "Ese texto parece firmado por un organismo o por Ciutatis. Para nombrar la fuente, escribí “según el INDEC” y no “por el INDEC”.",
+  nameInPanel: "Un título, una etiqueta o una nota del panel parece firmado por un organismo o por Ciutatis. Para nombrar la fuente, escribí “según el INDEC” y no “por el INDEC”. Cambialo, guardá el panel y probá de nuevo.",
 };
 
 export type ShareCopy = typeof es;
@@ -240,6 +242,8 @@ const en: ShareCopy = {
   },
   maybeDone: "No answer came, and it may have been published. You can press Publish again: if you change nothing, it is not published twice. If you are going to change something, check My publications first.",
   addressInPanel: "A title or a note of the panel has a web address, and what is published cannot have them. Remove it, save the panel and try again.",
+  nameInText: "That text reads as signed by a public body or by Ciutatis. To name the source, write “according to INDEC” and not “by INDEC”.",
+  nameInPanel: "A title, a label or a note of the panel reads as signed by a public body or by Ciutatis. To name the source, write “according to INDEC” and not “by INDEC”. Change it, save the panel and try again.",
 };
 
 export const SHARE_COPY: Record<Locale, ShareCopy> = { es, en };

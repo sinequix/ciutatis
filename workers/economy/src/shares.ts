@@ -321,8 +321,10 @@ export async function publishShare(env: SharesEnv, c: Context<PersonVars>, panel
   const userId = c.get("userId");
   const body = await readBody(c.req.raw, MAX_BODY_BYTES);
   const title = readLine(body.title, "title", MAX_SHARE_TITLE, true);
-  if (signsAsReserved(title)) throw new Refusal(400, "reserved-name", "the title speaks as a reserved name", { field: "title" });
   const note = readLine(body.note, "note", MAX_SHARE_NOTE);
+  for (const [field, text] of Object.entries({ title, note })) {
+    if (signsAsReserved(text)) throw new Refusal(400, "reserved-name", `the ${field} speaks as a reserved name`, { field });
+  }
   const locale = readLocale(body.locale);
   const now = Date.now();
   const expiresAt = readExpiry(body.expiresInDays, now);
@@ -363,7 +365,10 @@ export async function publishShare(env: SharesEnv, c: Context<PersonVars>, panel
   if (plan.leftOut.some((item) => !accepted.has(item.id))) {
     throw new Refusal(409, "left-out", "some widgets cannot be published", { leftOut: plan.leftOut });
   }
-  if (writtenIn(plan.state).some(hasAddress)) throw new Refusal(400, "address", "a text of the panel has a web address", { field: "panel" });
+  // The same two rules as the title and the note have. `planShare` gives the texts clean.
+  const written = writtenIn(plan.state);
+  if (written.some(hasAddress)) throw new Refusal(400, "address", "a text of the panel has a web address", { field: "panel" });
+  if (written.some(signsAsReserved)) throw new Refusal(400, "reserved-name", "a text of the panel speaks as a reserved name", { field: "panel" });
 
   // Not named after the id: a file is never written over another one.
   const key = `${folderOf(userId)}${crypto.randomUUID()}.json`;

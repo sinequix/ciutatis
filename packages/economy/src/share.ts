@@ -21,7 +21,7 @@ import {
   definitionsFor,
   isUnofficialSeries,
 } from "./catalog.js";
-import { SERIES, seriesRefIds, type DashboardState, type SeriesRef, type WidgetKind, type WidgetSpec } from "./dashboard.js";
+import { SERIES, seriesRefIds, type ChartLayer, type DashboardState, type SeriesRef, type WidgetKind, type WidgetSpec } from "./dashboard.js";
 import { simulationSeriesIds } from "./derive.js";
 import { flowSeriesIds } from "./flows.js";
 import { withoutSeries } from "./pack.js";
@@ -136,7 +136,7 @@ export interface LeftOut {
 }
 
 export interface SharePlan {
-  /** The panel without the widgets that stay out. The others keep their ids. */
+  /** The panel without the widgets that stay out, and with its texts clean. The others keep their ids. */
   state: DashboardState;
   leftOut: LeftOut[];
   seriesIds: string[];
@@ -179,7 +179,7 @@ export function planShare(state: DashboardState, sourceOf: (id: string) => strin
   });
   const sourceIds = [...new Set([...seriesIds].map(sourceFor))].sort();
   return {
-    state: { ...state, widgets },
+    state: { ...state, widgets: mapTexts(widgets, cleanLine) },
     leftOut,
     seriesIds: [...seriesIds].sort(),
     sourceIds,
@@ -242,17 +242,62 @@ export const cleanLine = (value: string): string =>
   value
     .normalize("NFC")
     .replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ")
-    .replace(/\p{Cf}/gu, "")
+    // Also the letters and spaces that are drawn as nothing: the Hangul fillers, the blank of Braille, halves of a character.
+    .replace(/[\p{Cf}\p{Cs}\p{Co}\p{Default_Ignorable_Code_Point}\u2800]/gu, "")
     .replace(/\s+/g, " ")
     .trim();
 
-/** Compared without accents, case, or letters that only look different. */
-const plain = (value: string): string => cleanLine(value.normalize("NFKD").replace(/\p{M}/gu, "")).toLowerCase();
+/**
+ * Letters that are drawn like one of ours: the common ones of Cyrillic and Greek, the small capitals, and the Latin ones that
+ * have no accent to take off. It is a filter and not a proof. Other alphabets, "rn" for "m" and other digits are not here.
+ */
+const LOOKS_LIKE = new Map(
+  Object.entries({
+    a: "АаΑαᴀɑ",
+    b: "ВвЬьΒβʙ",
+    c: "Ссςᴄ",
+    d: "Ԁԁᴅđð",
+    e: "ЕеΕεᴇ",
+    h: "НнΗ",
+    i: "ІіΙιıɪ",
+    j: "Јј",
+    k: "КкΚκᴋ",
+    l: "Ӏӏʟł",
+    m: "МмΜᴍ",
+    n: "ИиΝηɴ",
+    o: "ОоΟοᴏø",
+    p: "РрΡρᴘ",
+    r: "Яяʀ",
+    s: "Ѕѕꜱ",
+    t: "ТтΤτᴛ",
+    u: "υᴜ",
+    v: "ν",
+    x: "ХхΧχ",
+    y: "УуΥʏ",
+    z: "Ζᴢ",
+  }).flatMap(([letter, others]) => [...others].map((other) => [other, letter] as const)),
+);
 
-const RESERVED = RESERVED_NAMES.join("|");
-const HAS_RESERVED = new RegExp(`(?:^|[^\\p{L}\\p{N}])(?:${RESERVED})(?:[^\\p{L}\\p{N}]|$)`, "u");
+/** Compared without accents, case, or letters that only look different. */
+const plain = (value: string): string => cleanLine([...value.normalize("NFKD").replace(/\p{M}/gu, "")].map((letter) => LOOKS_LIKE.get(letter) ?? LOOKS_LIKE.get(letter.toLowerCase()) ?? letter).join("")).toLowerCase();
+/** For the names: a zero is an o, and a one and an l are an i. */
+const folded = (value: string): string => plain(value).replaceAll("0", "o").replace(/[1l]/g, "i");
+
+const LETTER = "[\\p{L}\\p{N}]";
+const GAP = "[^\\p{L}\\p{N}]";
+/** Words of Spanish and English that start as INDEC does: indecente, indecible, indeciso, indeclinable, indecoroso. */
+const NOT_INDEC = "(?!enc[ei]|ent|i[bs]|iar|iin|oro)";
+/** The name whole, also inside a longer word: "BCRAoficial". */
+const WHOLE = RESERVED_NAMES.map((name) => folded(name).split(" ").join(`${GAP}*`) + (name === "indec" ? NOT_INDEC : "")).join("|");
+/** The name with something between its letters, "B.C.R.A.". Then it has to start and end where words do: "Martín de Cabo" has the five letters of INDEC in a row. */
+const SPACED = `(?<!${LETTER})(?:${RESERVED_NAMES.map((name) => [...folded(name).replaceAll(" ", "")].join(`${GAP}*`)).join("|")})(?!${LETTER})`;
+const NAME = `(?:${LETTER}*(?:${WHOLE})${LETTER}*|${SPACED})`;
+const HAS_RESERVED = new RegExp(`${WHOLE}|${SPACED}`, "u");
+const ARTICLE = `(?:(?:${["el", "la", "the"].map(folded).join("|")})${GAP}+)?`;
+/** "Gasto por ministerio" is a way to divide it. "Por el ministerio" and "por Ministerio de" say who. */
+const DIVIDED = `(?!(?:ministerios?|ministry|ministries)(?!${LETTER})(?!${GAP}+(?:de|dei|of)(?!${LETTER})))`;
 /** The name alone, the name before a colon or a dash, or "por" and the name. "Reservas del BCRA" is about it, and is fine. */
-const SIGNS_AS = new RegExp(`^(?:(?:el|la|the) )?(?:${RESERVED})(?: ?[:|·•–—-]|$)|(?:^|[^\\p{L}\\p{N}])(?:por|by) (?:(?:el|la|the) )?(?:${RESERVED})(?:[^\\p{L}\\p{N}]|$)`, "u");
+const SIGNS_AS = new RegExp(`^${GAP}*${ARTICLE}${NAME}(?: ?[:|·•–—-]|${GAP}*$)|(?<!${LETTER})(?:por|by)${GAP}+${DIVIDED}${ARTICLE}${NAME}`, "u");
 
 /** Endings of an address that are not also a word somebody could write after a full stop. */
 const ENDINGS =
@@ -263,30 +308,49 @@ const ADDRESS = new RegExp(`[a-z][a-z0-9+.-]*://|(?:^|[^\\p{L}\\p{N}])www\\.|[\\
 export const hasAddress = (value: string): boolean => ADDRESS.test(plain(value));
 
 /** True when a name, a role or an organisation uses a name that is not theirs to use. */
-export const usesReservedName = (value: string): boolean => HAS_RESERVED.test(plain(value));
+export const usesReservedName = (value: string): boolean => HAS_RESERVED.test(folded(value));
 
-/** True when a title speaks as one of the reserved names. */
-export const signsAsReserved = (value: string): boolean => SIGNS_AS.test(plain(value));
+/** True when a title, a note or a text of the panel speaks as one of the reserved names. */
+export const signsAsReserved = (value: string): boolean => SIGNS_AS.test(folded(value));
 
 /** A handle has no spaces, so the name can be anywhere in it. */
 export const reservedHandle = (value: string): boolean => {
-  const joined = value.replaceAll("_", "");
-  return RESERVED_NAMES.some((name) => joined.includes(name.replaceAll(" ", "")));
+  const joined = folded(value).replaceAll("_", "");
+  return RESERVED_NAMES.some((name) => joined.includes(folded(name).replaceAll(" ", "")));
 };
 
-/** What the author wrote inside the panel: titles of widgets, labels of series and notes on the charts. */
+/**
+ * The widgets with every text their author wrote changed by `change`: titles, labels of series and notes on the charts. What
+ * is left empty goes. This is the only place that knows where those texts are.
+ */
+function mapTexts(widgets: readonly WidgetSpec[], change: (text: string) => string): WidgetSpec[] {
+  const without = <T extends object>(item: T, key: string, text: string | undefined): T => {
+    if (text === undefined) return item;
+    const next = change(text);
+    const { [key]: _old, ...rest } = item as Record<string, unknown>;
+    return (next ? { ...rest, [key]: next } : rest) as T;
+  };
+  const inRef = (ref: SeriesRef): SeriesRef => ("label" in ref ? without(ref, "label", ref.label) : ref);
+  return widgets.map((widget) => {
+    const layers = widget.layers?.flatMap((layer): ChartLayer[] => {
+      if (layer.type === "note") {
+        const text = change(layer.text);
+        return text ? [{ ...layer, text }] : [];
+      }
+      const named = "label" in layer ? without(layer, "label", layer.label) : layer;
+      if (named.type === "line") return [{ ...named, ref: inRef(named.ref) }];
+      return [named.type === "band" ? { ...named, lower: inRef(named.lower), upper: inRef(named.upper) } : named];
+    });
+    return { ...without(widget, "title", widget.title), series: widget.series.map(inRef), ...(layers ? { layers } : {}) };
+  });
+}
+
+/** What the author wrote inside the panel. */
 export function writtenIn(state: DashboardState): string[] {
   const texts: string[] = [];
-  const label = (ref: SeriesRef) => {
-    if ("label" in ref && ref.label) texts.push(ref.label);
-  };
-  for (const widget of state.widgets) {
-    if (widget.title) texts.push(widget.title);
-    drawn(widget).forEach(label);
-    for (const layer of widget.layers ?? []) {
-      if (layer.type === "note") texts.push(layer.text);
-      else if (layer.label) texts.push(layer.label);
-    }
-  }
+  mapTexts(state.widgets, (text) => {
+    if (text) texts.push(text);
+    return text;
+  });
   return texts;
 }

@@ -249,7 +249,11 @@ function ShareForm({
     if (failure === "profile" || field === "displayName" || field === "handle" || field === "role" || field === "organization") setSigning(true);
     // Nobody knows if a request without an answer was done.
     const lost = publishing && (failure === "timeout" || failure === "offline");
-    setProblem({ text: lost ? t.maybeDone : field === "panel" ? t.addressInPanel : t.failures[failure], field: failure === "profile" ? "displayName" : field });
+    const named = failure === "reserved-name";
+    const inPanel = named ? t.nameInPanel : t.addressInPanel;
+    // The name of a person cannot have it at all. A title and a note can speak of it.
+    const inText = named && (field === "title" || field === "note") ? t.nameInText : t.failures[failure];
+    setProblem({ text: lost ? t.maybeDone : field === "panel" ? inPanel : inText, field: failure === "profile" ? "displayName" : field });
   }
 
   async function submit(event: FormEvent) {
