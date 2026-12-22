@@ -184,7 +184,7 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
   const present = entry?.state ?? null;
   const view = entry?.view ?? null;
   const serials = entry?.serials;
-  // The reader's own panel while another one is over it: one from the address, or a view they pressed. Nothing is saved until they choose.
+  // The reader's own panel while another one is over it: one from the address, or a view they pressed or asked the chat for. Nothing is saved until they choose.
   const kept = entry?.kept ?? null;
   const modified = loaded && entry ? isModified(entry, loaded.rules) : false;
 
