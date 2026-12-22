@@ -182,6 +182,8 @@ export function profileRoutes(env: SharesEnv): Hono<PersonVars> {
 
 interface ShareRow {
   id: string;
+  /** For the statements about the row. It is in no answer. */
+  user_id: string;
   panel_id: string | null;
   title: string;
   note: string;
@@ -199,7 +201,7 @@ interface ShareRow {
 }
 
 const COLUMNS =
-  "id, panel_id, title, note, state_json, locale, vintage, data_key, source_ids_json, has_unofficial, moderation, report_salt, created_at, expires_at, revoked_at";
+  "id, user_id, panel_id, title, note, state_json, locale, vintage, data_key, source_ids_json, has_unofficial, moderation, report_salt, created_at, expires_at, revoked_at";
 
 type Status = "live" | "retired" | "expired" | "hidden";
 
@@ -227,11 +229,11 @@ const summary = (row: ShareRow, now: string) => ({
  * Deletes the numbers of a link that is over. The link is closed already when this runs, so a file
  * that cannot be deleted now is not served either: `data_key` stays, and the next reading tries again.
  */
-async function dropFile(env: SharesEnv, row: Pick<ShareRow, "id" | "data_key">): Promise<void> {
+async function dropFile(env: SharesEnv, row: Pick<ShareRow, "id" | "user_id" | "data_key">): Promise<void> {
   if (!row.data_key || !env.SHARES) return;
   try {
     await env.SHARES.delete(row.data_key);
-    await env.DB.prepare("UPDATE economy_shares SET data_key = NULL WHERE id = ?1").bind(row.id).run();
+    await env.DB.prepare("UPDATE economy_shares SET data_key = NULL WHERE user_id = ?1 AND id = ?2").bind(row.user_id, row.id).run();
   } catch (error) {
     console.error("[economy] the numbers of a link were not deleted", error instanceof Error ? error.message : error);
   }
