@@ -282,22 +282,31 @@ export function useSavedPanels({
 
   /**
    * The person who signed in. When the panels of this tab are another person's, they go off the screen: their edits stay
-   * stored for whoever made them. True when the panel on screen was one of those.
+   * stored for whoever made them. When the browser cannot store them, these are the only ones there are: the page stays as it
+   * is, of whoever made them, until it can or until the one who is here chooses to `discard` them. True when what was on
+   * screen was another person's, so nothing that was asked for goes on with it.
    */
-  function adopt(user: AccountUser): boolean {
+  function adopt(user: AccountUser, discard = false): boolean {
     const { history: now, loaded: ready, owner: before } = page.current;
-    believed.current = user.id;
     // A question about who is here that is still on its way was asked before this.
     looks.current += 1;
+    const others = now && ready && before && before !== user.id ? now : null;
+    const lost = others != null && !persist() && Object.values(others.panels).some(isUnsaved);
+    if (lost && !discard) {
+      close();
+      setWho(null);
+      fail(t.otherNotStored, { label: t.discardOthers, run: () => void adopt(user, true) });
+      return true;
+    }
+    believed.current = user.id;
     setOwner(user.id);
     setWho(user);
     setNotOpened(null);
     setArrived(true);
-    if (!now || !ready || !before || before === user.id) return false;
-    persist();
-    const theirs = now.present.panel != null;
+    if (!others || !ready) return false;
+    const theirs = others.present.panel != null;
     putAway(ready.rules);
-    if (theirs) say(t.otherAccount);
+    if (theirs && !lost) say(t.otherAccount);
     return theirs;
   }
 
