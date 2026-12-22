@@ -749,6 +749,26 @@ describe("a report", () => {
     assert.equal((await visit(share.id)).status, 403);
   });
 
+  it("of somebody who had reported it before a review is there for the next one, and does not hide it again", async () => {
+    const { share } = await published();
+    const sinceReview = async () =>
+      (await env.DB.prepare("SELECT r.reason FROM economy_shares s JOIN economy_share_reports r ON r.share_id = s.id AND r.created_at > COALESCE(s.reviewed_at, '')").all<{ reason: string }>()).results.map((row) => row.reason);
+    for (const last of [21, 22, 23]) await report(share.id, `198.51.100.${last}`);
+    assert.equal((await visit(share.id)).status, 403);
+    await env.DB.prepare("UPDATE economy_shares SET moderation = 'visible', reviewed_at = ?2 WHERE id = ?1").bind(share.id, new Date(now).toISOString()).run();
+    assert.deepEqual(await sinceReview(), []);
+    now += 1000;
+    for (const last of [21, 22, 23]) await report(share.id, `198.51.100.${last}`, "offensive");
+    assert.deepEqual(await sinceReview(), ["offensive", "offensive", "offensive"]);
+    assert.equal(await count("economy_share_reports"), 3);
+    // The photo is the one that was reviewed, so their opinion is not a new reason to hide it. Three others are.
+    assert.equal((await visit(share.id)).status, 200);
+    for (const last of [24, 25]) await report(share.id, `198.51.100.${last}`);
+    assert.equal((await visit(share.id)).status, 200);
+    await report(share.id, "198.51.100.26");
+    assert.equal((await visit(share.id)).status, 403);
+  });
+
   it("has a reason of the list, and comes from a page of the site", async () => {
     const { share } = await published();
     assert.deepEqual(refusal(await report(share.id, undefined, "because")), [400, "report-reason"]);

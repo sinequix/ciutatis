@@ -50,6 +50,7 @@ CREATE TABLE `economy_share_reports` (
   `share_id` text NOT NULL REFERENCES `economy_shares`(`id`) ON DELETE cascade,
   `reporter_key` text NOT NULL,
   `reason` text NOT NULL,
+  `counts` integer DEFAULT 1 NOT NULL,
   `created_at` text NOT NULL,
   PRIMARY KEY(`share_id`, `reporter_key`)
 );

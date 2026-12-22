@@ -94,6 +94,14 @@ export async function reporterKey(address: string, salt: string): Promise<string
   return hex(new Uint8Array(digest).slice(0, 3));
 }
 
+/**
+ * THE rule of who counts toward hiding a link: today, every connection. A report that does not count is kept for whoever
+ * reviews. DESIGN.md 6.5 says what changes for only the people with a verified email to count.
+ */
+async function reporterOf(address: string | undefined, salt: string): Promise<{ key: string; counts: boolean }> {
+  return { key: await reporterKey(address?.trim() || "no address", salt), counts: true };
+}
+
 // ── Texts ──────────────────────────────────────────────────────────────────
 
 function readLine(value: unknown, reason: string, max: number, required = false): string {
@@ -535,16 +543,18 @@ export function shareRoutes(env: SharesEnv, admit: (address: string | undefined)
     const reason = REPORT_REASONS.find((item) => item === body.reason);
     if (!reason) throw new Refusal(400, "report-reason", `reason must be ${REPORT_REASONS.join(", ")}`);
     const row = await open(c.req.param("id"));
+    const { key, counts } = await reporterOf(address, row.report_salt);
     await env.DB.batch([
-      env.DB.prepare("INSERT OR IGNORE INTO economy_share_reports (share_id, reporter_key, reason, created_at) VALUES (?1, ?2, ?3, ?4)").bind(
-        row.id,
-        await reporterKey(address?.trim() || "no address", row.report_salt),
-        reason,
-        isoNow(),
-      ),
+      // One for each reporter. After a review, the same one again is there for whoever reviews and does not count: what was looked
+      // at has not changed, so the same people cannot hide it once more.
+      env.DB.prepare(
+        `INSERT INTO economy_share_reports (share_id, reporter_key, reason, created_at, counts) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT (share_id, reporter_key) DO UPDATE SET reason = excluded.reason, created_at = excluded.created_at, counts = 0
+         WHERE economy_share_reports.created_at <= (SELECT reviewed_at FROM economy_shares WHERE id = ?1)`,
+      ).bind(row.id, key, reason, isoNow(), counts ? 1 : 0),
       env.DB.prepare(
         `UPDATE economy_shares SET moderation = 'hidden'
-         WHERE id = ?1 AND (SELECT COUNT(*) FROM economy_share_reports WHERE share_id = ?1 AND created_at > COALESCE(reviewed_at, '')) >= ${REPORTS_TO_HIDE}`,
+         WHERE id = ?1 AND (SELECT COUNT(*) FROM economy_share_reports WHERE share_id = ?1 AND counts = 1 AND created_at > COALESCE(reviewed_at, '')) >= ${REPORTS_TO_HIDE}`,
       ).bind(row.id),
     ]);
     return c.json({ reported: true });

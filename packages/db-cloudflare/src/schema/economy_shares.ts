@@ -74,6 +74,8 @@ export const economyShareReports = sqliteTable(
     shareId: text("share_id").notNull().references(() => economyShares.id, { onDelete: "cascade" }),
     reporterKey: text("reporter_key").notNull(),
     reason: text("reason").notNull(),
+    /** Whether it counts toward hiding the link. One that does not is only for whoever reviews. */
+    counts: integer("counts", { mode: "boolean" }).notNull().default(true),
     createdAt: text("created_at").notNull().$defaultFn(() => new Date().toISOString()),
   },
   (table) => ({
