@@ -8,10 +8,11 @@ import {
   type DashboardState,
   type DroppedParts,
 } from "@ciutatis/economy";
-import { Hono, type Context } from "hono";
+import type { Hono } from "hono";
 
+import { Refusal, newRoutes, readBody, signedIn, writesFromHere, type PersonVars } from "./http.js";
 import { isRestrictedId, publishedIds } from "./published.js";
-import { whoIs, type AccountsService } from "./session.js";
+import { publishShare, type SharesEnv } from "./shares.js";
 
 /**
  * The panels a person saves in their account: `/api/economy/me/panels`.
@@ -20,35 +21,11 @@ import { whoIs, type AccountsService } from "./session.js";
  * exist (404). Every write checks the panel again with the package's own validation and
  * answers what it took out. An answer never holds an email, a user id or anything of the
  * session.
- *
- * `error` is a short text in English, as in the rest of this worker. `reason` is what the
- * page reads to say it in the reader's language.
  */
-export interface PanelsEnv {
-  DB: D1Database;
-  RAW?: R2Bucket;
-  /** The worker that serves the site's accounts. Without it nobody can be recognised, and every route here answers 503. */
-  ACCOUNTS?: AccountsService;
-  /** Other origins whose pages may write, separated by commas. Unset in production: only the site's own origin writes. */
-  ECONOMY_PANEL_ORIGINS?: string;
-}
+export type PanelsEnv = SharesEnv;
 
 /** The state plus the title, the note and their escapes. More than that is not read. */
 const MAX_BODY_BYTES = MAX_PANEL_STATE_BYTES + 16 * 1024;
-
-type Vars = { Variables: { userId: string } };
-type PanelContext = Context<Vars>;
-
-class Refusal extends Error {
-  constructor(
-    readonly status: 400 | 403 | 404 | 409 | 413 | 415 | 503,
-    readonly reason: string,
-    message: string,
-    readonly extra: Record<string, unknown> = {},
-  ) {
-    super(message);
-  }
-}
 
 interface PanelRow {
   id: string;
@@ -84,37 +61,6 @@ function readStored(row: PanelRow): { state: DashboardState; dropped: DroppedPar
   const checked = checkDashboard(JSON.parse(row.state_json), (id) => !isRestrictedId(id));
   if (!checked) throw new Error("a stored panel does not read as one");
   return checked;
-}
-
-async function readBody(request: Request): Promise<Record<string, unknown>> {
-  const tooLarge = () => new Refusal(413, "too-large", "too large");
-  if (Number(request.headers.get("content-length") ?? "0") > MAX_BODY_BYTES) throw tooLarge();
-  // The length is what the sender says. The bytes are counted as they come, and the reading stops at the limit.
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  const reader = request.body?.getReader();
-  for (let part = await reader?.read(); part && !part.done; part = await reader!.read()) {
-    size += part.value.byteLength;
-    if (size > MAX_BODY_BYTES) {
-      await reader!.cancel();
-      throw tooLarge();
-    }
-    chunks.push(part.value);
-  }
-  const bytes = new Uint8Array(size);
-  let at = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, at);
-    at += chunk.byteLength;
-  }
-  let body: unknown;
-  try {
-    body = JSON.parse(new TextDecoder().decode(bytes));
-  } catch {
-    throw new Refusal(400, "invalid", "invalid JSON");
-  }
-  if (!body || typeof body !== "object" || Array.isArray(body)) throw new Refusal(400, "invalid", "the body must be an object");
-  return body as Record<string, unknown>;
 }
 
 function readTitle(value: unknown): string {
@@ -174,35 +120,12 @@ function nextVersion(before?: string): string {
 const notFound = () => new Refusal(404, "not-found", "not found");
 const full = () => new Refusal(403, "panel-limit", "panel limit", { limit: MAX_SAVED_PANELS });
 
-export function panelRoutes(env: PanelsEnv): Hono<Vars> {
-  const app = new Hono<Vars>();
+export function panelRoutes(env: PanelsEnv): Hono<PersonVars> {
+  const app = newRoutes("saved panels");
+  app.use("*", writesFromHere(env), signedIn(env));
 
-  const allowedOrigins = (c: PanelContext): Set<string> =>
-    new Set([new URL(c.req.url).origin, ...(env.ECONOMY_PANEL_ORIGINS ?? "").split(",").map((item) => item.trim())].filter(Boolean));
-
-  app.onError((error, c) => {
-    // Set here too: an error answers without going back through the handlers.
-    c.header("cache-control", "no-store");
-    if (error instanceof Refusal) return c.json({ error: error.message, reason: error.reason, ...error.extra }, error.status);
-    console.error("[economy] saved panels", error instanceof Error ? error.message : error);
-    return c.json({ error: "internal error" }, 500);
-  });
-
-  app.use("*", async (c, next) => {
-    // A write comes from a page of this site and says it is JSON. A form of another site can do neither.
-    if (c.req.method !== "GET" && c.req.method !== "HEAD") {
-      const origin = c.req.header("origin");
-      if (!origin || !allowedOrigins(c).has(origin)) throw new Refusal(403, "origin", "origin not allowed");
-      const type = (c.req.header("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
-      if (type !== "application/json") throw new Refusal(415, "content-type", "content type must be application/json");
-    }
-    const who = await whoIs(env.ACCOUNTS, c.req.raw);
-    c.header("cache-control", "no-store");
-    if (who.kind === "unknown") throw new Refusal(503, "session-unavailable", "session lookup unavailable");
-    if (who.kind === "nobody") return c.json({ error: "sign in required", reason: "signed-out" }, 401);
-    c.set("userId", who.userId);
-    await next();
-  });
+  // Publishes the panel as it is saved, with a link anybody can open (shares.ts).
+  app.post("/:id/shares", (c) => publishShare(env, c, c.req.param("id")));
 
   app.get("/", async (c) => {
     const { results } = await env.DB.prepare(
@@ -215,7 +138,7 @@ export function panelRoutes(env: PanelsEnv): Hono<Vars> {
   });
 
   app.post("/", async (c) => {
-    const body = await readBody(c.req.raw);
+    const body = await readBody(c.req.raw, MAX_BODY_BYTES);
     const title = readTitle(body.title);
     const note = readNote(body.note);
     const follow = readFollow(body.followLatest ?? false);
@@ -245,7 +168,7 @@ export function panelRoutes(env: PanelsEnv): Hono<Vars> {
 
   // Any of the parts may be missing: a new name alone is a rename. `updatedAt` never is. It says which version was edited.
   app.put("/:id", async (c) => {
-    const body = await readBody(c.req.raw);
+    const body = await readBody(c.req.raw, MAX_BODY_BYTES);
     const base = body.updatedAt;
     if (typeof base !== "string" || base.length === 0) throw new Refusal(400, "invalid", "updatedAt is required");
     const title = body.title === undefined ? null : readTitle(body.title);

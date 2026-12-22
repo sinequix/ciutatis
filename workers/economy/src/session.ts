@@ -11,7 +11,8 @@ export interface AccountsService {
   fetch(request: Request): Promise<Response>;
 }
 
-export type Who = { kind: "person"; userId: string } | { kind: "nobody" } | { kind: "unknown" };
+/** `emailVerified` is false unless the other worker says true in so many words. */
+export type Who = { kind: "person"; userId: string; emailVerified: boolean } |{ kind: "nobody" } | { kind: "unknown" };
 
 export const SESSION_PATH = "/api/public/auth/session";
 export const SESSION_TIMEOUT_MS = 3000;
@@ -44,6 +45,6 @@ export async function whoIs(accounts: AccountsService | undefined, request: Requ
 /** `null` is how the other worker says "nobody". Anything else that is not a user with an id is an answer nobody can read. */
 function readUser(user: unknown): Who {
   if (user === null) return { kind: "nobody" };
-  const id = user && typeof user === "object" ? (user as { id?: unknown }).id : undefined;
-  return typeof id === "string" && id.length > 0 ? { kind: "person", userId: id } : { kind: "unknown" };
+  const { id, emailVerified } = (user && typeof user === "object" ? user : {}) as { id?: unknown; emailVerified?: unknown };
+  return typeof id === "string" && id.length > 0 ? { kind: "person", userId: id, emailVerified: emailVerified === true } : { kind: "unknown" };
 }

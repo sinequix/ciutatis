@@ -144,7 +144,7 @@ export interface SharePlan {
 const UNDATED: ReadonlySet<WidgetKind> = new Set(["auctions", "maturities"]);
 
 /** Series the data file does not describe: the ones calculated when it is read, and the private ones, which must not be in it. What this says of them wins over any file. */
-const UNFILED =new Map([...BOND_YIELD_SERIES, ...RESTRICTED_SERIES].map((series) => [series.id, series.sourceId]));
+const UNFILED = new Map([...BOND_YIELD_SERIES, ...RESTRICTED_SERIES].map((series) => [series.id, series.sourceId]));
 
 /**
  * What of a panel can be published. A widget that needs a series that cannot go is left out

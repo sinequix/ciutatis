@@ -1,0 +1,103 @@
+import { Hono, type MiddlewareHandler } from "hono";
+
+import { whoIs, type AccountsService } from "./session.js";
+
+/**
+ * What the routes that store something of a person have in common: how they refuse, how they
+ * read a body, which pages may write, and who is asking.
+ *
+ * `error` is a short text in English, as in the rest of this worker. `reason` is what the page
+ * reads to say it in the reader's language.
+ */
+export interface PersonEnv {
+  /** The worker that serves the site's accounts. Without it nobody can be recognised, and these routes answer 503. */
+  ACCOUNTS?: AccountsService;
+  /** Other origins whose pages may write, separated by commas. Unset in production: only the site's own origin writes. */
+  ECONOMY_PANEL_ORIGINS?: string;
+}
+
+export type PersonVars = { Variables: { userId: string; emailVerified: boolean } };
+
+export class Refusal extends Error {
+  constructor(
+    readonly status: 400 | 403 | 404 | 409 | 410 | 413 | 415 | 429 | 503,
+    readonly reason: string,
+    message: string,
+    readonly extra: Record<string, unknown> = {},
+  ) {
+    super(message);
+  }
+}
+
+/** Routes that answer a refusal with its reason and are never cached. `what` names them in the log. */
+export function newRoutes(what: string): Hono<PersonVars> {
+  const app = new Hono<PersonVars>();
+  app.onError((error, c) => {
+    // Set here too: an error answers without going back through the handlers.
+    c.header("cache-control", "no-store");
+    if (error instanceof Refusal) return c.json({ error: error.message, reason: error.reason, ...error.extra }, error.status);
+    console.error(`[economy] ${what}`, error instanceof Error ? error.message : error);
+    return c.json({ error: "internal error" }, 500);
+  });
+  app.use("*", async (c, next) => {
+    c.header("cache-control", "no-store");
+    await next();
+  });
+  return app;
+}
+
+/** A write comes from a page of this site and says it is JSON. A form of another site can do neither. */
+export function writesFromHere(env: PersonEnv): MiddlewareHandler<PersonVars> {
+  return async (c, next) => {
+    if (c.req.method !== "GET" && c.req.method !== "HEAD") {
+      const origin = c.req.header("origin");
+      const allowed = new Set([new URL(c.req.url).origin, ...(env.ECONOMY_PANEL_ORIGINS ?? "").split(",").map((item) => item.trim())].filter(Boolean));
+      if (!origin || !allowed.has(origin)) throw new Refusal(403, "origin", "origin not allowed");
+      const type = (c.req.header("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
+      if (type !== "application/json") throw new Refusal(415, "content-type", "content type must be application/json");
+    }
+    await next();
+  };
+}
+
+export function signedIn(env: PersonEnv): MiddlewareHandler<PersonVars> {
+  return async (c, next) => {
+    const who = await whoIs(env.ACCOUNTS, c.req.raw);
+    if (who.kind === "unknown") throw new Refusal(503, "session-unavailable", "session lookup unavailable");
+    if (who.kind === "nobody") return c.json({ error: "sign in required", reason: "signed-out" }, 401);
+    c.set("userId", who.userId);
+    c.set("emailVerified", who.emailVerified);
+    await next();
+  };
+}
+
+export async function readBody(request: Request, maxBytes: number): Promise<Record<string, unknown>> {
+  const tooLarge = () => new Refusal(413, "too-large", "too large");
+  if (Number(request.headers.get("content-length") ?? "0") > maxBytes) throw tooLarge();
+  // The length is what the sender says. The bytes are counted as they come, and the reading stops at the limit.
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = request.body?.getReader();
+  for (let part = await reader?.read(); part && !part.done; part = await reader!.read()) {
+    size += part.value.byteLength;
+    if (size > maxBytes) {
+      await reader!.cancel();
+      throw tooLarge();
+    }
+    chunks.push(part.value);
+  }
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, at);
+    at += chunk.byteLength;
+  }
+  let body: unknown;
+  try {
+    body = JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    throw new Refusal(400, "invalid", "invalid JSON");
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new Refusal(400, "invalid", "the body must be an object");
+  return body as Record<string, unknown>;
+}

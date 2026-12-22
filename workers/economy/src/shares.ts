@@ -1,0 +1,472 @@
+import {
+  MAX_DISPLAY_NAME,
+  MAX_LIVE_SHARES,
+  MAX_ORGANIZATION,
+  MAX_ROLE,
+  MAX_SHARES_PER_DAY,
+  MAX_SHARE_NOTE,
+  MAX_SHARE_TITLE,
+  REPORTS_TO_HIDE,
+  REPORT_REASONS,
+  SHARE_EXPIRY_DAYS,
+  assertPacked,
+  checkDashboard,
+  cleanLine,
+  followLatest,
+  freezeSeries,
+  hasAddress,
+  isHandle,
+  isShareId,
+  isShareable,
+  planShare,
+  reservedHandle,
+  signsAsReserved,
+  usesReservedName,
+  writtenIn,
+  type PackedSnapshot,
+} from "@ciutatis/economy";
+import type { Context, Hono } from "hono";
+
+import { PANEL_KEY } from "./decide.js";
+import { Refusal, newRoutes, readBody, signedIn, writesFromHere, type PersonEnv, type PersonVars } from "./http.js";
+
+/**
+ * Panels a person publishes with a link. A link is a photo: the panel and its numbers are copied
+ * the day it is published, and nothing that changes later changes it, but for the name its author
+ * goes by.
+ *
+ * What is published is the panel as the account has it, never one that comes in the request. What
+ * can go is decided by `planShare`, and the person has to name every widget that stays out before
+ * anything is written. An answer to a visitor holds no email, no user id and no other panel.
+ */
+export interface SharesEnv extends PersonEnv {
+  DB: D1Database;
+  RAW?: R2Bucket;
+  /** The numbers of what is published. Private: only this worker reads it. Without it, publishing and opening a link answer 503. */
+  SHARES?: R2Bucket;
+}
+
+/** A title, a note, a name and the ids of the widgets that stay out. */
+const MAX_BODY_BYTES = 16 * 1024;
+const DAY_MS = 86_400_000;
+const isoNow = (): string => new Date(Date.now()).toISOString();
+/** The ones a person sees in their list. The live ones come first, and there are never more of them. */
+const LISTED = 200;
+
+const ID_LETTERS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+const ID_LENGTH = 10;
+
+/** 10 letters of 62, all equally likely: a byte past the last multiple of 62 is thrown away. */
+export function newShareId(): string {
+  let id = "";
+  while (id.length < ID_LENGTH) {
+    for (const byte of crypto.getRandomValues(new Uint8Array(ID_LENGTH * 2))) {
+      if (byte < 248 && id.length < ID_LENGTH) id += ID_LETTERS[byte % 62];
+    }
+  }
+  return id;
+}
+
+const hex = (bytes: Uint8Array): string => [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+
+/** The connection behind an address. One home has 2^64 addresses of IPv6, and all of them are the same reporter. */
+export function networkOf(address: string): string {
+  if (!address.includes(":")) return address;
+  // An IPv4 address written as one of IPv6.
+  if (address.includes(".")) return address.slice(address.lastIndexOf(":") + 1);
+  const [head = "", tail] = address.toLowerCase().split("::");
+  const left = head.split(":").filter(Boolean);
+  const right = (tail ?? "").split(":").filter(Boolean);
+  const groups = tail === undefined ? left : [...left, ...Array<string>(Math.max(0, 8 - left.length - right.length)).fill("0"), ...right];
+  return groups
+    .slice(0, 4)
+    .map((group) => group.replace(/^0+(?=.)/, ""))
+    .join(":");
+}
+
+/**
+ * Tells two reporters of one link apart, and says little else. The salt is of the link, so the same
+ * person has another key in another one. Only 24 bits are kept: about 256 addresses of IPv4 give each
+ * key, so whoever reads the table cannot say which one it was.
+ */
+export async function reporterKey(address: string, salt: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${salt}:${networkOf(address)}`));
+  return hex(new Uint8Array(digest).slice(0, 3));
+}
+
+// ── Texts ──────────────────────────────────────────────────────────────────
+
+function readLine(value: unknown, reason: string, max: number, required = false): string {
+  if (value !== undefined && value !== null && typeof value !== "string") throw new Refusal(400, reason, `${reason} must be text`);
+  const text = cleanLine(value ?? "");
+  if (required && text.length === 0) throw new Refusal(400, reason, `${reason} is required`);
+  if (text.length > max) throw new Refusal(400, reason, `${reason} is longer than ${max} characters`);
+  if (hasAddress(text)) throw new Refusal(400, "address", `${reason} has a web address`, { field: reason });
+  return text;
+}
+
+function readName(value: unknown, field: string, max: number, required = false): string {
+  const text = readLine(value, field, max, required);
+  if (usesReservedName(text)) throw new Refusal(400, "reserved-name", `${field} uses a reserved name`, { field });
+  return text;
+}
+
+const readLocale = (value: unknown): "es" | "en" => {
+  if (value === undefined || value === "es") return "es";
+  if (value === "en") return "en";
+  throw new Refusal(400, "invalid", "locale must be es or en");
+};
+
+function readExpiry(value: unknown, now: number): string | null {
+  if (value === undefined || value === null) return null;
+  const days = SHARE_EXPIRY_DAYS.find((item) => item === value);
+  if (!days) throw new Refusal(400, "expiry", `expiresInDays must be ${SHARE_EXPIRY_DAYS.join(", ")} or null`);
+  return new Date(now + days * DAY_MS).toISOString();
+}
+
+// ── The profile ────────────────────────────────────────────────────────────
+
+interface ProfileRow {
+  display_name: string;
+  handle: string | null;
+  role: string;
+  organization: string;
+}
+
+const PROFILE = "display_name, handle, role, organization";
+const profileOf = (row: ProfileRow) => ({ displayName: row.display_name, handle: row.handle, role: row.role, organization: row.organization });
+
+const unverified = () => new Refusal(403, "email-unverified", "the email of the account is not verified");
+
+/** `/api/economy/me/profile`: the name a person publishes under. It is asked for, and never taken from the account. */
+export function profileRoutes(env: SharesEnv): Hono<PersonVars> {
+  const app = newRoutes("profile");
+  app.use("*", writesFromHere(env), signedIn(env));
+
+  const find = (userId: string) => env.DB.prepare(`SELECT ${PROFILE} FROM economy_profiles WHERE user_id = ?1`).bind(userId).first<ProfileRow>();
+
+  app.get("/", async (c) => {
+    const row = await find(c.get("userId"));
+    // The page needs both to know what to ask for before a first publication.
+    return c.json({ profile: row ? profileOf(row) : null, emailVerified: c.get("emailVerified") });
+  });
+
+  app.put("/", async (c) => {
+    // A public name is a part of publishing, and a handle is a place others cannot take.
+    if (!c.get("emailVerified")) throw unverified();
+    const body = await readBody(c.req.raw, MAX_BODY_BYTES);
+    const name = readName(body.displayName, "displayName", MAX_DISPLAY_NAME, true);
+    const role = readName(body.role, "role", MAX_ROLE);
+    const organization = readName(body.organization, "organization", MAX_ORGANIZATION);
+    const handle = typeof body.handle === "string" ? body.handle.trim().replace(/^@/, "").toLowerCase() : "";
+    if (handle && !isHandle(handle)) throw new Refusal(400, "handle", "handle must have 3 to 30 letters without accents, digits or underscores");
+    if (handle && reservedHandle(handle)) throw new Refusal(400, "reserved-name", "handle uses a reserved name", { field: "handle" });
+    const row = await env.DB.prepare(
+      `INSERT INTO economy_profiles (user_id, display_name, handle, role, organization, locale, created_at, updated_at)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7
+       WHERE NOT EXISTS (SELECT 1 FROM economy_profiles WHERE handle = ?3 AND user_id <> ?1)
+       ON CONFLICT (user_id) DO UPDATE SET display_name = excluded.display_name, handle = excluded.handle, role = excluded.role,
+         organization = excluded.organization, locale = excluded.locale, updated_at = excluded.updated_at
+       RETURNING ${PROFILE}`,
+    )
+      .bind(c.get("userId"), name, handle || null, role, organization, readLocale(body.locale), isoNow())
+      .first<ProfileRow>();
+    if (!row) throw new Refusal(409, "handle-taken", "somebody else has this handle");
+    return c.json({ profile: profileOf(row) });
+  });
+
+  return app;
+}
+
+// ── The links of a person ──────────────────────────────────────────────────
+
+interface ShareRow {
+  id: string;
+  panel_id: string | null;
+  title: string;
+  note: string;
+  state_json: string;
+  locale: string;
+  vintage: string;
+  data_key: string | null;
+  source_ids_json: string;
+  has_unofficial: number;
+  moderation: string;
+  report_salt: string;
+  created_at: string;
+  expires_at: string | null;
+  revoked_at: string | null;
+}
+
+const COLUMNS =
+  "id, panel_id, title, note, state_json, locale, vintage, data_key, source_ids_json, has_unofficial, moderation, report_salt, created_at, expires_at, revoked_at";
+
+type Status = "live" | "retired" | "expired" | "hidden";
+
+/** `now` and the dates are ISO texts of the same length, so they compare as they are. */
+function statusOf(row: Pick<ShareRow, "revoked_at" | "expires_at" | "moderation" | "source_ids_json">, now: string): Status {
+  if (row.revoked_at) return "retired";
+  if (row.expires_at && row.expires_at <= now) return "expired";
+  // The terms of a source can change after the photo was taken. What it can no longer show is no longer published.
+  if (!(JSON.parse(row.source_ids_json) as string[]).every((sourceId) => isShareable({ sourceId }))) return "retired";
+  return row.moderation === "hidden" ? "hidden" : "live";
+}
+
+const summary = (row: ShareRow, now: string) => ({
+  id: row.id,
+  panelId: row.panel_id,
+  title: row.title,
+  locale: row.locale,
+  vintage: row.vintage,
+  status: statusOf(row, now),
+  createdAt: row.created_at,
+  expiresAt: row.expires_at,
+});
+
+/**
+ * Deletes the numbers of a link that is over. The link is closed already when this runs, so a file
+ * that cannot be deleted now is not served either: `data_key` stays, and the next reading tries again.
+ */
+async function dropFile(env: SharesEnv, row: Pick<ShareRow, "id" | "data_key">): Promise<void> {
+  if (!row.data_key || !env.SHARES) return;
+  try {
+    await env.SHARES.delete(row.data_key);
+    await env.DB.prepare("UPDATE economy_shares SET data_key = NULL WHERE id = ?1").bind(row.id).run();
+  } catch (error) {
+    console.error("[economy] the numbers of a link were not deleted", error instanceof Error ? error.message : error);
+  }
+}
+
+const isOver = (row: ShareRow, now: string): boolean => row.revoked_at != null || (row.expires_at != null && row.expires_at <= now);
+
+const LIVE_COUNT = "(SELECT COUNT(*) FROM economy_shares WHERE user_id = ?1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?2))";
+const DAY_COUNT = "(SELECT COUNT(*) FROM economy_shares WHERE user_id = ?1 AND created_at > ?3)";
+
+/** Throws when the person has no place left. */
+async function checkLimits(env: SharesEnv, userId: string, now: number): Promise<void> {
+  const counts = await env.DB.prepare(`SELECT ${LIVE_COUNT} AS live, ${DAY_COUNT} AS day`)
+    .bind(userId, new Date(now).toISOString(), new Date(now - DAY_MS).toISOString())
+    .first<{ live: number; day: number }>();
+  if ((counts?.live ?? 0) >= MAX_LIVE_SHARES) throw new Refusal(403, "share-limit", "share limit", { limit: MAX_LIVE_SHARES });
+  if ((counts?.day ?? 0) >= MAX_SHARES_PER_DAY) throw new Refusal(403, "share-day-limit", "daily share limit", { limit: MAX_SHARES_PER_DAY });
+}
+
+const sharingUnavailable = () => new Refusal(503, "sharing-unavailable", "sharing is not available");
+const notFound = () => new Refusal(404, "not-found", "not found");
+
+/** The public data of today. Never the private file, also on a worker whose switch for it is on. */
+async function publicSnapshot(raw: R2Bucket | undefined): Promise<PackedSnapshot> {
+  try {
+    const packed: unknown = await (await raw?.get(PANEL_KEY))?.json();
+    assertPacked(packed);
+    return packed;
+  } catch (error) {
+    console.error("[economy] the public data was not read", error instanceof Error ? error.message : error);
+    throw new Refusal(503, "unavailable", "published series unavailable");
+  }
+}
+
+/** `POST /api/economy/me/panels/:id/shares`. The routes of the saved panels already know who is asking. */
+export async function publishShare(env: SharesEnv, c: Context<PersonVars>, panelId: string): Promise<Response> {
+  const { SHARES } = env;
+  if (!SHARES) throw sharingUnavailable();
+  if (!c.get("emailVerified")) throw unverified();
+  const userId = c.get("userId");
+  const body = await readBody(c.req.raw, MAX_BODY_BYTES);
+  const title = readLine(body.title, "title", MAX_SHARE_TITLE, true);
+  if (signsAsReserved(title)) throw new Refusal(400, "reserved-name", "the title speaks as a reserved name", { field: "title" });
+  const note = readLine(body.note, "note", MAX_SHARE_NOTE);
+  const locale = readLocale(body.locale);
+  const now = Date.now();
+  const expiresAt = readExpiry(body.expiresInDays, now);
+  if (typeof body.updatedAt !== "string") throw new Refusal(400, "invalid", "updatedAt is required");
+  const accepted = new Set(Array.isArray(body.accepts) ? body.accepts : []);
+
+  const panel = await env.DB.prepare("SELECT state_json, follow_latest, updated_at FROM economy_panels WHERE user_id = ?1 AND id = ?2 AND deleted_at IS NULL")
+    .bind(userId, panelId)
+    .first<{ state_json: string; follow_latest: number; updated_at: string }>();
+  if (!panel) throw notFound();
+  // What goes out is what the person was looking at when they pressed the button.
+  if (panel.updated_at !== body.updatedAt) throw new Refusal(409, "conflict", "the panel changed since it was opened", { updatedAt: panel.updated_at });
+  const profile = await env.DB.prepare("SELECT 1 AS one FROM economy_profiles WHERE user_id = ?1").bind(userId).first();
+  if (!profile) throw new Refusal(400, "profile", "a public name is required");
+  await checkLimits(env, userId, now);
+
+  const packed = await publicSnapshot(env.RAW);
+  // Without a list of series: `planShare` has to see the ones that cannot go, to say so.
+  const stored = checkDashboard(JSON.parse(panel.state_json))?.state;
+  if (!stored) throw new Error("a stored panel does not read as one");
+  const sources = new Map(packed.series.map((series) => [series.id, series.sourceId]));
+  const plan = planShare(followLatest(stored, Boolean(panel.follow_latest), packed.vintage), (id) => sources.get(id));
+  if (plan.state.widgets.length === 0) throw new Refusal(400, "nothing-to-share", "none of the widgets can be published", { leftOut: plan.leftOut });
+  if (plan.leftOut.some((item) => !accepted.has(item.id))) {
+    throw new Refusal(409, "left-out", "some widgets cannot be published", { leftOut: plan.leftOut });
+  }
+  if (writtenIn(plan.state).some(hasAddress)) throw new Refusal(400, "address", "a text of the panel has a web address", { field: "panel" });
+
+  const id = newShareId();
+  const key = `shares/${id}.json`;
+  // The file goes first: a link that exists always has its numbers.
+  await SHARES.put(key, JSON.stringify(freezeSeries(packed, new Set(plan.seriesIds))), { httpMetadata: { contentType: "application/json; charset=utf-8" } });
+  let row: ShareRow | null = null;
+  try {
+    // The counts and the write are one statement, so two tabs cannot both take the last place.
+    row = await env.DB.prepare(
+      `INSERT INTO economy_shares (user_id, created_at, id, panel_id, title, note, state_json, locale, vintage, data_key, source_ids_json, has_unofficial, report_salt, expires_at)
+       SELECT ?1, ?2, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15
+       WHERE ${LIVE_COUNT} < ${MAX_LIVE_SHARES} AND ${DAY_COUNT} < ${MAX_SHARES_PER_DAY}
+       RETURNING ${COLUMNS}`,
+    )
+      .bind(
+        userId,
+        new Date(now).toISOString(),
+        new Date(now - DAY_MS).toISOString(),
+        id,
+        panelId,
+        title,
+        note,
+        JSON.stringify(plan.state),
+        locale,
+        packed.vintage,
+        key,
+        JSON.stringify(plan.sourceIds),
+        plan.hasUnofficial ? 1 : 0,
+        hex(crypto.getRandomValues(new Uint8Array(16))),
+        expiresAt,
+      )
+      .first<ShareRow>();
+  } finally {
+    // Also when the write failed: numbers without a link are of nobody.
+    if (!row) await SHARES.delete(key).catch((error: unknown) => console.error("[economy] numbers without a link were not deleted", error));
+  }
+  if (!row) {
+    await checkLimits(env, userId, now);
+    throw new Error("a link was not written");
+  }
+  return c.json({ share: summary(row, new Date(now).toISOString()), leftOut: plan.leftOut }, 201);
+}
+
+/** `/api/economy/me/shares`: what a person published, and what they can still do with it. */
+export function ownShareRoutes(env: SharesEnv): Hono<PersonVars> {
+  const app = newRoutes("own shares");
+  app.use("*", writesFromHere(env), signedIn(env));
+
+  app.get("/", async (c) => {
+    const now = isoNow();
+    const { results } = await env.DB.prepare(
+      `SELECT ${COLUMNS} FROM economy_shares WHERE user_id = ?1
+       ORDER BY (revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?2)) DESC, created_at DESC, id LIMIT ${LISTED}`,
+    )
+      .bind(c.get("userId"), now)
+      .all<ShareRow>();
+    await Promise.all(results.filter((row) => isOver(row, now)).map((row) => dropFile(env, row)));
+    return c.json({ shares: results.map((row) => summary(row, now)), live: results.filter((row) => !isOver(row, now)).length, limit: MAX_LIVE_SHARES });
+  });
+
+  const find = (userId: string, id: string) =>
+    env.DB.prepare(`SELECT ${COLUMNS} FROM economy_shares WHERE user_id = ?1 AND id = ?2`).bind(userId, id).first<ShareRow>();
+
+  // `{ retire: true }`, or `{ expiresInDays }`, counted from today. A link that is over does not come back.
+  app.patch("/:id", async (c) => {
+    const body = await readBody(c.req.raw, MAX_BODY_BYTES);
+    const now = Date.now();
+    const iso = new Date(now).toISOString();
+    const bound = [c.get("userId"), c.req.param("id")] as const;
+    if (body.retire === true) {
+      const row = await env.DB.prepare(`UPDATE economy_shares SET revoked_at = COALESCE(revoked_at, ?3) WHERE user_id = ?1 AND id = ?2 RETURNING ${COLUMNS}`)
+        .bind(...bound, iso)
+        .first<ShareRow>();
+      if (!row) throw notFound();
+      await dropFile(env, row);
+      return c.json({ share: summary(row, iso) });
+    }
+    if (!("expiresInDays" in body)) throw new Refusal(400, "invalid", "nothing to change");
+    const row = await env.DB.prepare(
+      `UPDATE economy_shares SET expires_at = ?3
+       WHERE user_id = ?1 AND id = ?2 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?4) RETURNING ${COLUMNS}`,
+    )
+      .bind(...bound, readExpiry(body.expiresInDays, now), iso)
+      .first<ShareRow>();
+    if (row) return c.json({ share: summary(row, iso) });
+    throw (await find(...bound)) ? new Refusal(410, "gone", "the link is over") : notFound();
+  });
+
+  return app;
+}
+
+// ── What anybody reads ─────────────────────────────────────────────────────
+
+/** `/api/economy/shares`. `admit` is the limit of reports of one connection, which app.ts keeps with the other ones. */
+export function shareRoutes(env: SharesEnv, admit: (address: string | undefined) => boolean): Hono<PersonVars> {
+  const app = newRoutes("shares");
+  app.use("*", writesFromHere(env));
+
+  /** The link, when it can be read. Whoever asks is told why it cannot, and nothing else about it. */
+  async function open(id: string): Promise<ShareRow> {
+    if (!isShareId(id)) throw notFound();
+    const row = await env.DB.prepare(`SELECT ${COLUMNS} FROM economy_shares WHERE id = ?1`).bind(id).first<ShareRow>();
+    if (!row) throw notFound();
+    const now = isoNow();
+    const status = statusOf(row, now);
+    if (isOver(row, now)) await dropFile(env, row);
+    if (status === "retired" || status === "expired") throw new Refusal(410, status, "no longer published");
+    if (status === "hidden") throw new Refusal(403, "hidden", "under review");
+    return row;
+  }
+
+  app.get("/:id", async (c) => {
+    const row = await open(c.req.param("id"));
+    if (!env.SHARES) throw sharingUnavailable();
+    const author = await env.DB.prepare(`SELECT ${PROFILE} FROM economy_profiles WHERE user_id = (SELECT user_id FROM economy_shares WHERE id = ?1)`)
+      .bind(row.id)
+      .first<ProfileRow>();
+    return c.json({
+      share: {
+        id: row.id,
+        title: row.title,
+        note: row.note,
+        author: author ? profileOf(author) : null,
+        state: JSON.parse(row.state_json) as unknown,
+        locale: row.locale,
+        vintage: row.vintage,
+        sourceIds: JSON.parse(row.source_ids_json) as string[],
+        hasUnofficial: Boolean(row.has_unofficial),
+        publishedAt: row.created_at,
+        expiresAt: row.expires_at,
+      },
+    });
+  });
+
+  app.get("/:id/data", async (c) => {
+    const row = await open(c.req.param("id"));
+    const object = row.data_key ? await env.SHARES?.get(row.data_key) : null;
+    if (!object) throw sharingUnavailable();
+    // Not cached: a link that is retired stops answering at once.
+    return new Response(object.body, { headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+  });
+
+  // The answer is the same for a first report, a repeated one and the one that hides the link.
+  app.post("/:id/report", async (c) => {
+    const address = c.req.header("cf-connecting-ip");
+    if (!admit(address)) throw new Refusal(429, "rate-limit", "rate limit");
+    const body = await readBody(c.req.raw, MAX_BODY_BYTES);
+    const reason = REPORT_REASONS.find((item) => item === body.reason);
+    if (!reason) throw new Refusal(400, "report-reason", `reason must be ${REPORT_REASONS.join(", ")}`);
+    const row = await open(c.req.param("id"));
+    await env.DB.batch([
+      env.DB.prepare("INSERT OR IGNORE INTO economy_share_reports (share_id, reporter_key, reason, created_at) VALUES (?1, ?2, ?3, ?4)").bind(
+        row.id,
+        await reporterKey(address?.trim() || "no address", row.report_salt),
+        reason,
+        isoNow(),
+      ),
+      env.DB.prepare(
+        `UPDATE economy_shares SET moderation = 'hidden'
+         WHERE id = ?1 AND (SELECT COUNT(*) FROM economy_share_reports WHERE share_id = ?1 AND created_at > COALESCE(reviewed_at, '')) >= ${REPORTS_TO_HIDE}`,
+      ).bind(row.id),
+    ]);
+    return c.json({ reported: true });
+  });
+
+  return app;
+}

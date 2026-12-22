@@ -73,6 +73,14 @@ binding = "RAW"
 bucket_name = "ciutatis-economy-raw"
 remote = true
 
+# The numbers of the panels people publish with a link (src/shares.ts), one file each.
+# Private, like the other one: only this worker reads it, and retiring a link deletes its
+# file. The bucket has to exist before this file is deployed. Without `remote`, so a local
+# `wrangler dev` publishes to a copy on its own machine.
+[[r2_buckets]]
+binding = "SHARES"
+bucket_name = "ciutatis-economy-shares"
+
 # The consumer drops messages while ingest is off.
 [[queues.producers]]
 binding = "INGEST_QUEUE"

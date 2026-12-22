@@ -24,9 +24,10 @@ import { meterModel, spendFromBudget, type BudgetNamespace } from "./budget.js";
 import { DecisionUnavailable, PANEL_KEY, decide, shape, type DecisionModel } from "./decide.js";
 import { guideResponse } from "./guide-http.js";
 import { panelRoutes, type PanelsEnv } from "./panels.js";
+import { networkOf, ownShareRoutes, profileRoutes, shareRoutes } from "./shares.js";
 import { writeFormula } from "./written.js";
 
-/** `ACCOUNTS` and `ECONOMY_PANEL_ORIGINS`, for the panels people save, are described in panels.ts. */
+/** `ACCOUNTS`, `ECONOMY_PANEL_ORIGINS` and `SHARES`, for the panels people save and publish, are described in http.ts and shares.ts. */
 export interface EconomyEnv extends PanelsEnv {
   DB: D1Database;
   /** Every download and the snapshots built from them. Private: it has no public address. */
@@ -62,6 +63,9 @@ const hitsByKey = new Map<string, number[]>();
 const decideHitsByKey = new Map<string, number[]>();
 const shapeHitsByKey = new Map<string, number[]>();
 const formulaHitsByKey = new Map<string, number[]>();
+const reportHitsByKey = new Map<string, number[]>();
+/** Reports of one connection in ten minutes. */
+const REPORT_LIMIT = 5;
 const MAX_RATE_KEYS = 1024;
 /** The key of every request that says no address, or one that is not one. All of them share it. */
 const MISSING_ADDRESS = "missing-ip";
@@ -266,6 +270,10 @@ export function createEconomyApp(store: EconomyStore, env: EconomyEnv): Hono {
 
   // The panels a person saved in their account. Only their owner reaches them.
   app.route("/api/economy/me/panels", panelRoutes(env));
+  // What they published, the name they publish under, and what anybody with a link reads.
+  app.route("/api/economy/me/shares", ownShareRoutes(env));
+  app.route("/api/economy/me/profile", profileRoutes(env));
+  app.route("/api/economy/shares", shareRoutes(env, (address) => admitAddress(networkOf(clientAddress(address)), reportHitsByKey, REPORT_LIMIT)));
 
   // The snapshot the panel draws, read from the bucket.
   // A second file in the bucket also holds the series whose terms keep them private (BYMA's indices). It is served only
