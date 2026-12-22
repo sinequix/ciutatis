@@ -512,7 +512,8 @@ Rutas agregadas el 2026-12-19:
 Qué responden las tres cuando no contestan (desde el 2026-12-21): 404 si están apagadas, 413 si el pedido declara más de 16 KB, 400 si no es un mensaje, 429 si se pasó un límite y 503 si el modelo falla. El 429 agrega `reason`: `"rate-limit"` es el límite de esa dirección y `"daily-cap"` el tope del día para todo el worker. `error` conserva los textos de antes, `"rate limit"` y `"daily limit"`.
 `GET /api/economy/panel`. El snapshot empaquetado que está en el bucket (`snapshots/panel.json`), con `cache-control: public, max-age=300`. Es el mismo archivo que el sitio ya publica dentro de la página.
 `GET` y `PUT /api/economy/store/<clave>`. Lee y escribe un objeto del bucket. Responde 404, como cualquier ruta que no existe, sin el token de ingesta y sin `ECONOMY_INGEST_ENABLED="true"`. La clave tiene que empezar con `raw/` o `snapshots/`, sin `..`, y el cuerpo no puede pasar de 64 MB. Es la puerta por la que el script de backfill guarda los crudos. No lista el bucket.
-`/api/economy/me/panels` y lo que cuelga de ahí (agregadas el 2026-12-22, sin desplegar). Los paneles que una persona guarda en su cuenta. Son las únicas rutas del worker que piden sesión (sección 6.4).
+`/api/economy/me/panels` y lo que cuelga de ahí (agregadas el 2026-12-22, sin desplegar). Los paneles que una persona guarda en su cuenta (sección 6.4). Todo lo que está bajo `/api/economy/me` pide sesión, y nada más en el worker la pide.
+`/api/economy/me/profile`, `/api/economy/me/shares` y `/api/economy/shares/:id` (agregadas el 2026-12-22, sin desplegar). Los paneles publicados con un enlace (sección 6.5). Las últimas son públicas.
 
 ### 5.2 Seguridad
 
@@ -530,6 +531,7 @@ Qué responden las tres cuando no contestan (desde el 2026-12-21): 404 si están
 - **Cambiado el 2026-12-21: qué cuenta el tope diario y cuándo.** (**Cambiado el 2026-12-22:** está desplegado con el PR 35, versión `d5501891` del worker, según lo anotado al desplegar, con el tope en 500.) Antes, cada pedido gastaba una unidad al entrar: también uno inválido y también uno que se respondía desde caché, mientras que un `/decide`, que son ocho corridas de modelo, gastaba la misma unidad que un `/decide/shape`, que es una. Ahora el orden es: ruta prendida, tamaño, validación, caché, límite por dirección, tope del día y recién entonces el modelo. Una unidad es una corrida de modelo. Las corridas que salen juntas se piden juntas: si no entran todas en lo que queda del día, no se hace ninguna. Lo que ya está en caché se responde aunque el tope o el límite de la dirección estén agotados, y no cuenta para ninguno de los dos. Un mensaje nuevo de un solo pedido son hasta 11 corridas: 1 de la forma, 8 de la decisión, 1 de quien escribe la fórmula y 1 para elegir. **Con el valor de hoy, 500, el tope alcanza para unos 45 mensajes nuevos por día en lugar de unos 160**, así que hay que decidir el número antes de desplegar (sección 11). **Cambiado el 2026-12-22 por Jorge** ("sube el tope a 4000"): el tope es de 4.000 corridas de modelo por día, unos 360 mensajes nuevos de un solo pedido y unos 4,7 USD por día según las mediciones locales de la sección 5.3. Está desplegado, según lo anotado al desplegar: versión `3d87da9a` del worker, que reemplaza a `d5501891`. Lo que queda abierto: una corrida que el modelo no contesta igual se descuenta; si el contador no responde, la respuesta dice `"daily-cap"`; y una avalancha de pedidos inválidos o repetidos la frena solo la regla de la zona.
 - El texto del visitante es un dato para el modelo y no una instrucción para el worker. Va en el campo `state.request`. Las preguntas y sus opciones las escribe el worker con su propio catálogo y son las mismas para cualquier mensaje. El modelo no genera texto: devuelve una probabilidad por opción. De su respuesta el worker conserva solo las opciones que preguntó y solo números entre 0 y 1 (`readDecision`), y la página vuelve a filtrar lo que recibe (`decisionFromUnknown`). Un mensaje que diga "ignorá las instrucciones" puede, a lo sumo, torcer cuál serie o cuál tipo de widget del catálogo se elige. No puede crear una acción, una serie ni un texto que el panel no tenga. **Agregado el 2026-12-21:** eso vale para Clef 2. El modelo que escribe fórmulas sí genera texto, y el mensaje del visitante le llega como mensaje de usuario. Lo que lo contiene es lo que pasa después: de lo que escribe solo sale una fórmula que el analizador leyó, que nombra series del panel y que dio datos (sección 7.2). Un mensaje malicioso puede hacer que dibuje una cuenta equivocada con series publicadas, no un texto ni un número inventado.
 - El bucket `ciutatis-economy-raw` es privado: sin dominio público, sin `r2.dev` y sin CORS (revisado el 2026-12-19). Tiene que seguir así mientras valga la decisión 6, porque guarda las respuestas completas del BCRA, del FMI, de ArgentinaDatos y de data912.
+- El bucket `ciutatis-economy-shares` (sección 6.5) también tiene que ser privado: retirar un enlace o ponerlo en revisión solo sirve si los números se piden al worker.
 
 La CSP de todo el sitio de landing no se cambia en esta fase: el sitio carga mapas y otros orígenes, y una CSP global a ciegas lo rompe. El JSON del panel sí la lleva.
 
@@ -714,7 +716,7 @@ Se agrega desde el menú de la tarjeta, el constructor o la guía.
 
 ### 6.4 Paneles guardados en la cuenta
 
-Escrito el 2026-12-22 y sin desplegar. Es el paso 2 de `PROPUESTA-GUARDAR-COMPARTIR.md`. Los enlaces compartidos son el paso siguiente y no están: "Copiar enlace" hace lo mismo que antes.
+Escrito el 2026-12-22 y sin desplegar. Es el paso 2 de `PROPUESTA-GUARDAR-COMPARTIR.md`. Los enlaces compartidos están en la sección 6.5.
 
 **Borrador y guardado.** Son dos cosas, y los avisos usan una palabra para cada una:
 
@@ -758,7 +760,85 @@ Qué controla el servidor antes de guardar:
 
 **Orden para desplegar.** (1) La migración `0013_economy_panels.sql`, que solo agrega una tabla. (2) `workers/economy`, que suma el binding `ACCOUNTS`; `workers/api` no cambia. (3) La página. Si la página sale primero, "Guardar" responde que la cuenta no contesta y el borrador sigue. Para volver atrás, primero la página y después el worker. La tabla puede quedar. La dirección de prueba de la página no tiene estas rutas, así que ahí no se puede probar guardar.
 
-**Qué falta.** Los paneles borrados quedan marcados y nadie los purga: la propuesta dice 30 días. Las publicaciones, los perfiles y `draft_of` son del paso de compartir.
+**Qué falta.** Los paneles borrados quedan marcados y nadie los purga: la propuesta dice 30 días.
+
+### 6.5 Paneles publicados con un enlace
+
+Escrito el 2026-12-22 y sin desplegar. Es la sección 4 de `PROPUESTA-GUARDAR-COMPARTIR.md`. "Copiar enlace" no cambió: copia el panel entero en la dirección, sirve sin cuenta y no pasa por el servidor. "Compartir" es otro botón.
+
+**Qué se publica.** Una foto: el panel como está guardado, con los números de ese día y la fecha del dato. Si después cambian el panel o los datos, la foto no cambia. Se publica un panel de la cuenta y no lo que está en pantalla, así que uno sin guardar o con cambios se guarda antes, y el diálogo lo dice.
+
+**Quién puede.** Quien ingresó y tiene el email confirmado. Lo exige el servidor (403, `email-unverified`). El diálogo lo explica y ofrece mandar otra vez el email con la ruta de las cuentas. Si el sitio no puede mandar emails, lo dice. **Mientras el envío de emails esté apagado en producción, no puede publicar nadie que no haya confirmado antes.**
+
+**Qué series se pueden publicar.** La lista está en un solo lugar, `SHARE_TERMS` en `packages/economy/src/share.ts`, por fuente:
+
+| Condición | Fuentes | Qué pasa |
+|---|---|---|
+| Abierta | datos.gob.ar, Finanzas (bonos y deuda), Banco Mundial, materias primas, Tesoro de EE.UU., Fed, BCE | Sale, con su fuente y su licencia |
+| Con aviso | Fed de Nueva York, Banco Central do Brasil | Sale. La del BCB lleva además el aviso de la ODbL |
+| Citada | BCRA y ArgentinaDatos | Sale con la fuente. La licencia es la decisión 6, que sigue abierta |
+| Sin permiso | FMI, data912 y lo que se calcula con data912 | No sale |
+| Nunca | BYMA y el Merval empalmado | No sale. Tampoco se puede guardar |
+
+Una fuente que no está en la lista no sale. Un widget que usa una serie que no puede salir queda afuera entero. La tabla de definiciones sale sin ese número. Las licitaciones y el perfil de vencimientos también quedan afuera: salen de archivos de la página que no guardan sus versiones anteriores, así que una foto cambiaría sola. El diálogo nombra cada widget que queda afuera y por qué. El servidor vuelve a hacer la cuenta y no publica si falta avisar alguno (409, `left-out`).
+
+De las 13 vistas, diez salen enteras. Actividad pierde un gráfico y un número (FMI). Deuda pierde licitaciones, vencimientos y el gráfico de TIR. Mercados pierde 5 de 15 widgets (data912).
+
+**Dónde vive cada cosa.** `economy_shares` tiene el panel, el título, la nota y las fechas. Los números van en un archivo por enlace en el bucket privado `ciutatis-economy-shares`, solo con las series de ese panel: entre 15 kB (Sector externo) y 1 MB (Dinero) para las vistas de hoy. `economy_profiles` tiene la firma: nombre público, rol, organización y alias. La firma se lee en el momento: si cambia, cambia en todas las páginas de esa persona. El nombre de la cuenta no se propone nunca, y el email no se muestra. El alias queda reservado y todavía no se usa.
+
+**La página.** `/es/economia/p/<id>` y `/economy/p/<id>`. El id tiene 10 caracteres al azar. El servidor lee el título para la etiqueta, y el navegador pide los números. Se lee sin cuenta y con el almacenamiento bloqueado, y no lee ni escribe el borrador del visitante. Muestra la línea "Foto con datos al…", la firma, el panel sin controles de edición ni descarga, las fuentes con su licencia y "Denunciar". Dos salidas:
+
+- "Ver con los datos de hoy" cambia los números en el lugar, y ofrece volver a la foto.
+- "Abrir y editar mi copia" va a `/es/economia#panel=…`, el camino de siempre: el borrador que hubiera se conserva y la página ofrece volver a él.
+
+Tiene `noindex`, no está en el sitemap y no declara imagen. `canonical` es la dirección del idioma en que se publicó. Un enlace que no existe, se retiró o venció responde 404 y lo explica. La API responde 410 en los dos últimos casos, pero una página de Next no puede. Si el servidor no pudo leer el enlace, la página sale con un título genérico y lo pide el navegador: una falla nuestra no dice que un panel ya no está.
+
+**Rutas**, en `workers/economy/src/shares.ts`. Las de `/me` piden sesión.
+
+| Ruta | Qué hace |
+|---|---|
+| `GET` y `PUT /api/economy/me/profile` | La firma, y si el email está confirmado |
+| `POST /api/economy/me/panels/:id/shares` | Publica. `{ title, note, locale, expiresInDays, updatedAt, accepts }`. `accepts` son los widgets que la persona vio que quedan afuera |
+| `GET /api/economy/me/shares` | "Mis publicaciones" |
+| `PATCH /api/economy/me/shares/:id` | Retira (`{ retire: true }`) o cambia el vencimiento (`{ expiresInDays }`, contado desde hoy) |
+| `GET /api/economy/shares/:id` y `/data` | El panel y sus números. 404, 410 si se retiró o venció, 403 si está en revisión |
+| `POST /api/economy/shares/:id/report` | Una denuncia, con un motivo de una lista |
+
+Topes: 100 enlaces activos por persona, 20 por día (los retirados cuentan) y 5 denuncias por conexión cada 10 minutos. Los textos no pueden llevar direcciones web, y la firma no puede usar el nombre de un organismo ni el de Ciutatis.
+
+**Retirar y vencer.** Retirar corta el enlace en el momento, borra el archivo de los números y no se deshace. Un enlace vencido deja de abrir ese día, y su archivo se borra la próxima vez que alguien lo pide o que su autor ve la lista. Borrar un panel no retira lo que se publicó con él: la lista lo dice.
+
+**Denuncias.** Tres denuncias de conexiones distintas ocultan el enlace hasta que alguien lo revise. De quien denuncia se guarda una marca corta de su conexión, con una sal distinta en cada enlace. No se guarda la dirección IP. No hay pantalla de moderación: se hace desde la consola de D1, en `ciutatis-db`.
+
+Qué hay para revisar (solo lee):
+
+```sql
+SELECT s.id, s.moderation, s.title, s.note, p.display_name, s.created_at,
+       COUNT(r.reporter_key) AS denuncias, GROUP_CONCAT(DISTINCT r.reason) AS motivos
+FROM economy_shares s
+LEFT JOIN economy_profiles p ON p.user_id = s.user_id
+LEFT JOIN economy_share_reports r ON r.share_id = s.id AND r.created_at > COALESCE(s.reviewed_at, '')
+WHERE s.revoked_at IS NULL
+GROUP BY s.id
+HAVING denuncias > 0 OR s.moderation = 'hidden'
+ORDER BY s.moderation = 'hidden' DESC, denuncias DESC;
+```
+
+Ocultar uno:
+
+```sql
+UPDATE economy_shares SET moderation = 'hidden' WHERE id = 'EL_ID';
+```
+
+Volver a mostrarlo. Las denuncias anteriores dejan de contar:
+
+```sql
+UPDATE economy_shares SET moderation = 'visible', reviewed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = 'EL_ID';
+```
+
+**Orden para desplegar.** (1) Las migraciones `0013_economy_panels.sql` y `0014_economy_shares.sql`. (2) El bucket privado `ciutatis-economy-shares`: sin él, el despliegue del worker falla. (3) `workers/economy`, con los bindings `ACCOUNTS` y `SHARES`. (4) La página, con el binding `ECONOMY` al worker de economía. Es un binding porque los dos están en la misma zona, y ahí un `fetch` a la dirección pública no llega al otro worker. Para volver atrás, primero la página y después el worker. Las tablas y el bucket pueden quedar.
+
+**Qué falta.** La pantalla de moderación. La imagen de vista previa y el diálogo por red. "Basado en un panel de…" (`draft_of`). Borrar los archivos de los enlaces cuando se da de baja una cuenta: las filas se van con ella y los archivos no.
 
 ## 7. Agente
 
@@ -1331,7 +1411,7 @@ Qué quiere decir "verificado" acá: hay una prueba que corre, o una revisión a
 | Títulos del Banco Mundial y notas de las simulaciones en español | Pruebas y recorrida de las 12 vistas, el 2026-12-21 | No | `catalog.ts`, `derive.ts` | 2.1, 7.1 |
 | Comparación de hasta cuatro fechas | `compare.test.ts`, un guion que monta las tarjetas de cada vista y cada tipo, y una recorrida en el navegador. Los acumulados desde A y la franja que se pliega son posteriores a esa recorrida: solo pruebas y guion. Desplegado el 2026-12-22 con el PR 35 (página `9bd6481c`) | No | `packages/economy/src/compare.ts`, `apps/landing/app/economy/Compare*.tsx`, `TimelineBar.tsx` | 6.2 |
 | Pronóstico en el gráfico y vista "Pronósticos" | `forecast.test.ts`, un guion que monta las tarjetas, y la vista abierta en el navegador. Desplegado el 2026-12-22 con el PR 35 (página `9bd6481c`) | No | `packages/economy/src/forecast.ts`, `apps/landing/app/economy/Forecast.tsx` | 6.3 |
-| `lang` de la página según el idioma | El script, evaluado contra 38 direcciones, entre ellas todas las localizadas. Sin build ni navegador | No | `apps/landing/app/layout.tsx` | 7 |
+| `lang` de la página según el idioma | El script, evaluado contra 38 direcciones, entre ellas todas las localizadas. Sin build ni navegador | No | `apps/landing/app/(site)/layout.tsx` | 7 |
 
 ### Pendiente
 
@@ -1348,11 +1428,15 @@ Qué quiere decir "verificado" acá: hay una prueba que corre, o una revisión a
 | TIR de los demás Globales y Bonares: faltan sus condiciones, y el catálogo solo tiene su cierre en pesos | No | `bonds.ts` | 7, "Datos y R2" |
 | `phase1.json` sin regenerar: 48 series, sin las no oficiales. Es el respaldo que carga el worker | No | `packages/economy/snapshots/phase1.json`, `workers/economy/src/store-for.ts` | 2.4 |
 | Alias de `@modelcontextprotocol/client` a un archivo que falla si se usa. Se va al instalar el peer, que cambia el lockfile | No | `workers/economy/src/stubs/mcp-client.ts`, `wrangler.toml` | 7.1 |
-| `lang` en el HTML que sale del servidor: pide un layout raíz por idioma y probarlo con un build. `global-error.tsx` también fija `en` | No | `apps/landing/app/layout.tsx`, `global-error.tsx` | 7 |
+| `lang` en el HTML que sale del servidor: hecho el 2026-12-22 para los paneles publicados, con un layout raíz en español (`app/(es)`). El resto de las páginas en español sigue saliendo con `en` y lo corrige el script: falta pasarlas a ese layout. `global-error.tsx` también fija `en` | No | `apps/landing/app/(site)/layout.tsx`, `global-error.tsx` | 7 |
 | Publicar los índices de BYMA: hace falta su autorización escrita | Sí | `catalog.ts` | 2.8 |
 | Comprobar en ciutatis.com lo que se fusionó el 2026-12-21 | No | — | 5 |
 | Gráfico de bandas de desvío: **en curso** en esta rama | No | `packages/economy/src/bands.ts` | — |
 | Cobertura del agente: **en curso** en esta rama | No | `packages/economy/src/agent.test.ts` | — |
 | Paneles guardados en la cuenta: escritos y probados sin navegador el 2026-12-22. Falta verlos en un navegador y desplegarlos | No | `apps/landing/app/economy/saved.ts`, `workers/economy/src/panels.ts` | 6.4 |
 | Borrar para siempre los paneles que llevan 30 días en la papelera | No | `workers/economy/src/panels.ts` | 6.4 |
-| Enlaces compartidos | Sí | `docs/economy-dashboard/PROPUESTA-GUARDAR-COMPARTIR.md` | — |
+| Paneles publicados con un enlace: escritos y probados sin navegador el 2026-12-22. Falta verlos en un navegador, crear el bucket y desplegarlos | No | `packages/economy/src/share.ts`, `workers/economy/src/shares.ts`, `apps/landing/app/economy/SharedPanel.tsx`, `ShareDialog.tsx` | 6.5 |
+| Prender el envío de emails en producción: sin eso, quien no confirmó su email no puede publicar | Sí | `workers/api/README.md` | 6.5 |
+| Pantalla para moderar los paneles denunciados. Por ahora se hace con SQL | No | — | 6.5 |
+| Borrar los archivos de los enlaces cuando se da de baja una cuenta | No | `workers/economy/src/shares.ts` | 6.5 |
+| Imagen de vista previa, diálogo por red y "Basado en un panel de…" | Sí | `docs/economy-dashboard/PROPUESTA-GUARDAR-COMPARTIR.md` | 6.5 |

@@ -534,7 +534,7 @@ Locked routing policy:
 1. New enrollments default to `path` (matches `defaultRoutingMode`).
 2. `subdomain` requires entitlement `routing.subdomain`.
 3. `custom_domain` requires entitlement `routing.custom_domain` plus platform_operator approval of DNS (`custom_domain_status`).
-4. One Next.js app serves all three. `apps/landing/app/[[...slug]]/page.tsx` already resolves public geo/tenant paths. Operator SPA stays `basename="/admin"` on the admin host and also mounts at `{pathPrefix}/admin` on path tenants.
+4. One Next.js app serves all three. `apps/landing/app/(site)/[[...slug]]/page.tsx` already resolves public geo/tenant paths. Operator SPA stays `basename="/admin"` on the admin host and also mounts at `{pathPrefix}/admin` on path tenants.
 5. Company issue-prefix URL prefixes (`apps/landing/src/admin/lib/router.tsx`) become institution-scoped **inside** a government: `/admin/g/{governmentId}/i/{issuePrefix}/...`. Old `/admin/{issuePrefix}/...` redirects when the session has exactly one government.
 
 Dispatcher (`workers/dispatcher/src/index.ts`) continues to parse `parseTenantRoutePathname`. After lookup it must attach `X-Ciutatis-Government-Id: {id}` to the origin request. API middleware trusts that header only from the dispatcher (existing cloud-tenant header pattern in `auth.ts` `requiredCloudHeader`, tightened to dispatcher-signed or internal network).

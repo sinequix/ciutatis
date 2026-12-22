@@ -6,7 +6,7 @@ Actualización del 2026-12-22: se eligió la opción "Recomendada".
 
 - **Paso 1, las cuentas:** escrito y desplegado (configuración en `workers/api/README.md`). La baja de cuenta está para decidir en [BAJA-DE-CUENTA.md](BAJA-DE-CUENTA.md).
 - **Paso 2, los paneles guardados (3.1 a 3.5):** escrito y sin desplegar. Cómo quedó está en [DESIGN.md](DESIGN.md), sección 6.4. La migración es `0013_economy_panels.sql` y no `0012`, que ya estaba usada. Trae una sola tabla, `economy_panels`, sin `draft_of`: perfiles y publicaciones llegan con el paso de compartir. Se sumó una ruta para deshacer el borrado.
-- **Enlaces compartidos (sección 4):** sin empezar.
+- **Enlaces compartidos (sección 4):** escritos y sin desplegar. Cómo quedaron está en [DESIGN.md](DESIGN.md), sección 6.5. La migración es `0014_economy_shares.sql`. Es una foto y no hay modo en vivo. No tienen imagen de vista previa, diálogo por red, "Basado en un panel de…" ni pantalla de moderación. Las licitaciones y el perfil de vencimientos no se publican, porque sus archivos no guardan versiones anteriores.
 
 Las citas `archivo:línea` valen para el commit `9b13d7b4f1`. Ese día otras sesiones estaban editando `dashboard.ts`, `Widgets.tsx` y `lib.ts`, así que en la copia de trabajo esas líneas ya se corrieron.
 
