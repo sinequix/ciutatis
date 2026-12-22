@@ -31,6 +31,14 @@ SENTRY_PROJECT = "ciutatus-public"
 # Set NEXT_PUBLIC_SENTRY_DSN + SENTRY_DSN (and optionally SENTRY_AUTH_TOKEN) in
 # the Cloudflare dashboard / deploy env. Public DSN is safe to expose.
 
+# The economy worker, for the page of a published panel (`lib/shared-server.ts`):
+# its title, its description and its 404. It is a binding because a fetch to
+# ciutatis.com/api/economy/* does not reach another worker of the same zone.
+# Without it the page still opens, with a generic title and a 200.
+[[services]]
+binding = "ECONOMY"
+service = "ciutatis-economy"
+
 [env.production]
 name = "ciutatis-web"
 

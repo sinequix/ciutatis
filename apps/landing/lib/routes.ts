@@ -53,6 +53,14 @@ export function routePath(locale: Locale, route: Exclude<PublicRoute, "region">)
   return ROUTES[route][locale];
 }
 
+/**
+ * The page of a published economy panel. It has files of its own (`app/(site)/economy/p/[id]` and
+ * `app/(es)/es/economia/p/[id]`) and is not in the table above: it is not indexed and has no fixed address.
+ */
+export function sharePath(locale: Locale, id: string): string {
+  return `${routePath(locale, "economy")}/p/${id}`;
+}
+
 /** Section anchors on consolidated pages (used by nav dropdowns + deep links). */
 export type SectionAnchor =
   | { route: "govops"; hash: "how-it-works" | "features" | "for-governments" }

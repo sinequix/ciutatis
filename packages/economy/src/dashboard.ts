@@ -85,8 +85,10 @@ const MAX_TITLE = 120;
 const SIMULATION_MAX = 1e18;
 /** The part of a share link after the `#`. */
 export const SHARE_KEY = "panel=";
-/** A longer share fragment is not opened, so one is not made either. */
+/** A longer link is not offered to copy: chats and mail cut them. */
 export const MAX_SHARE_CHARS = 24_000;
+/** A longer fragment is not opened. It is above the other one because the page of a published panel hands its copy over whole, and nobody pastes that link. */
+export const MAX_OPEN_CHARS = 400_000;
 
 /**
  * A published series, two published series combined point by point, or a
@@ -690,13 +692,14 @@ function decodeDashboard(text: string, known?: (id: string) => boolean): Dashboa
   }
 }
 
-/**
- * The fragment of a share link for this panel, without the `#`. Null when it
- * would be longer than a reader's page accepts, so a link that cannot open is
- * never copied.
- */
+/** The fragment that opens this panel over the reader's own, without the `#`, of any length. For a link the site follows itself. */
+export function panelFragment(state: DashboardState): string {
+  return `${SHARE_KEY}${encodeDashboard(state)}`;
+}
+
+/** The same fragment for a link somebody copies. Null when it is too long to travel whole. */
 export function shareFragment(state: DashboardState): string | null {
-  const fragment = `${SHARE_KEY}${encodeDashboard(state)}`;
+  const fragment = panelFragment(state);
   return fragment.length <= MAX_SHARE_CHARS ? fragment : null;
 }
 
@@ -724,7 +727,7 @@ export function openDashboard(
   }
   const hash = input.hash.replace(/^#/, "");
   const linked =
-    hash.startsWith(SHARE_KEY) && hash.length <= MAX_SHARE_CHARS ? decodeDashboard(hash.slice(SHARE_KEY.length), known) : null;
+    hash.startsWith(SHARE_KEY) && hash.length <= MAX_OPEN_CHARS ? decodeDashboard(hash.slice(SHARE_KEY.length), known) : null;
   const replaces = linked != null && own != null && JSON.stringify(linked) !== JSON.stringify(own);
   return { state: linked ?? own, fromLink: linked != null, kept: replaces ? own : null };
 }
