@@ -50,6 +50,21 @@ import {
   type RegionSearchResult,
 } from "../lib/public-search";
 import { lookupOsmBoundary, markersFromRegionResults, regionResultMarkerId } from "../lib/geo";
+import {
+  accountHref,
+  fetchAccountConfig,
+  fetchAccountUser,
+  returnPathFrom,
+  takeAccountLink,
+  type AccountConfig,
+  type AccountLink,
+  type AccountUser,
+  type EmailOutcome,
+} from "../lib/account";
+import { AccountAuth, type AuthMode } from "./account/AccountAuth";
+import { ConfirmEmail, NewPassword, VerifyEmailNotice } from "./account/AccountLinks";
+import { accountCopy } from "./account/copy";
+import { Message } from "./account/fields";
 import CivicMap from "./components/CivicMap";
 import { ECONOMY_SHELL } from "./economy/shell";
 
@@ -356,15 +371,7 @@ const copy = {
       title: "Track your requests and contributions.",
       subtitle:
         "A free citizen account lets you follow the public requests you submit and the documents you contribute. No operator role — just your own activity.",
-      signInTab: "Sign in",
-      signUpTab: "Create account",
-      nameLabel: "Name",
-      emailLabel: "Email",
-      passwordLabel: "Password",
-      signInCta: "Sign in",
-      signUpCta: "Create account",
       loading: "Loading…",
-      working: "Please wait…",
       greeting: "Signed in as",
       signOut: "Sign out",
       requestsTitle: "Your public requests",
@@ -374,15 +381,6 @@ const copy = {
       contributeCta: "Contribute a document",
       statusDuplicate: "Already on file",
       statusIngested: "Added",
-      operatorNote: "Run an institution? Operators sign in on the admin.",
-      operatorCta: "Operator sign in",
-      errors: {
-        required: "Please fill in all fields.",
-        weakPassword: "Password must be at least 8 characters.",
-        invalid: "Invalid email or password.",
-        exists: "An account with this email already exists.",
-        generic: "Something went wrong. Please try again.",
-      },
     },
     principles: {
       eyebrow: "Operating principles",
@@ -685,15 +683,7 @@ const copy = {
       title: "Seguí tus pedidos y aportes.",
       subtitle:
         "Una cuenta ciudadana gratuita te deja seguir los pedidos públicos que enviás y los documentos que aportás. Sin rol de operador — solo tu actividad.",
-      signInTab: "Ingresar",
-      signUpTab: "Crear cuenta",
-      nameLabel: "Nombre",
-      emailLabel: "Email",
-      passwordLabel: "Contraseña",
-      signInCta: "Ingresar",
-      signUpCta: "Crear cuenta",
       loading: "Cargando…",
-      working: "Esperá un momento…",
       greeting: "Sesión iniciada como",
       signOut: "Cerrar sesión",
       requestsTitle: "Tus pedidos públicos",
@@ -703,15 +693,6 @@ const copy = {
       contributeCta: "Aportar un documento",
       statusDuplicate: "Ya registrado",
       statusIngested: "Agregado",
-      operatorNote: "¿Operás una institución? Los operadores ingresan en el admin.",
-      operatorCta: "Ingreso de operadores",
-      errors: {
-        required: "Completá todos los campos.",
-        weakPassword: "La contraseña debe tener al menos 8 caracteres.",
-        invalid: "Email o contraseña inválidos.",
-        exists: "Ya existe una cuenta con este email.",
-        generic: "Algo salió mal. Probá de nuevo.",
-      },
     },
     principles: {
       eyebrow: "Principios operativos",
@@ -771,6 +752,11 @@ export default function PublicApp({ initialRouteState }: { initialRouteState: Ro
       <SiteFooter locale={locale} route={route} />
     </div>
   );
+}
+
+/** Adds the current page to a link to the account, to come back after signing in. Read on click: some pages keep their state in the address. */
+function rememberPage(event: React.MouseEvent<HTMLAnchorElement>) {
+  event.currentTarget.href = accountHref(event.currentTarget.pathname, window.location);
 }
 
 function Header({ locale, route, alternatePath }: { locale: Locale; route: PublicRoute; alternatePath: string }) {
@@ -837,7 +823,7 @@ function Header({ locale, route, alternatePath }: { locale: Locale; route: Publi
           <a className="hidden text-sm font-medium text-[var(--muted-strong)] transition-colors hover:text-[var(--ink)] lg:block" href="https://github.com/tebayoso/ciutatis" target="_blank" rel="noreferrer">
             {t.nav.github}
           </a>
-          <a className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--ink)] transition-colors hover:text-[var(--accent)]" href={routePath(locale, "account")}>
+          <a className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--ink)] transition-colors hover:text-[var(--accent)]" href={routePath(locale, "account")} onClick={rememberPage}>
             <UserCircle className="h-4 w-4" />
             <span className="hidden sm:inline">{t.nav.account}</span>
           </a>
@@ -984,7 +970,7 @@ function SiteFooter({ locale, route }: { locale: Locale; route: PublicRoute }) {
           <a href="https://github.com/tebayoso/ciutatis" target="_blank" rel="noreferrer" className="transition-colors hover:text-[var(--ink)]">
             {t.nav.github}
           </a>
-          <a href={routePath(locale, "account")} className="transition-colors hover:text-[var(--ink)]">
+          <a href={routePath(locale, "account")} onClick={rememberPage} className="transition-colors hover:text-[var(--ink)]">
             {t.nav.account}
           </a>
           <a href={`${adminShellUrl}/admin/auth`} className="transition-colors hover:text-[var(--ink)]">
@@ -1815,7 +1801,6 @@ function ForGovernmentsSection({ locale }: { locale: Locale }) {
   );
 }
 
-type MeProfile = { id: string; name: string; email: string };
 type MeRequest = {
   publicId: string;
   institutionSlug: string;
@@ -1844,158 +1829,143 @@ function formatDate(value: string, locale: Locale): string {
 
 function AccountPage({ locale }: { locale: Locale }) {
   const t = copy[locale].account;
-  const [phase, setPhase] = useState<"loading" | "signedOut" | "signedIn">("loading");
-  const [user, setUser] = useState<MeProfile | null>(null);
+  const forms = accountCopy[locale];
+  // `undefined` until the worker answers who is here.
+  const [user, setUser] = useState<AccountUser | null | undefined>(undefined);
+  const [config, setConfig] = useState<AccountConfig>({ turnstileSiteKey: null, emailAvailable: false });
+  const [link, setLink] = useState<AccountLink | null>(null);
+  const [returnPath, setReturnPath] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const [signUpEmail, setSignUpEmail] = useState<EmailOutcome | null>(null);
+  const [authMode, setAuthMode] = useState<AuthMode>("signin");
 
   useEffect(() => {
     let active = true;
-    (async () => {
-      try {
-        const res = await fetch("/api/public/auth/session", { credentials: "include" });
-        const data = (await res.json().catch(() => null)) as { user?: MeProfile | null } | null;
-        if (!active) return;
-        if (data?.user) {
-          setUser(data.user);
-          setPhase("signedIn");
-        } else {
-          setPhase("signedOut");
-        }
-      } catch {
-        if (active) setPhase("signedOut");
-      }
-    })();
+    setReturnPath(returnPathFrom(window.location));
+    const readLink = () => {
+      const opened = takeAccountLink();
+      if (!opened) return;
+      setDone(null);
+      setLink(opened);
+    };
+    readLink();
+    // A link pasted in a tab that already shows this page does not reload it.
+    window.addEventListener("hashchange", readLink);
+    Promise.all([fetchAccountUser(), fetchAccountConfig()]).then(([current, settings]) => {
+      if (!active) return;
+      setConfig(settings);
+      setUser(current);
+    });
     return () => {
       active = false;
+      window.removeEventListener("hashchange", readLink);
     };
   }, []);
 
-  return (
-    <section className="space-y-12">
-      <Hero eyebrow={t.eyebrow} title={t.title} subtitle={t.subtitle} icon={<UserCircle className="h-3.5 w-3.5 text-[var(--accent)]" />} />
-      {phase === "loading" ? (
-        <p className="text-center text-sm text-[var(--muted-strong)]">{t.loading}</p>
-      ) : null}
-      {phase === "signedOut" ? (
-        <AccountAuth
+  // The link may be for an account other than the one signed in, so ask again who is here.
+  async function finishLink(message: string) {
+    const current = await fetchAccountUser();
+    setUser(current);
+    setAuthMode("signin");
+    setDone(message);
+    setLink(null);
+  }
+
+  function content() {
+    if (link?.kind === "reset") {
+      return (
+        <NewPassword
+          key={link.token}
           locale={locale}
-          onSignedIn={(u) => {
-            setUser(u);
-            setPhase("signedIn");
+          token={link.token}
+          onChanged={() => finishLink(forms.reset.done)}
+          onAskAgain={() => {
+            setUser(null);
+            setAuthMode("forgot");
+            setLink(null);
           }}
         />
-      ) : null}
-      {phase === "signedIn" && user ? (
+      );
+    }
+    if (link?.kind === "verify") {
+      return (
+        <ConfirmEmail
+          key={link.token}
+          locale={locale}
+          token={link.token}
+          onConfirmed={() => finishLink(forms.verify.done)}
+          onClose={() => setLink(null)}
+        />
+      );
+    }
+    if (user === undefined) return <p className="text-center text-sm text-[var(--muted-strong)]">{t.loading}</p>;
+    if (!user) {
+      return (
+        <AccountAuth
+          key={authMode}
+          locale={locale}
+          config={config}
+          operatorHref={`${adminShellUrl}/admin/auth`}
+          initialMode={authMode}
+          onSignedIn={(signedIn) => {
+            if (returnPath) return window.location.assign(returnPath);
+            setDone(null);
+            setUser(signedIn);
+          }}
+          onSignedUp={(created, email) => {
+            // Stays here, even with a page to return to, so the notice about the email is seen.
+            setDone(null);
+            setSignUpEmail(email);
+            setUser(created);
+          }}
+        />
+      );
+    }
+    return (
+      <div className="mx-auto w-full max-w-2xl space-y-8">
+        {returnPath ? (
+          <a className="ghost-button" href={returnPath}>
+            {forms.returnLink}
+            <ArrowRight className="h-4 w-4" />
+          </a>
+        ) : null}
+        {user.emailVerified === false ? (
+          <VerifyEmailNotice
+            key={user.id}
+            locale={locale}
+            emailAvailable={config.emailAvailable}
+            signUpOutcome={signUpEmail}
+            onVerified={() => setUser({ ...user, emailVerified: true })}
+          />
+        ) : null}
         <AccountDashboard
           locale={locale}
           user={user}
           onSignedOut={() => {
+            setDone(null);
+            setSignUpEmail(null);
+            setAuthMode("signin");
             setUser(null);
-            setPhase("signedOut");
           }}
         />
+      </div>
+    );
+  }
+
+  return (
+    <section className="space-y-12">
+      <Hero eyebrow={t.eyebrow} title={t.title} subtitle={t.subtitle} icon={<UserCircle className="h-3.5 w-3.5 text-[var(--accent)]" />} />
+      {done ? (
+        <div className="mx-auto w-full max-w-md">
+          <Message tone="done">{done}</Message>
+        </div>
       ) : null}
+      {content()}
     </section>
   );
 }
 
-function AccountAuth({ locale, onSignedIn }: { locale: Locale; onSignedIn: (user: MeProfile) => void }) {
-  const t = copy[locale].account;
-  const [tab, setTab] = useState<"signin" | "signup">("signin");
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function submit(event: React.FormEvent) {
-    event.preventDefault();
-    setError(null);
-    if (!email || !password || (tab === "signup" && !name)) {
-      setError(t.errors.required);
-      return;
-    }
-    if (tab === "signup" && password.length < 8) {
-      setError(t.errors.weakPassword);
-      return;
-    }
-    setBusy(true);
-    try {
-      const endpoint = tab === "signin" ? "/api/public/auth/sign-in" : "/api/public/auth/sign-up";
-      const body = tab === "signin" ? { email, password } : { name, email, password };
-      const res = await fetch(endpoint, {
-        method: "POST",
-        credentials: "include",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      const data = (await res.json().catch(() => null)) as { user?: MeProfile; error?: string } | null;
-      if (!res.ok) {
-        if (res.status === 409) setError(t.errors.exists);
-        else if (res.status === 400 && tab === "signin") setError(t.errors.invalid);
-        else setError(data?.error ?? t.errors.generic);
-        return;
-      }
-      if (data?.user) onSignedIn(data.user);
-    } catch {
-      setError(t.errors.generic);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const tabClass = (active: boolean) =>
-    `flex-1 rounded-lg px-4 py-2 text-sm font-medium transition-colors ${
-      active ? "bg-[var(--ink)] text-[var(--page)]" : "text-[var(--muted-strong)] hover:text-[var(--ink)]"
-    }`;
-  const inputClass =
-    "w-full rounded-lg border border-[var(--border-strong)] bg-white/60 px-3 py-2 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]";
-
-  return (
-    <div className="mx-auto w-full max-w-md">
-      <div className="mb-6 flex gap-1 rounded-xl border border-[var(--border-strong)] bg-white/40 p-1">
-        <button type="button" className={tabClass(tab === "signin")} onClick={() => { setTab("signin"); setError(null); }}>
-          {t.signInTab}
-        </button>
-        <button type="button" className={tabClass(tab === "signup")} onClick={() => { setTab("signup"); setError(null); }}>
-          {t.signUpTab}
-        </button>
-      </div>
-      <form onSubmit={submit} className="space-y-4">
-        {tab === "signup" ? (
-          <label className="block">
-            <span className="mb-1 block text-xs font-semibold uppercase tracking-[0.12em] text-[var(--muted)]">{t.nameLabel}</span>
-            <input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />
-          </label>
-        ) : null}
-        <label className="block">
-          <span className="mb-1 block text-xs font-semibold uppercase tracking-[0.12em] text-[var(--muted)]">{t.emailLabel}</span>
-          <input className={inputClass} type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" />
-        </label>
-        <label className="block">
-          <span className="mb-1 block text-xs font-semibold uppercase tracking-[0.12em] text-[var(--muted)]">{t.passwordLabel}</span>
-          <input className={inputClass} type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete={tab === "signin" ? "current-password" : "new-password"} />
-        </label>
-        {error ? (
-          <div className="flex items-start gap-2 rounded-lg border border-[var(--border-strong)] bg-white/60 px-3 py-2 text-sm text-[var(--ink)]">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" />
-            <span>{error}</span>
-          </div>
-        ) : null}
-        <button type="submit" disabled={busy} className="hero-button-solid w-full justify-center disabled:opacity-60">
-          {busy ? t.working : tab === "signin" ? t.signInCta : t.signUpCta}
-        </button>
-      </form>
-      <p className="mt-6 text-center text-xs text-[var(--muted-strong)]">
-        {t.operatorNote}{" "}
-        <a className="font-medium text-[var(--ink)] underline hover:text-[var(--accent)]" href={`${adminShellUrl}/admin/auth`}>
-          {t.operatorCta}
-        </a>
-      </p>
-    </div>
-  );
-}
-
-function AccountDashboard({ locale, user, onSignedOut }: { locale: Locale; user: MeProfile; onSignedOut: () => void }) {
+function AccountDashboard({ locale, user, onSignedOut }: { locale: Locale; user: AccountUser; onSignedOut: () => void }) {
   const t = copy[locale].account;
   const [requests, setRequests] = useState<MeRequest[] | null>(null);
   const [contributions, setContributions] = useState<MeContribution[] | null>(null);

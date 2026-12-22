@@ -1,4 +1,8 @@
 import * as Sentry from "@sentry/nextjs";
+import { stashAccountLink } from "./lib/account";
+
+// Before Sentry starts: it records addresses, and the links in the account emails carry a token.
+stashAccountLink();
 
 const PUBLIC_DSN =
   "https://dbe2a85e0768cbf6427765b62a2a920c@o4510991955263488.ingest.us.sentry.io/4511718039289856";
