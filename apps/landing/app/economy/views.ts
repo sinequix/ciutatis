@@ -98,6 +98,23 @@ export function panelRules(known: (id: string) => boolean, limits: Range): Panel
   };
 }
 
+/**
+ * The panel is the reader's own work, so another one does not take its place without asking. An untouched view is
+ * published and an empty panel holds nothing. The one rule for a press on a view and for an address that names one.
+ */
+export function hasOwnWork(widgets: WidgetSpec[], rules: PanelRules): boolean {
+  return widgets.length > 0 && rules.viewOf(widgets) == null;
+}
+
+export interface KeptPanel {
+  state: DashboardState;
+  view: PresetId | null;
+  /** What opened in its place: a panel from a link, or a view, by its address or by a press on its tab. */
+  over: "panel" | "view";
+  /** The view that opened with it. The reader can go on to another one before they choose. */
+  opened: PresetId | null;
+}
+
 /** Keeps every date inside what the snapshot covers. */
 function withinLimits(state: DashboardState, limits: Range): DashboardState {
   const from = clampIso(state.range.from, limits.from, limits.to);
@@ -125,6 +142,11 @@ export interface PanelEntry {
   /** The view the panel started from. Null for a panel that is no view: an emptied one, or one the chat built whole. */
   view: PresetId | null;
   serials: Serials;
+  /**
+   * The reader's own panel, when this one is over it. Nothing is saved until they choose. It is part of the step and not
+   * of the page: undo to the reader's own panel leaves nothing set aside, and redo to the view over it sets it aside again.
+   */
+  kept: KeptPanel | null;
 }
 
 export interface PanelHistory {
@@ -135,11 +157,15 @@ export interface PanelHistory {
 }
 
 export type PanelHistoryAction =
-  /** Puts a whole panel on the page. It starts the history again, unless it is one more step of it (`step`). */
-  | { type: "init"; state: DashboardState; view: PresetId | null; step?: boolean; rules: PanelRules }
+  /** Puts a whole panel on the page and starts the history again. */
+  | { type: "init"; state: DashboardState; view: PresetId | null; kept?: KeptPanel | null; rules: PanelRules }
   | { type: "apply"; actions: DashboardAction[]; rules: PanelRules }
   /** Goes to a view: as the reader left it in this visit, or as it is published when `clean`. */
   | { type: "view"; view: PresetId | null; clean?: boolean; rules: PanelRules }
+  /** The reader chooses the panel that was set aside. */
+  | { type: "own"; rules: PanelRules }
+  /** The reader chooses what is on screen: nothing is set aside any more, in any step. */
+  | { type: "keep" }
   | { type: "undo" }
   | { type: "redo" };
 
@@ -188,24 +214,39 @@ function applied(history: PanelHistory, actions: DashboardAction[], rules: Panel
     next = given.next;
     // A panel changed by hand still belongs to its view. An empty one, or one put together whole, belongs to none.
     const kept = whole || state.widgets.length === 0 ? null : entry.view;
-    entry = { state, view: rules.viewOf(state.widgets) ?? kept, serials: given.serials };
+    entry = { ...entry, state, view: rules.viewOf(state.widgets) ?? kept, serials: given.serials };
   }
   const state = withinLimits(entry.state, rules.limits);
   if (state !== entry.state) entry = { ...entry, state };
   return entry === history.present || state === history.present.state ? history : pushed(history, entry, next);
 }
 
+/** The panel that was set aside, back whole: its widgets, its range and its comparison. What was over it stays in the history. */
+function restored(history: PanelHistory, kept: KeptPanel, rules: PanelRules): PanelHistory {
+  const state = withinLimits(kept.state, rules.limits);
+  // A panel of this visit keeps its numbers, so the chat's links to its cards work again.
+  const source = [...history.past, ...history.future].find((entry) => entry.state.widgets === state.widgets);
+  const given = numbered(state.widgets, history.nextSerial, (widget) => source?.serials[widget.id]);
+  return pushed(history, { state, view: kept.view, serials: given.serials, kept: null }, given.next);
+}
+
 function opened(history: PanelHistory, view: PresetId | null, clean: boolean, rules: PanelRules): PanelHistory {
   const { present } = history;
-  if (present.view === view && !clean) return history;
   const left = clean ? null : lastOf(history, view);
+  const own = clean ? null : present.kept;
+  // The view of the reader's own panel is that panel. "No view" can also be one they emptied since, which is then the last one.
+  if (own && own.view === view && (view || !left || left.state.widgets === own.state.widgets)) return restored(history, own, rules);
+  if (present.view === view && !clean) return history;
+  // The first panel set aside is the reader's own: going on to more views does not replace it. A reset is their choice, and sets nothing aside.
+  const kept: KeptPanel | null =
+    present.kept ?? (!clean && hasOwnWork(present.state.widgets, rules) ? { state: present.state, view: present.view, over: "view", opened: view } : null);
   // The range and the comparison are the panel's, not the view's: they stay as they are.
-  if (left) return pushed(history, { state: { ...present.state, widgets: left.state.widgets }, view, serials: left.serials }, history.nextSerial);
+  if (left) return pushed(history, { state: { ...present.state, widgets: left.state.widgets }, view, serials: left.serials, kept }, history.nextSerial);
   if (!view || rules.viewOf(present.state.widgets) === view) return history;
   const widgets = rules.widgetsOf(view);
   const now = new Map(present.view === view ? present.state.widgets.map((widget) => [widget.id, JSON.stringify(widget)]) : []);
   const given = numbered(widgets, history.nextSerial, (widget) => (now.get(widget.id) === JSON.stringify(widget) ? present.serials[widget.id] : undefined));
-  return pushed(history, { state: { ...present.state, widgets }, view, serials: given.serials }, given.next);
+  return pushed(history, { state: { ...present.state, widgets }, view, serials: given.serials, kept }, given.next);
 }
 
 export function panelHistoryReducer(history: PanelHistory | null, action: PanelHistoryAction): PanelHistory | null {
@@ -213,12 +254,16 @@ export function panelHistoryReducer(history: PanelHistory | null, action: PanelH
     const state = withinLimits(action.state, action.rules.limits);
     // The count goes on, so a widget the chat drew before does not match one of the new panel.
     const given = numbered(state.widgets, history?.nextSerial ?? 1, () => undefined);
-    const present: PanelEntry = { state, view: action.view, serials: given.serials };
-    return action.step && history ? pushed(history, present, given.next) : { past: [], present, future: [], nextSerial: given.next };
+    return { past: [], present: { state, view: action.view, serials: given.serials, kept: action.kept ?? null }, future: [], nextSerial: given.next };
   }
   if (!history) return history;
   if (action.type === "apply") return applied(history, action.actions, action.rules);
   if (action.type === "view") return opened(history, action.view, action.clean === true, action.rules);
+  if (action.type === "own") return history.present.kept ? restored(history, history.present.kept, action.rules) : history;
+  if (action.type === "keep") {
+    const settled = (entry: PanelEntry): PanelEntry => (entry.kept ? { ...entry, kept: null } : entry);
+    return { ...history, past: history.past.map(settled), present: settled(history.present), future: history.future.map(settled) };
+  }
   if (action.type === "undo") {
     const previous = history.past[history.past.length - 1];
     if (!previous) return history;
@@ -236,9 +281,12 @@ export function isModified(entry: PanelEntry, rules: PanelRules): boolean {
 
 // ── Opening the page ───────────────────────────────────────────────────────
 
-/** What goes to the storage: the panel, with the view it is on beside it. A reader of the panel alone ignores the view. */
-export function storedPanel(entry: PanelEntry): string {
-  return JSON.stringify({ ...entry.state, view: entry.view });
+/**
+ * What goes to the storage: the panel, with the view it is on beside it. A reader of the panel alone ignores the view.
+ * Null for a panel that is over the reader's own: the storage keeps theirs until they choose.
+ */
+export function storedPanel(panel: Pick<PanelEntry, "state" | "view"> & Partial<Pick<PanelEntry, "kept">>): string | null {
+  return panel.kept ? null : JSON.stringify({ ...panel.state, view: panel.view });
 }
 
 function storedView(stored: string | null): PresetId | null {
@@ -248,15 +296,6 @@ function storedView(stored: string | null): PresetId | null {
   } catch {
     return null;
   }
-}
-
-export interface KeptPanel {
-  state: DashboardState;
-  view: PresetId | null;
-  /** What opened in its place: a panel from a link, or the view the address names. */
-  over: "panel" | "view";
-  /** The view that opened with it. The reader can go on to another one before they choose. */
-  opened: PresetId | null;
 }
 
 /**
@@ -306,10 +345,9 @@ export function openPanel(
   const exact = rules.viewOf(state.widgets);
   const view = exact ?? saved;
   if (!named || named === view) return { state, view, kept: null };
-  const nothingToLose = exact != null || state.widgets.length === 0;
   return {
     state: { ...state, widgets: rules.widgetsOf(named) },
     view: named,
-    kept: nothingToLose ? null : { state, view, over: "view", opened: named },
+    kept: hasOwnWork(state.widgets, rules) ? { state, view, over: "view", opened: named } : null,
   };
 }
