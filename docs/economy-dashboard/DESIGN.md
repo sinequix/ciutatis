@@ -838,6 +838,8 @@ UPDATE economy_shares SET moderation = 'visible', reviewed_at = strftime('%Y-%m-
 
 **Orden para desplegar.** (1) Las migraciones `0013_economy_panels.sql` y `0014_economy_shares.sql`. (2) El bucket privado `ciutatis-economy-shares`: sin él, el despliegue del worker falla. (3) `workers/economy`, con los bindings `ACCOUNTS` y `SHARES`. (4) La página, con el binding `ECONOMY` al worker de economía. Es un binding porque los dos están en la misma zona, y ahí un `fetch` a la dirección pública no llega al otro worker. Para volver atrás, primero la página y después el worker. Las tablas y el bucket pueden quedar.
 
+Qué mirar después: `GET /api/economy/me/panels` con una cookie cualquiera tiene que dar 401. Un 503 dice que `ACCOUNTS` no anda. Un enlace recién publicado tiene que traer su título y su `lang` en el HTML del servidor, y un id inventado tiene que dar 404: las dos cosas prueban `ECONOMY`. El entorno `staging` de la página no hereda ese binding: ahí la página abre con un título genérico.
+
 **Qué falta.** La pantalla de moderación. La imagen de vista previa y el diálogo por red. "Basado en un panel de…" (`draft_of`). Borrar los archivos de los enlaces cuando se da de baja una cuenta: las filas se van con ella y los archivos no.
 
 ## 7. Agente

@@ -82,11 +82,14 @@ export function ShareDialog({ saved, panel, locale, today, context }: { saved: S
       <Unverified
         locale={locale}
         still={asked}
+        failed={failed}
         onCheck={async () => {
           setAsked(false);
-          await read();
-          setAsked(true);
+          // Without an answer nobody knows, and then what is said is that.
+          setAsked((await read()).ok);
         }}
+        onSignIn={() => saved.signIn({ kind: "share" })}
+        signIn={saved.t.signIn}
         onClose={saved.close}
       />
     );
@@ -107,7 +110,23 @@ export function ShareDialog({ saved, panel, locale, today, context }: { saved: S
 }
 
 /** The account routes send the link. When the site cannot send email, the notice says so. */
-function Unverified({ locale, still, onCheck, onClose }: { locale: Locale; still: boolean; onCheck: () => Promise<void>; onClose: () => void }) {
+function Unverified({
+  locale,
+  still,
+  failed,
+  onCheck,
+  onSignIn,
+  signIn,
+  onClose,
+}: {
+  locale: Locale;
+  still: boolean;
+  failed: ShareFailed | null;
+  onCheck: () => Promise<void>;
+  onSignIn: () => void;
+  signIn: string;
+  onClose: () => void;
+}) {
   const t = SHARE_COPY[locale];
   const [config, setConfig] = useState<AccountConfig | null>(null);
   useEffect(() => {
@@ -126,10 +145,20 @@ function Unverified({ locale, still, onCheck, onClose }: { locale: Locale; still
       <p role="status" className="text-xs empty:hidden">
         {still ? t.stillUnverified : ""}
       </p>
+      {failed ? (
+        <p role="alert" className={BOX}>
+          {t.failures[failed.failure]}
+        </p>
+      ) : null}
       <footer className="flex flex-wrap justify-end gap-2">
         <button type="button" className={GHOST} onClick={onClose}>
           {t.close}
         </button>
+        {failed?.failure === "signed-out" ? (
+          <button type="button" className={GHOST} onClick={onSignIn}>
+            {signIn}
+          </button>
+        ) : null}
         <button type="button" className={SOLID} onClick={() => void onCheck()}>
           {t.verified}
         </button>
@@ -302,7 +331,7 @@ function ShareForm({
         </select>
       </div>
 
-      {leftOut.length > 0 ? (
+      {leftOut.length > 0 || nothing ? (
         <div className={BOX}>
           <p className="font-semibold">{nothing ? t.nothing : t.leftOut(leftOut.length)}</p>
           <ul className="mt-1.5 list-disc space-y-1 pl-4">
