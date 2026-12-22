@@ -18,6 +18,14 @@ zone_name = "ciutatis.com"
 DEPLOYMENT_MODE = "authenticated"
 AUTH_DISABLE_SIGNUP = "true"
 CLOUDFLARE_ACCOUNT_ID = "b9f5ebc6c05975fab56f056782461b77"
+# Public accounts: keep these the same as in wrangler.toml, which explains them.
+# This worker answers /api/public/* on www.ciutatis.com.
+PUBLIC_SITE_URL = "https://ciutatis.com"
+AUTH_EMAIL_FROM = "cuentas@ciutatis.com"
+TURNSTILE_SITE_KEY = ""
+
+# [[send_email]]
+# name = "EMAIL"
 
 [[d1_databases]]
 binding = "DB"

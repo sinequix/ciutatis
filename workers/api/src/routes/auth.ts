@@ -2,11 +2,10 @@ import { Hono } from "hono";
 import { eq, and } from "drizzle-orm";
 import { authUsers, authAccounts, authSessions } from "@ciutatis/db-cloudflare";
 import type { AppContext, AppEnv } from "../lib/types.js";
-import { hashPassword, verifyPassword, generateRandomString } from "better-auth/crypto";
+import { hashPassword, verifyPassword } from "better-auth/crypto";
 import { parseAuthCookie, serializeAuthCookie } from "../auth/cookies.js";
-import { setSessionInKV, deleteSessionFromKV } from "../session/kv.js";
-
-const SESSION_TTL_SECONDS = 86_400;
+import { openSession } from "../auth/sessions.js";
+import { deleteSessionFromKV } from "../session/kv.js";
 
 export function authRoutes() {
   const app = new Hono<AppEnv>();
@@ -16,25 +15,7 @@ export function authRoutes() {
     email: string;
     name: string;
   }) {
-    const db = c.get("db");
-    const sessionId = crypto.randomUUID();
-    const sessionToken = generateRandomString(32, "a-z", "A-Z", "0-9");
-    const now = new Date().toISOString();
-    const expiresAt = new Date(Date.now() + SESSION_TTL_SECONDS * 1_000).toISOString();
-
-    await db.insert(authSessions).values({
-      id: sessionId,
-      token: sessionToken,
-      userId: user.id,
-      expiresAt,
-      createdAt: now,
-      updatedAt: now,
-    });
-
-    await setSessionInKV(sessionId, { userId: user.id }, SESSION_TTL_SECONDS);
-
-    const cookieHeader = serializeAuthCookie(c, sessionToken);
-    c.header("set-cookie", cookieHeader);
+    const session = await openSession(c, user.id);
 
     return c.json({
       user: {
@@ -42,10 +23,7 @@ export function authRoutes() {
         email: user.email,
         name: user.name,
       },
-      session: {
-        id: sessionId,
-        expiresAt,
-      },
+      session,
     });
   }
 

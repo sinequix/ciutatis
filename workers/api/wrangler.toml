@@ -27,8 +27,22 @@ CLOUDFLARE_ACCOUNT_ID = "b9f5ebc6c05975fab56f056782461b77"
 # Leave empty until Superparser is deployed — /api/public/collaborate returns
 # 503 ("not available yet") while unset. Set to the Cloud Run URL to enable.
 SUPERPARSER_URL = ""
+# Public accounts. The site's address goes in the links we email.
+PUBLIC_SITE_URL = "https://ciutatis.com"
+# Sender of the account emails. Its domain has to be onboarded to Email Sending.
+# It does nothing until the [[send_email]] binding below is on.
+AUTH_EMAIL_FROM = "cuentas@ciutatis.com"
+# Public key of the sign-up Turnstile widget. Empty = sign-up has no anti-bot
+# check, and each sign-up logs an error. Needs TURNSTILE_SECRET_KEY as well.
+TURNSTILE_SITE_KEY = ""
+
+# Off until the account is on Workers Paid and ciutatis.com is onboarded to Email
+# Sending. Until then the site says that it cannot send the email. See README.md.
+# [[send_email]]
+# name = "EMAIL"
 
 # Secrets — values must be set via: wrangler secret put <NAME>
+# TURNSTILE_SECRET_KEY      — secret key of the sign-up Turnstile widget
 # BETTER_AUTH_SECRET        — session signing secret (required for authenticated mode)
 # CLOUDFLARE_API_TOKEN      — management API token used for tenant provisioning
 # R2_ACCESS_KEY_ID          — R2 bucket access key

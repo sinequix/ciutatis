@@ -14,6 +14,7 @@ import { hashToken } from "../lib/crypto.js";
 import { verifyLocalAgentJwt } from "../lib/agent-auth-jwt.js";
 import type { DeploymentMode } from "@paperclipai/shared";
 import { parseAuthCookie } from "../auth/cookies.js";
+import { outlivedOperatorSession } from "../auth/sessions.js";
 import { deleteSessionFromKV, getSessionFromKV } from "../session/kv.js";
 
 function resolveDeploymentMode(env: { DEPLOYMENT_MODE?: string }): DeploymentMode {
@@ -73,13 +74,16 @@ export const actorMiddleware = createMiddleware<AppEnv>(async (c, next) => {
                 db.select().from(instanceUserRoles).where(eq(instanceUserRoles.userId, user.id)),
               ]);
 
-              actor = {
-                type: "board",
-                userId: user.id,
-                companyIds: memberships.map((membership: any) => membership.companyId),
-                 isInstanceAdmin: roles.some((role: any) => role.role === "instance_admin"),
-                source: "session",
-              };
+              const operator = memberships.length > 0 || roles.length > 0;
+              if (!operator || !outlivedOperatorSession(session)) {
+                actor = {
+                  type: "board",
+                  userId: user.id,
+                  companyIds: memberships.map((membership: any) => membership.companyId),
+                  isInstanceAdmin: roles.some((role: any) => role.role === "instance_admin"),
+                  source: "session",
+                };
+              }
             }
           }
         }
