@@ -12,6 +12,7 @@ import {
   leftBehind,
   onScreen,
   pressedOn,
+  pressedToSave,
   readShelf,
   sameContent,
   saveBody,
@@ -398,6 +399,15 @@ test("what Guardar was pressed on is not the panel, the draft or the edits that 
   // Going away and coming back is the same panel again, and one step further is not.
   assert.ok(stillOn(pressedOn(edited.history), run(two, undo).history));
   assert.ok(!stillOn(pressedOn(edited.history), run(two, undo, undo).history));
+});
+
+test("a save the session ended on goes on with what was sent, and not with what was edited while it travelled", () => {
+  const edited = run(openSaved(reader(), "p1"), drop("w1"));
+  const sent = pressedToSave(onScreen(edited.history)!);
+  assert.deepEqual(sent, pressedOn(edited.history));
+  assert.ok(stillOn(sent, edited.history));
+  assert.ok(!stillOn(sent, run(edited, drop("w2")).history));
+  assert.ok(stillOn(sent, run(edited, drop("w2"), undo).history));
 });
 
 test("a panel saved while the reader went on to something else changes nothing on screen", () => {

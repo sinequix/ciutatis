@@ -11,6 +11,7 @@ import {
   leftBehind,
   onScreen,
   pressedOn,
+  pressedToSave,
   readShelf,
   saveBody,
   settled,
@@ -420,6 +421,7 @@ export function useSavedPanels({
     setWorking(true);
     setProblem(null);
     const sent: DashboardState = panel.work;
+    const on = pressedToSave(panel);
     const body = saveBody(panel, ready.today);
     const answer = await changePanel(person, panel.id, over ? { ...body, updatedAt: over } : body);
     writing.current = false;
@@ -449,8 +451,7 @@ export function useSavedPanels({
       return fail(t.notSaved(panel.title), { label: t.backToPanel, run: () => send({ type: "panel", id: panel.id, rules: ready.rules }) });
     }
     if (newer) return setDialog({ kind: "conflict", id: panel.id, updatedAt: newer });
-    const { history: now } = page.current;
-    if (failure === "signed-out" && now) return setDialog({ kind: "signin", after: { kind: "save", on: pressedOn(now) }, ended: true });
+    if (failure === "signed-out") return setDialog({ kind: "signin", after: { kind: "save", on }, ended: true });
     if (failure === "not-found") return setDialog({ kind: "save", how: "copy", reason: t.deletedElsewhere });
     const why = `${t.failures[failure]} ${t.notLost}`;
     // In a dialog it is said there: the page behind is out of reach.

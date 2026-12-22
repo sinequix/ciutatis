@@ -68,6 +68,9 @@ export interface Pressed {
 
 export const pressedOn = (history: PanelHistory): Pressed => ({ panel: history.present.panel, state: history.present.state });
 
+/** The same, of a panel that goes to the account: what was sent, whatever the reader does to it while it travels. */
+export const pressedToSave = (panel: OpenSaved): Pressed => ({ panel: panel.id, state: panel.work });
+
 /** Whether that is still what is on screen. The browser's Back button works behind a dialog, and can bring something else. */
 export const stillOn = (pressed: Pressed, history: PanelHistory): boolean => pressed.panel === history.present.panel && sameContent(pressed.state, history.present.state);
 
