@@ -3,10 +3,13 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
 import { assist, assistWithModel, presetLabel, type AssistantContext, type AssistantLocale, type AssistantReply } from "./assistant.js";
+import { DEFINITIONS } from "./catalog.js";
 import { MAX_WIDGETS, PRESET_IDS, applyActions, presetWidgets, seriesRefIds, type DashboardState, type WidgetSpec } from "./dashboard.js";
+import { SERIES_FORMULA_ES } from "./definitions-es.js";
 import { assistWithWriter } from "./formula-writer.js";
 import { SeriesIndex, dayNumber } from "./pack.js";
 import { transformColumn } from "./transform.js";
+import { MAX_GUIDE_CHARS } from "./types.js";
 
 /** Orders about widgets that are on the panel: which one they mean, and what they change. Everything is asserted on the panel they leave. */
 
@@ -657,7 +660,7 @@ describe("the widget in focus", () => {
     assert.match(send("¿de dónde sale?", { focus: "w2" }).reply.text, /Fuente: /);
     assert.match(send("what does this show?", { focus: "w5" }, "en").reply.text, /scatter plot/);
     // One that holds no series is told by its kind, and one named by its place needs no focus.
-    assert.match(send("¿qué muestra esto?", { focus: "w4" }).reply.text, /licitaciones/);
+    assert.match(send("¿qué muestra esto?", { focus: "w4" }).reply.text, /^Licitaciones/);
     assert.match(send("¿qué muestra el último gráfico?").reply.text, /cuenta del panel/);
     // A question about something else is that question.
     assert.match(send("¿qué es la inflación núcleo?", { focus: "w2" }).reply.text, /núcleo/i);
@@ -1253,6 +1256,45 @@ describe("a question about the card in focus", () => {
       assert.match(text, /en palabras/, kind);
       assert.match(told("is it going up?", { focus }, "en").text, /in words/, kind);
     }
+  });
+
+  it("starts a reply about a card with no series with a capital letter", () => {
+    for (const kind of ["auctions", "sankey"]) {
+      const focus = debt.widgets.find((widget) => widget.kind === kind)?.id as string;
+      for (const message of ["¿está subiendo o bajando?", "¿qué muestra esto?"]) assert.match(told(message, { focus }).text, /^\p{Lu}/u, `${kind}: ${message}`);
+      for (const message of ["is it going up?", "what does this show?"]) assert.match(told(message, { focus }, "en").text, /^\p{Lu}/u, `${kind}: ${message}`);
+    }
+  });
+
+  it("gives the Spanish text of a series that has one, and says where the definition is for the rest", () => {
+    const texts: Array<[string, RegExp]> = [
+      ["sfin.debt.paid.interest", /Fila «INTERES» de la hoja A\.5 .*intereses pagados en el mes/],
+      ["sfin.debt.paid.principal", /Fila «CAPITAL» de la hoja A\.5 .*capital pagado en el mes/],
+      ["sfin.debt.paid.total", /Fila «TOTAL PAGADO POR MONEDA» de la hoja A\.5 .*en todas las monedas/],
+    ];
+    for (const [id, expected] of texts) {
+      const { text } = told("¿qué muestra esto?", put({ kind: "stat", series: [{ id }] }));
+      assert.match(text, expected, id);
+      assert.doesNotMatch(text, /publicada en inglés|\b(?:Row|sheet|of the)\b/, id);
+      // In English the published formula is given as it is.
+      assert.match(told("what does this show?", put({ kind: "stat", series: [{ id }] }), "en").text, /of sheet A\.5 of the monthly debt bulletin/, id);
+    }
+    // A series with no Spanish text yet.
+    const other = told("¿qué muestra esto?", put({ kind: "stat", series: [{ id: "sfin.debt.pesos-cer" }] })).text;
+    assert.match(other, /Su definición está publicada en inglés/);
+    assert.doesNotMatch(other, /\b(?:Row|sheet|of the)\b/);
+    // Every text is of a series of the catalog that has no definition of its own: a definition has its text in DEFINITION_TEXT_ES.
+    for (const id of Object.keys(SERIES_FORMULA_ES)) {
+      assert.ok(index.get(id), id);
+      assert.ok(!DEFINITIONS.some((definition) => definition.seriesId === id), id);
+    }
+  });
+
+  it("does not answer a message over the limit from the card", async () => {
+    const model = { decide: async () => null, shape: async () => null, formula: async () => null };
+    const long = `¿cuándo fue el máximo?${" ".repeat(MAX_GUIDE_CHARS)}Y pasalo a barras`;
+    await assert.rejects(assistWithWriter(() => about(), long, model), /longer than/);
+    assert.throws(() => assist(about(), long), /longer than/);
   });
 
   it("says what it cannot answer, and sums the card up", () => {

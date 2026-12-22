@@ -196,7 +196,10 @@ function lastOf(history: PanelHistory, view: PresetId | null): PanelEntry | null
 function applied(history: PanelHistory, actions: DashboardAction[], rules: PanelRules): PanelHistory {
   let entry = history.present;
   let next = history.nextSerial;
-  /** The published view the batch put in place of the whole panel, whatever it did to it after. */
+  /**
+   * The published view the batch put in place of the whole panel, whatever cards it added or changed after. A later
+   * replacement of the whole panel that is no view (an empty panel, a panel built whole) loads none.
+   */
   let loaded: PresetId | null = null;
   for (const action of actions) {
     const state = applyActions(entry.state, [action], rules.known);
@@ -218,7 +221,7 @@ function applied(history: PanelHistory, actions: DashboardAction[], rules: Panel
     // A panel changed by hand still belongs to its view. An empty one, or one put together whole, belongs to none.
     const kept = whole || state.widgets.length === 0 ? null : entry.view;
     const published = rules.viewOf(state.widgets);
-    if (action.type === "replaceWidgets") loaded = published ?? loaded;
+    if (action.type === "replaceWidgets") loaded = published;
     entry = { ...entry, state, view: published ?? kept, serials: given.serials };
   }
   const state = withinLimits(entry.state, rules.limits);

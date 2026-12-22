@@ -12,6 +12,7 @@ import {
   FLOW_SERIES_IDS,
   MERVAL_SPLICE_SOURCE_ID,
   SERIES,
+  SERIES_FORMULA_ES,
   definitionsFor,
   flowSeriesIds,
   formatFormula,
@@ -206,7 +207,7 @@ function InfoContent({ widget, title, context }: { widget: WidgetSpec; title: st
 function SeriesFacts({ meta, context }: { meta: SeriesMeta; context: PanelContext }) {
   const { t, locale, index } = context;
   const definition = locale === "es" ? DEFINITIONS.find((item) => item.seriesId === meta.id) : undefined;
-  const translated = definition ? DEFINITION_TEXT_ES[definition.id]?.formula : undefined;
+  const translated = (definition ? DEFINITION_TEXT_ES[definition.id]?.formula : undefined) ?? (locale === "es" ? SERIES_FORMULA_ES[meta.id] : undefined);
   const bounds = index.bounds(meta.id);
   const row = (name: string, value: React.ReactNode, lang?: string) => (
     <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-2">

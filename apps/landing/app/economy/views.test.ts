@@ -347,6 +347,23 @@ test("a panel the chat empties or builds whole is the reader's own, and is saved
   }
 });
 
+test("a message that loads a view and then empties the panel or builds it whole loads no view", () => {
+  // "cargá la vista de deuda y vaciá el panel": the panel that stays is not the view, so no notice may name it.
+  const debt = presetWidgets("debt");
+  const emptied: Loose = { type: "apply", actions: [{ type: "replaceWidgets", widgets: debt }, { type: "replaceWidgets", widgets: [] }] };
+  const rebuilt: Loose = { type: "apply", actions: [{ type: "replaceWidgets", widgets: debt }, { type: "replaceWidgets", widgets: debt.slice(0, 3) }] };
+  for (const action of [emptied, rebuilt]) {
+    const page = run(changed("fx"), action);
+    assert.ok(!kept(page));
+    assert.equal(page.history.present.view, null);
+    assert.equal(page.stored, storedPanel(page.history.present));
+  }
+  // The other order ends on the view: the reader's panel is set aside.
+  const page = run(changed("fx"), { type: "apply", actions: [{ type: "replaceWidgets", widgets: [] }, { type: "replaceWidgets", widgets: debt }] });
+  assert.equal(kept(page)?.opened, "debt");
+  assert.equal(page.history.present.view, "debt");
+});
+
 test("both buttons of the notice, after a view the chat loaded", () => {
   const own = custom();
   const debt = run(own, load("debt"));
