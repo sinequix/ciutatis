@@ -5,6 +5,7 @@ import type { Locale } from "../../lib/routes";
 import {
   DRAFT_KEY,
   SHELF_KEY,
+  afterLook,
   asksAboutDraft,
   draftAfter,
   isUnsaved,
@@ -158,8 +159,9 @@ export interface Notice {
 interface Page {
   history: PanelHistory | null;
   loaded: { rules: PanelRules; today: string } | null;
-  /** The person whose panels this tab has open. It stays after their session ends, so their edits keep being stored for them. */
+  /** The person whose panels this tab has open. While those are on screen it stays, also without a session, so their edits keep being stored for them. */
   owner: string | null;
+  dialog: SavedDialog | null;
 }
 
 export function useSavedPanels({
@@ -198,13 +200,13 @@ export function useSavedPanels({
   const sharing = useRef(false);
 
   // What an answer that took a while finds on the page when it arrives.
-  const page = useRef<Page>({ history, loaded, owner });
+  const page = useRef<Page>({ history, loaded, owner, dialog });
   useLayoutEffect(() => {
-    page.current = { history, loaded, owner };
+    page.current = { history, loaded, owner, dialog };
   });
   /**
    * Who the page believes is here, in every request to the account. It changes in the same step that changes what is on screen,
-   * `arrive` and `adopt`, and never from an answer alone: a request about one person's panel must not say it is another's.
+   * `arrive`, `adopt` and `signedOut`, and never from an answer alone: a request about one person's panel must not say it is another's.
    */
   const believed = useRef<string | null>(null);
   const looks = useRef(0);
@@ -215,9 +217,10 @@ export function useSavedPanels({
 
   // ── The browser's storage ────────────────────────────────────────────────
 
-  const persist = useCallback(() => {
+  /** False when the browser did not keep something of what is on the page. */
+  const persist = useCallback((): boolean => {
     const { history: now, loaded: ready, owner: whose } = page.current;
-    if (!now || !ready) return;
+    if (!now || !ready) return true;
     let kept = true;
     const draft = draftAfter(readKey(DRAFT_KEY), disk.current, now.draft);
     if (draft !== undefined) {
@@ -230,6 +233,7 @@ export function useSavedPanels({
       if (shelf != null) kept = writeKey(SHELF_KEY, shelf) && kept;
     }
     setNotStored(!kept);
+    return kept;
   }, []);
 
   useEffect(() => {
@@ -299,30 +303,51 @@ export function useSavedPanels({
     setArrived(true);
     if (!now || !ready || !before || before === user.id) return false;
     persist();
-    // A dialog about a panel of the other person, what they typed in it, a panel of theirs on its way, and a button that would bring one back.
-    close();
-    turn.current += 1;
-    setOpening(null);
-    setNotice(null);
-    // Whoever comes is asked about the draft on their own account, in the effect below, if they were not yet.
-    setQuestion(false);
-    lastRemoved.current = null;
     const theirs = now.present.panel != null;
-    send({ type: "newPerson", rules: ready.rules });
+    putAway(ready.rules);
     if (theirs) say(t.otherAccount);
     return theirs;
   }
 
+  /** Takes off the screen everything of the person who was here, after `persist` stored it for them. */
+  function putAway(rules: PanelRules) {
+    // A dialog about a panel of theirs, what they typed in it, a panel on its way, and a button that would bring one back.
+    close();
+    turn.current += 1;
+    setOpening(null);
+    setNotice(null);
+    // Whoever comes is asked about the draft on their own account, when they arrive, if they were not yet.
+    setQuestion(false);
+    lastRemoved.current = null;
+    send({ type: "newPerson", rules });
+  }
+
+  /** The session was closed in another tab, or it ended. The next person to read this one can be somebody else. */
+  function signedOut() {
+    const { history: now, loaded: ready, dialog: over } = page.current;
+    setWho(null);
+    if (!now || !ready) return;
+    // The browser could not keep their edits: these are the only ones there are.
+    if (!persist() && Object.values(now.panels).some(isUnsaved)) return;
+    believed.current = null;
+    setOwner(null);
+    setNotOpened(null);
+    putAway(ready.rules);
+    if (now.present.panel != null || over) say(t.signedOut, { label: t.signIn, run: () => setDialog({ kind: "signin", after: { kind: "open", id: null }, ended: false }) });
+  }
+
   /**
    * Asks again who is here: when the tab comes back, and after the account refused a request because the session is another
-   * person's. The page then becomes theirs. What was refused is not sent again: whoever is here now did not ask for it.
+   * person's. The page then becomes theirs, or nobody's. What was refused is not sent again: whoever is here now did not ask for it.
    */
   async function lookAgain(refused: boolean) {
     const mine = ++looks.current;
     const session = await readSession();
     if (mine !== looks.current || !session.known) return;
     const { user } = session;
-    if (!user || user.id === believed.current) return setWho(user);
+    const next = afterLook({ here: user?.id ?? null, believed: believed.current, signingIn: page.current.dialog?.kind === "signin" });
+    if (next === "signed-out") return signedOut();
+    if (!user || next === "same") return setWho(user);
     const wanted = believed.current ? null : notOpened?.id;
     const theirs = adopt(user);
     if (refused && !theirs) fail(t.failures["other-person"]);

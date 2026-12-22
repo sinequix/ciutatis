@@ -74,6 +74,16 @@ export const pressedToSave = (panel: OpenSaved): Pressed => ({ panel: panel.id, 
 /** Whether that is still what is on screen. The browser's Back button works behind a dialog, and can bring something else. */
 export const stillOn = (pressed: Pressed, history: PanelHistory): boolean => pressed.panel === history.present.panel && sameContent(pressed.state, history.present.state);
 
+/**
+ * What a tab does when it asks again who is here. `believed` is whose panels it has. With nobody signed in those go off the
+ * screen: it can be another person who reads it next. Not while the sign-in is open, which says that their panel waits
+ * behind it. A session that ran out looks the same as one that was closed.
+ */
+export function afterLook({ here, believed, signingIn }: { here: string | null; believed: string | null; signingIn: boolean }): "same" | "other" | "signed-out" | "nobody" {
+  if (here) return here === believed ? "same" : "other";
+  return believed && !signingIn ? "signed-out" : "nobody";
+}
+
 // ── What this browser keeps ────────────────────────────────────────────────
 
 /** Edits of a panel that are not in the account. */

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { presetWidgets, type DashboardAction, type DashboardState, type PresetId } from "@ciutatis/economy";
 import {
+  afterLook,
   asksAboutDraft,
   draftAfter,
   draftAtStart,
@@ -597,6 +598,17 @@ test("when another person signs in, no step names a panel of the one before, ope
     assert.equal(readShelf(shelf, "beto").open, null);
     assert.deepEqual(readShelf(shelf, ANA), readShelf(world.shelf, ANA));
   }
+});
+
+test("a tab that finds nobody signed in puts the panels of whoever was there away, and not in the middle of signing in", () => {
+  const look = { here: null, believed: ANA, signingIn: false };
+  assert.equal(afterLook(look), "signed-out");
+  // The session ended, they pressed "Guardar", and they went to another tab to look for their password.
+  assert.equal(afterLook({ ...look, signingIn: true }), "nobody");
+  assert.equal(afterLook({ ...look, believed: null }), "nobody");
+  assert.equal(afterLook({ ...look, here: ANA }), "same");
+  assert.equal(afterLook({ ...look, here: "beto" }), "other");
+  assert.equal(afterLook({ here: ANA, believed: null, signingIn: true }), "other");
 });
 
 test("edits behind a draft the reader chose are offered after a reload, and the draft is still what opens", () => {
