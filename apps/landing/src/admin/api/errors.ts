@@ -81,6 +81,11 @@ const CODE_COPY: Record<string, { title: string; body: string }> = {
     title: "Request timed out",
     body: "This took too long to respond. Please try again in a moment.",
   },
+  // Sign-in, from `workers/api/src/auth/rate-limit.ts`. The longest wait there is 15 minutes.
+  rate_limited: {
+    title: "Too many attempts",
+    body: "Too many attempts. Wait 15 minutes and try again.",
+  },
   // Queued message edits. The editor keeps the person's text in every case.
   queued_comment_revision_conflict: {
     title: "Queue changed",

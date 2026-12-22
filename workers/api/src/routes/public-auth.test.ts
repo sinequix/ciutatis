@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import {
+  authAccounts,
   authSessions,
   authUsers,
   authVerifications,
@@ -100,6 +101,12 @@ const signUp = (email = "ana@example.com", extra: Record<string, unknown> = {}, 
 
 const signIn = (email = "ana@example.com", password = PASSWORD, ip?: string) =>
   call("POST", "/sign-in", { body: { email, password }, ip });
+
+const operatorSignIn = (email = "ana@example.com", password = PASSWORD, ip?: string) =>
+  call("POST", "/api/auth/sign-in/email", { body: { email, password }, ip });
+
+const operatorSignUp = (email = "ana@example.com") =>
+  call("POST", "/api/auth/sign-up/email", { body: { name: "Ana", email, password: PASSWORD } });
 
 const sessionOf = async (cookie?: string) => (await call("GET", "/session", { cookie })).json.user;
 
@@ -249,6 +256,33 @@ describe("sign-up", () => {
   it("answers 409 for an address that has an account", async () => {
     await signUp();
     expect((await signUp(" ANA@example.com ")).status).toBe(409);
+  });
+});
+
+describe("one account per email", () => {
+  beforeEach(() => {
+    env.AUTH_DISABLE_SIGNUP = "false";
+  });
+
+  it.each([
+    ["the citizens' route", signUp, signUp],
+    ["the operators' route", operatorSignUp, operatorSignUp],
+    ["both routes", signUp, operatorSignUp],
+  ])("creates one when two sign-ups arrive at once on %s", async (_, first, second) => {
+    const answers = await Promise.all([first(), second()]);
+    expect(answers.map((answer) => answer.status).sort()).toEqual([200, 409]);
+    expect(answers.find((answer) => answer.status === 409)?.cookie).toBeUndefined();
+    expect(await db.select().from(authUsers)).toHaveLength(1);
+    expect(await db.select().from(authAccounts)).toHaveLength(1);
+    expect((await signIn()).status).toBe(200);
+  });
+
+  it("leaves nothing behind when the account cannot be written, and is not called a duplicate", async () => {
+    const prepare = env.DB.prepare.bind(env.DB);
+    env.DB.prepare = (query: string) => prepare(query.replace(/^insert into "account"/i, 'insert into "missing"'));
+    expect((await operatorSignUp()).status).toBe(500);
+    expect((await signUp()).status).toBe(500);
+    expect(await db.select().from(authUsers)).toHaveLength(0);
   });
 });
 
@@ -472,6 +506,42 @@ describe("attempt limits", () => {
 
     vi.setSystemTime(START.getTime() + 15 * 60_000);
     expect((await signIn()).status).toBe(200);
+  });
+
+  it("counts one account's failures together on the citizens' and the operators' routes", async () => {
+    await signUp();
+    for (let i = 0; i < 5; i++) {
+      expect((await signIn(undefined, "wrong", `198.51.100.${i}`)).status).toBe(400);
+      expect((await operatorSignIn(" ANA@example.com", "wrong", `198.51.101.${i}`)).status).toBe(400);
+    }
+
+    const blocked = await operatorSignIn(undefined, PASSWORD, "198.51.100.99");
+    expect([blocked.status, blocked.json.code]).toEqual([429, "rate_limited"]);
+    expect(Number(blocked.headers.get("retry-after"))).toBe(15 * 60);
+    expect((await signIn(undefined, PASSWORD, "198.51.100.98")).status).toBe(429);
+
+    vi.setSystemTime(START.getTime() + 15 * 60_000);
+    expect((await operatorSignIn()).status).toBe(200);
+  });
+
+  it("answers the operators' route the same for an unknown address", async () => {
+    const statuses = [];
+    for (let i = 0; i < 11; i++) statuses.push((await operatorSignIn("nobody@example.com", "wrong", `198.51.100.${i}`)).status);
+    expect(statuses).toEqual([...Array(10).fill(400), 429]);
+  });
+
+  it("limits one connection on the operators' route", async () => {
+    const statuses = [];
+    for (let i = 0; i < 31; i++) statuses.push((await operatorSignIn(`p${i}@example.com`, "wrong")).status);
+    expect(statuses.filter((status) => status === 429)).toHaveLength(1);
+  });
+
+  it("forgets the failed attempts after a good operator sign-in", async () => {
+    await signUp();
+    for (let round = 0; round < 2; round++) {
+      for (let i = 0; i < 9; i++) await operatorSignIn(undefined, "wrong", `198.51.100.${i}`);
+      expect((await operatorSignIn(undefined, PASSWORD, "198.51.100.50")).status).toBe(200);
+    }
   });
 
   it("forgets the failed attempts after a good sign-in", async () => {

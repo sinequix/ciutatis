@@ -4,9 +4,10 @@ import { authUsers, authAccounts, authSessions, authVerifications } from "@ciuta
 import type { AppContext, AppEnv } from "../lib/types.js";
 import { hashPassword, verifyPassword } from "better-auth/crypto";
 import { accountEmail, accountLink, accountLocale, type AccountLocale } from "../auth/account-emails.js";
+import { createPasswordUser, findUserByEmail, type User } from "../auth/accounts.js";
 import { parseAuthCookie, serializeAuthCookie } from "../auth/cookies.js";
 import { consumeToken, issueToken, purgeExpired, tokenOwner, type TokenPurpose } from "../auth/one-time-tokens.js";
-import { LIMITS, clearAttempts, connectionOf, countAttempt, type Limit } from "../auth/rate-limit.js";
+import { LIMITS, clearAttempts, connectionOf, overLimit, signInOverLimit } from "../auth/rate-limit.js";
 import { forgetSessionCopies, isOperator, openSession, renewCitizenSession } from "../auth/sessions.js";
 import { emailAvailable, sendEmail, type EmailOutcome } from "../lib/email.js";
 import { publicSite } from "../lib/site-url.js";
@@ -27,8 +28,6 @@ const MAX_EMAIL_LENGTH = 254;
 const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 /** The widget in the sign-up form declares this same action. */
 const SIGN_UP_ACTION = "citizen-sign-up";
-
-type User = typeof authUsers.$inferSelect;
 
 const publicUser = (user: Pick<User, "id" | "email" | "name" | "emailVerified">) => ({
   id: user.id,
@@ -55,19 +54,6 @@ async function readBody(c: AppContext): Promise<Record<string, unknown> | null> 
   }
 }
 
-/** A 429 if this attempt goes over any of the limits, or null. */
-async function overLimit(c: AppContext, checks: Array<[Limit, string]>): Promise<Response | null> {
-  for (const [limit, subject] of checks) {
-    const wait = await countAttempt(c, limit, subject);
-    if (wait !== null) {
-      return c.json({ error: "Too many attempts. Try again later.", code: "rate_limited" }, 429, {
-        "Retry-After": String(wait),
-      });
-    }
-  }
-  return null;
-}
-
 /** Answers first and works after. Outside the Workers runtime there is no "after", so it waits. */
 async function afterResponse(c: AppContext, work: Promise<void>): Promise<void> {
   const logged = work.catch((error) => {
@@ -90,11 +76,6 @@ async function emailLink(
   const token = await issueToken(c.get("db"), purpose, user.id);
   const link = accountLink(publicSite(c.env), locale, purpose, token);
   return sendEmail(c.env, user.email, accountEmail(locale, purpose, link));
-}
-
-async function findUserByEmail(c: AppContext, email: string): Promise<User | null> {
-  const [user] = await c.get("db").select().from(authUsers).where(eq(authUsers.email, email));
-  return user ?? null;
 }
 
 async function findUserById(c: AppContext, id: string): Promise<User | null> {
@@ -165,27 +146,10 @@ export function publicAuthRoutes() {
       reportTurnstileOff(c.env);
     }
 
-    if (await findUserByEmail(c, email)) {
-      return c.json({ error: "An account with this email already exists", code: "exists" }, 409);
-    }
-
-    const now = new Date().toISOString();
-    const user = { id: crypto.randomUUID(), name, email, emailVerified: false, createdAt: now, updatedAt: now };
+    let user: User | null;
     try {
-      const passwordHash = await hashPassword(password);
-      const db = c.get("db");
-      await db.batch([
-        db.insert(authUsers).values(user),
-        db.insert(authAccounts).values({
-          id: crypto.randomUUID(),
-          accountId: email,
-          providerId: "credential",
-          userId: user.id,
-          password: passwordHash,
-          createdAt: now,
-          updatedAt: now,
-        }),
-      ]);
+      user = await createPasswordUser(c.get("db"), { name, email, password });
+      if (!user) return c.json({ error: "An account with this email already exists", code: "exists" }, 409);
       await openSession(c, user.id);
     } catch {
       return c.json({ error: "Failed to create account", code: "failed" }, 500);
@@ -212,15 +176,12 @@ export function publicAuthRoutes() {
       return c.json({ error: "Email and password are required", code: "required" }, 400);
     }
 
-    const limited = await overLimit(c, [
-      [LIMITS.signInByConnection, connectionOf(c)],
-      [LIMITS.signInByAccount, email],
-    ]);
+    const limited = await signInOverLimit(c, email);
     if (limited) return limited;
 
     const rejected = () => c.json({ error: "Invalid email or password", code: "invalid_credentials" }, 400);
 
-    const user = await findUserByEmail(c, email);
+    const user = await findUserByEmail(c.get("db"), email);
     if (!user) return rejected();
 
     const [account] = await c
@@ -320,7 +281,7 @@ export function publicAuthRoutes() {
     await afterResponse(
       c,
       (async () => {
-        const user = await findUserByEmail(c, email);
+        const user = await findUserByEmail(c.get("db"), email);
         // Operators recover access through their institution, not through this public door.
         if (!user || (await isOperator(c.get("db"), user.id))) return;
         await emailLink(c, "citizen-reset-password", user, locale);

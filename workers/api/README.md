@@ -75,8 +75,21 @@ Secret key of the Turnstile widget in the public sign-up form. See below.
   work, nobody can verify an email or recover a password, and the page says so.
 - **Turnstile.** Off until both `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` are set. While it is off on the public site,
   every sign-up logs `[public-auth] Turnstile is off`. Allow `ciutatis.com` and `www.ciutatis.com` in the widget.
-- **Attempt limits and single-use links** are rows of the `verification` table that expire. No migration is needed.
+- **Attempt limits and single-use links** are rows of the `verification` table that expire. The operators' sign-in
+  (`/api/auth/sign-in/email`) shares the sign-in limits: failures on either route count for the same account.
 - **Operators** cannot recover a password here: the request gets the same answer as any other and no email goes out.
+
+### One account per email
+
+The unique index on `user.email` comes with migration `0012_user_email_unique.sql`. It fails, and changes nothing, if an
+email is already repeated. Before applying it, look for repeated emails. This only reads:
+
+```sh
+wrangler d1 execute ciutatis-db --remote --command 'SELECT lower(trim(email)) AS email, count(*) AS accounts, group_concat(id) AS ids FROM "user" GROUP BY lower(trim(email)) HAVING count(*) > 1'
+```
+
+No rows means it is safe to apply. The worker runs with or without the index, so either can be deployed first. Until the
+index is there, two sign-ups at the same time can still create two accounts.
 
 Tests run the routes on SQLite in memory with the real migrations. From the repository root:
 

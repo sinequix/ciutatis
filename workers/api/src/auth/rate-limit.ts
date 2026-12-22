@@ -4,7 +4,7 @@ import type { AppContext } from "../lib/types.js";
 import { hmacSha256 } from "../lib/crypto.js";
 
 /**
- * Attempt counters for the public account routes.
+ * Attempt counters for the public account routes and the operators' sign-in.
  *
  * They are kept in D1 and not in KV: KV reads can be a minute old, and the free
  * plan's daily KV writes are few enough for an attacker to use up. A counter is a
@@ -81,6 +81,26 @@ export async function countAttempt(c: AppContext, limit: Limit, subject: string)
   if (Number(row.count) <= limit.max) return null;
   return Math.max(1, Math.ceil((Date.parse(row.resetsAt) - now) / 1_000));
 }
+
+/** A 429 if this attempt goes over any of the limits, or null. */
+export async function overLimit(c: AppContext, checks: Array<[Limit, string]>): Promise<Response | null> {
+  for (const [limit, subject] of checks) {
+    const wait = await countAttempt(c, limit, subject);
+    if (wait !== null) {
+      return c.json({ error: "Too many attempts. Try again later.", code: "rate_limited" }, 429, {
+        "Retry-After": String(wait),
+      });
+    }
+  }
+  return null;
+}
+
+/** Both sign-in routes, citizens' and operators', count together: either one opens the same accounts. */
+export const signInOverLimit = (c: AppContext, email: string) =>
+  overLimit(c, [
+    [LIMITS.signInByConnection, connectionOf(c)],
+    [LIMITS.signInByAccount, email],
+  ]);
 
 export async function clearAttempts(c: AppContext, limit: Limit, subject: string): Promise<void> {
   await c.get("db").delete(authVerifications).where(eq(authVerifications.id, await rowId(c, limit, subject)));

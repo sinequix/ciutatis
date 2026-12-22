@@ -1,9 +1,11 @@
 import { Hono } from "hono";
 import { eq, and } from "drizzle-orm";
-import { authUsers, authAccounts, authSessions } from "@ciutatis/db-cloudflare";
+import { authAccounts, authSessions } from "@ciutatis/db-cloudflare";
 import type { AppContext, AppEnv } from "../lib/types.js";
-import { hashPassword, verifyPassword } from "better-auth/crypto";
+import { verifyPassword } from "better-auth/crypto";
+import { createPasswordUser, findUserByEmail } from "../auth/accounts.js";
 import { parseAuthCookie, serializeAuthCookie } from "../auth/cookies.js";
+import { LIMITS, clearAttempts, signInOverLimit } from "../auth/rate-limit.js";
 import { openSession } from "../auth/sessions.js";
 import { deleteSessionFromKV } from "../session/kv.js";
 
@@ -45,11 +47,10 @@ export function authRoutes() {
 
     const trimmedEmail = email.trim().toLowerCase();
 
-    const user = await db
-      .select()
-      .from(authUsers)
-      .where(eq(authUsers.email, trimmedEmail))
-      .then((rows: any[]) => rows[0] ?? null);
+    const limited = await signInOverLimit(c, trimmedEmail);
+    if (limited) return limited;
+
+    const user = await findUserByEmail(db, trimmedEmail);
 
     if (!user) {
       return c.json({ error: "Invalid email or password" }, 400);
@@ -77,6 +78,7 @@ export function authRoutes() {
     }
 
     try {
+      await clearAttempts(c, LIMITS.signInByAccount, trimmedEmail);
       return await createSession(c, {
         id: user.id,
         email: user.email,
@@ -123,44 +125,10 @@ export function authRoutes() {
       return c.json({ error: "Name, email, and password are required" }, 400);
     }
 
-    const existingUser = await db
-      .select()
-      .from(authUsers)
-      .where(eq(authUsers.email, trimmedEmail))
-      .then((rows: any[]) => rows[0] ?? null);
-
-    if (existingUser) {
-      return c.json({ error: "An account with this email already exists" }, 409);
-    }
-
-    const now = new Date().toISOString();
-    const userId = crypto.randomUUID();
-    const accountId = crypto.randomUUID();
-
     try {
-      const passwordHash = await hashPassword(password);
-      await db.insert(authUsers).values({
-        id: userId,
-        name: trimmedName,
-        email: trimmedEmail,
-        emailVerified: false,
-        createdAt: now,
-        updatedAt: now,
-      });
-      await db.insert(authAccounts).values({
-        id: accountId,
-        accountId: trimmedEmail,
-        providerId: "credential",
-        userId,
-        password: passwordHash,
-        createdAt: now,
-        updatedAt: now,
-      });
-      return await createSession(c, {
-        id: userId,
-        email: trimmedEmail,
-        name: trimmedName,
-      });
+      const user = await createPasswordUser(db, { name: trimmedName, email: trimmedEmail, password });
+      if (!user) return c.json({ error: "An account with this email already exists" }, 409);
+      return await createSession(c, user);
     } catch {
       return c.json({ error: "Failed to create account" }, 500);
     }
