@@ -84,7 +84,7 @@ export async function openAtStart({ search, shared, rules, today }: { search: st
 }
 
 /** What signing in was for. `id` is the panel "Guardar" was pressed on, when the session ended while it was saved. */
-export type After = { kind: "save"; id?: string } | { kind: "open"; id: string | null };
+export type After = { kind: "save"; id?: string } | { kind: "open"; id: string | null } | { kind: "share" };
 
 export interface SaveFields {
   title: string;
@@ -92,11 +92,23 @@ export interface SaveFields {
   followLatest: boolean;
 }
 
+/** What the dialog that publishes has typed in it. */
+export interface ShareFields {
+  title: string;
+  note: string;
+  /** Zero is without an expiry. */
+  days: number;
+  author: { displayName: string; handle: string; role: string; organization: string };
+}
+
 export type SavedDialog =
   | { kind: "signin"; after: After; ended: boolean }
   | { kind: "save"; how: "draft" | "copy"; reason?: string }
   | { kind: "conflict"; id: string; updatedAt: string }
-  | { kind: "panels" };
+  | { kind: "panels" }
+  /** What is on screen is not in the account as it is, and only what is there can be published. */
+  | { kind: "share-first" }
+  | { kind: "share"; id: string };
 
 export interface Notice {
   text: string;
@@ -137,6 +149,10 @@ export function useSavedPanels({
   const [notStored, setNotStored] = useState(false);
   /** What was typed in the save dialog, when it had to give its place to the sign-in. */
   const [fields, setFields] = useState<SaveFields | null>(null);
+  /** The same, of the dialog that publishes. */
+  const [shareFields, setShareFields] = useState<ShareFields | null>(null);
+  /** "Compartir" was pressed, and the panel is being saved on the way there. */
+  const sharing = useRef(false);
 
   // What an answer that took a while finds on the page when it arrives.
   const page = useRef<Page>({ history, loaded, owner });
@@ -200,10 +216,19 @@ export function useSavedPanels({
   }, [notice]);
 
   const close = useCallback(() => {
+    sharing.current = false;
     setDialog(null);
     setProblem(null);
     setFields(null);
+    setShareFields(null);
   }, []);
+
+  /** After a save that went well: the dialog goes away, or gives its place to the one that publishes. */
+  function finish(id: string) {
+    const goesOn = sharing.current;
+    close();
+    if (goesOn) setDialog({ kind: "share", id });
+  }
 
   // ── Who is here ──────────────────────────────────────────────────────────
 
@@ -221,6 +246,8 @@ export function useSavedPanels({
     persist();
     // What the other person typed, and a button that would bring a panel of theirs back.
     setFields(null);
+    setShareFields(null);
+    sharing.current = false;
     setNotice(null);
     const theirs = now.present.panel != null;
     for (const id of Object.keys(now.panels)) send({ type: "forget", id, rules: ready.rules });
@@ -360,7 +387,7 @@ export function useSavedPanels({
         send({ type: "saved", panel: back.panel, sent, whole });
         const done = away ? t.savedIn(back.panel.title) : t.saved;
         say(whole ? done : `${done}. ${t.dropped(back.dropped)}`);
-        return close();
+        return away ? close() : finish(panel.id);
       }
     }
     const failure = answer.ok ? "generic" : answer.failure;
@@ -376,9 +403,10 @@ export function useSavedPanels({
     if (failure === "signed-out") return setDialog({ kind: "signin", after: { kind: "save", id: panel.id }, ended: true });
     if (failure === "not-found") return setDialog({ kind: "save", how: "copy", reason: t.deletedElsewhere });
     const why = `${t.failures[failure]} ${t.notLost}`;
-    // In the dialog of the newer version it is said there: the page behind is out of reach.
-    if (over) setProblem(why);
-    else fail(why);
+    // In a dialog it is said there: the page behind is out of reach.
+    if (over || dialog?.kind === "share-first") return setProblem(why);
+    sharing.current = false;
+    fail(why);
   }
 
   /** Saves what is on screen as a new panel. */
@@ -400,7 +428,7 @@ export function useSavedPanels({
       send({ type: "saved", panel: back.panel, sent, whole });
       if (wasDraft) answered();
       say(whole ? t.savedIn(back.panel.title) : `${t.savedIn(back.panel.title)}. ${t.dropped(back.dropped)}`);
-      return close();
+      return finish(back.panel.id);
     }
     const failure = answer.ok ? "generic" : answer.failure;
     if (failure === "signed-out") {
@@ -416,29 +444,73 @@ export function useSavedPanels({
     void refresh();
   }
 
-  /** "Guardar": a panel of the account is saved where it was, and anything else gets a name first. */
-  async function save() {
-    if (writing.current) return;
-    if (who === undefined || who === "unknown") {
+  /** Whether there is somebody signed in to go on with. If there is nobody, it asks them to, for `after`. */
+  async function somebody(after: After): Promise<boolean> {
+    if (who && who !== "unknown") return true;
+    if (who !== null) {
       writing.current = true;
       setWorking(true);
       const session = await readSession();
       writing.current = false;
       setWorking(false);
-      if (!session.known) return fail(`${t.failures.unavailable} ${t.notLost}`);
-      if (!session.user) {
-        setWho(null);
-        return setDialog({ kind: "signin", after: { kind: "save" }, ended: false });
+      if (!session.known) {
+        fail(`${t.failures.unavailable} ${t.notLost}`);
+        return false;
       }
-      if (adopt(session.user)) return;
-    } else if (who === null) {
-      return setDialog({ kind: "signin", after: { kind: "save" }, ended: false });
+      if (session.user) return !adopt(session.user);
+      setWho(null);
     }
+    setDialog({ kind: "signin", after, ended: false });
+    return false;
+  }
+
+  /** "Guardar": a panel of the account is saved where it was, and anything else gets a name first. */
+  async function save() {
+    if (writing.current || !(await somebody({ kind: "save" }))) return;
     const now = page.current.history;
     const panel = now && onScreen(now);
     if (!panel) return nameIt("draft");
     if (!isUnsaved(panel)) return say(t.nothingToSave);
     await put(panel);
+  }
+
+  // ── Publishing ───────────────────────────────────────────────────────────
+
+  /** What goes out is the panel as the account has it. One with edits, or that is not there, is saved first. */
+  function shareWhatIsHere() {
+    const { history: now } = page.current;
+    const panel = now && onScreen(now);
+    setProblem(null);
+    if (panel && !isUnsaved(panel)) return setDialog({ kind: "share", id: panel.id });
+    sharing.current = true;
+    setDialog({ kind: "share-first" });
+  }
+
+  /** "Compartir". Nothing is published from here: the dialog says what would go out, and has the button. */
+  async function share() {
+    if (writing.current || !(await somebody({ kind: "share" }))) return;
+    shareWhatIsHere();
+  }
+
+  function saveFirst() {
+    const { history: now } = page.current;
+    const panel = now && onScreen(now);
+    if (panel) void put(panel);
+    else nameIt("draft");
+  }
+
+  /** The session ended while they were publishing. What they typed waits for them. */
+  function shareSignedOut(typed: ShareFields) {
+    setWho(null);
+    setShareFields(typed);
+    setDialog({ kind: "signin", after: { kind: "share" }, ended: true });
+  }
+
+  /** The account has a newer version than the one they were about to publish. */
+  function shareConflict(id: string, updatedAt: string) {
+    send({ type: "newer", id, updatedAt });
+    sharing.current = true;
+    setDialog({ kind: "conflict", id, updatedAt });
   }
 
   /** Goes on with what the sign-in was for. */
@@ -448,9 +520,10 @@ export function useSavedPanels({
     const now = page.current.history;
     if (adopt(user) || !now) return;
     const panel = onScreen(now);
+    if (after.kind === "share") return shareWhatIsHere();
     if (after.kind === "save") {
       // Only the panel "Guardar" was pressed on goes up. The browser's Back button can have changed the one on screen.
-      if (after.id && after.id !== panel?.id) return;
+      if (after.id && after.id !== panel?.id) return close();
       // What was typed is still there, for a session that ended in the middle of a "Guardar como…".
       if (!panel || fields) return nameIt(panel ? "copy" : "draft");
       return isUnsaved(panel) ? void put(panel) : say(t.nothingToSave);
@@ -549,6 +622,7 @@ export function useSavedPanels({
     working,
     problem,
     fields,
+    shareFields,
     notStored: notStored && (unsaved || draftWork != null),
     panels,
     withEdits,
@@ -558,6 +632,10 @@ export function useSavedPanels({
     save,
     saveAs: () => nameIt("copy"),
     create,
+    share,
+    saveFirst,
+    shareSignedOut,
+    shareConflict,
     onSignedIn: signedIn,
     close,
     seeNewest,

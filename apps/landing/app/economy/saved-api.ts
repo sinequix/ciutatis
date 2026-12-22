@@ -9,7 +9,7 @@ import type { SavedPanel, SavedSummary } from "./saved";
 
 /** A build without the worker's routes has nowhere to save, and then the page offers none of this. */
 export const SAVING = DECIDE_BASE !== "";
-const BASE = `${DECIDE_BASE}/me/panels`;
+const BASE = `${DECIDE_BASE}/me`;
 const TIMEOUT_MS = 12_000;
 
 export const FAILURES = [
@@ -72,7 +72,11 @@ function panelFrom(body: unknown): { panel: SavedPanel; dropped: DroppedParts } 
   return { panel: { ...summary, state: state as DashboardState }, dropped: { ...NOTHING_DROPPED, widgets: count(lost.widgets), changed: count(lost.changed), compare: lost.compare === true } };
 }
 
-async function call<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body: unknown, read: (body: unknown) => T | null): Promise<Answer<T>> {
+/** What came back, or that nothing did. `body` is null when it was not JSON: something in front of the worker answered. */
+export type AccountResponse = { reached: true; ok: boolean; status: number; body: unknown } | { reached: false; failure: "timeout" | "offline" };
+
+/** A request with the session to the routes of the person who is signed in, `/api/economy/me/*`. */
+export async function askAccount(method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<AccountResponse> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
@@ -85,14 +89,20 @@ async function call<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, 
       signal: controller.signal,
     });
     const answer: unknown = await response.json().catch(() => null);
-    if (!response.ok) return failureFrom(response.status, answer);
-    const data = read(answer);
-    return data == null ? { ok: false, failure: "unavailable" } : { ok: true, data };
+    return { reached: true, ok: response.ok, status: response.status, body: answer };
   } catch {
-    return { ok: false, failure: controller.signal.aborted ? "timeout" : "offline" };
+    return { reached: false, failure: controller.signal.aborted ? "timeout" : "offline" };
   } finally {
     window.clearTimeout(timer);
   }
+}
+
+async function call<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body: unknown, read: (body: unknown) => T | null): Promise<Answer<T>> {
+  const answer = await askAccount(method, `/panels${path}`, body);
+  if (!answer.reached) return { ok: false, failure: answer.failure };
+  if (!answer.ok) return failureFrom(answer.status, answer.body);
+  const data = read(answer.body);
+  return data == null ? { ok: false, failure: "unavailable" } : { ok: true, data };
 }
 
 export interface PanelList {

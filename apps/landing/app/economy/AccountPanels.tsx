@@ -3,6 +3,7 @@ import { ArrowRight } from "lucide-react";
 import { routePath, type Locale } from "../../lib/routes";
 import { Dialog } from "./Dialog";
 import { MyPanels } from "./MyPanels";
+import { MyShares } from "./MyShares";
 import { SHELF_KEY, unsavedIn } from "./saved";
 import { SAVING } from "./saved-api";
 import { SAVED_COPY } from "./saved-copy";
@@ -61,6 +62,9 @@ export default function AccountPanels({
         </a>
       </div>
       <MyPanels locale={locale} panels={panels} unsaved={unsaved} href={(id) => `${economy}${viewSearch("", null, locale, id)}`} />
+      <div className="mt-8">
+        <MyShares key={owner} locale={locale} />
+      </div>
       {asks ? (
         <Dialog title={t.signOutTitle} closeLabel={t.close} onClose={onStay}>
           <p className="text-sm leading-relaxed">{t.signOutBody(unsaved.size)}</p>

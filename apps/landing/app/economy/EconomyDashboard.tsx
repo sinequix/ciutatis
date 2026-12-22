@@ -516,7 +516,7 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
           <button type="button" className={tool} onClick={resetView} disabled={saved.panel ? !saved.unsaved : view != null && !modified} title={resetLabel} aria-label={resetLabel}>
             <RotateCcw className="h-3.5 w-3.5" />
           </button>
-          {SAVING ? <SaveTools saved={saved} /> : null}
+          {SAVING ? <SaveTools saved={saved} locale={locale} /> : null}
           {!dockOpen ? (
             <button
               ref={dockButton}
@@ -640,7 +640,7 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
       {builder ? <Builder context={context} initial={builder.widget} onClose={() => setBuilder(null)} /> : null}
       {SAVING ? (
         <>
-          <SavedDialogs saved={saved} locale={locale} today={loaded.today} name={view ? t.presets[view] : null} />
+          <SavedDialogs saved={saved} locale={locale} today={loaded.today} name={view ? t.presets[view] : null} context={context} />
           <SavedNotice saved={saved} />
         </>
       ) : null}

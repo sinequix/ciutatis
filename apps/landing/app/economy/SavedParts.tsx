@@ -1,13 +1,16 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
-import { ArrowRight, CopyPlus, FolderOpen, Save, X } from "lucide-react";
+import { ArrowRight, CopyPlus, FolderOpen, Save, Share2, X } from "lucide-react";
 import { MAX_PANEL_NOTE, MAX_PANEL_TITLE, MAX_SAVED_PANELS, endsAtLatest } from "@ciutatis/economy";
 import { fetchAccountConfig, type AccountConfig } from "../../lib/account";
 import { routePath, type Locale } from "../../lib/routes";
 import { AccountAuth } from "../account/AccountAuth";
 import { Dialog } from "./Dialog";
 import { MyPanels } from "./MyPanels";
-import { COPY, dayNumber, formatDay } from "./lib";
+import { MyShares } from "./MyShares";
+import { ShareDialog, ShareFirst } from "./ShareDialog";
+import { COPY, dayNumber, formatDay, type PanelContext } from "./lib";
 import { savedDate } from "./saved-copy";
+import { SHARE_COPY } from "./share-copy";
 import { FOCUS_RING } from "./shell";
 import type { SaveFields, SavedPanels } from "./useSavedPanels";
 import { viewSearch } from "./views";
@@ -18,7 +21,7 @@ const ADMIN = process.env.NEXT_PUBLIC_ADMIN_SHELL_URL ?? "https://admin.ciutatis
 
 // ── Toolbar ────────────────────────────────────────────────────────────────
 
-export function SaveTools({ saved }: { saved: SavedPanels }) {
+export function SaveTools({ saved, locale }: { saved: SavedPanels; locale: Locale }) {
   const { t, panel, unsaved, working } = saved;
   return (
     <>
@@ -33,6 +36,10 @@ export function SaveTools({ saved }: { saved: SavedPanels }) {
           <span className="hidden sm:inline">{t.saveAs}</span>
         </button>
       ) : null}
+      <button type="button" className={TOOL} onClick={() => void saved.share()} aria-haspopup="dialog" aria-disabled={working}>
+        <Share2 className="h-3.5 w-3.5" />
+        {SHARE_COPY[locale].share}
+      </button>
       {saved.signedIn ? (
         <button type="button" className={TOOL} onClick={saved.showPanels} aria-haspopup="dialog">
           <FolderOpen className="h-3.5 w-3.5" />
@@ -294,15 +301,49 @@ function SignIn({ saved, locale, body }: { saved: SavedPanels; locale: Locale; b
   );
 }
 
-export function SavedDialogs({ saved, locale, today, name }: { saved: SavedPanels; locale: Locale; today: string; /** The view the draft is on, to suggest a title. */ name: string | null }) {
+export function SavedDialogs({
+  saved,
+  locale,
+  today,
+  name,
+  context,
+}: {
+  saved: SavedPanels;
+  locale: Locale;
+  today: string;
+  /** The view the draft is on, to suggest a title. */
+  name: string | null;
+  context: PanelContext;
+}) {
   const { t, dialog, panel, working, problem, panels } = saved;
+  const share = SHARE_COPY[locale];
   if (!dialog) return null;
 
   if (dialog.kind === "signin") {
-    const saving = dialog.after.kind === "save";
+    const [title, body] = { save: [t.signInTitle, t.signInBody], open: [t.signInOpenTitle, t.signInOpenBody], share: [share.title, share.signIn] }[dialog.after.kind];
     return (
-      <Dialog key="signin" title={saving ? t.signInTitle : t.signInOpenTitle} closeLabel={t.close} onClose={saved.close}>
-        <SignIn saved={saved} locale={locale} body={dialog.ended ? t.sessionEnded : saving ? t.signInBody : t.signInOpenBody} />
+      <Dialog key="signin" title={title!} closeLabel={t.close} onClose={saved.close}>
+        <SignIn saved={saved} locale={locale} body={dialog.ended ? t.sessionEnded : body!} />
+      </Dialog>
+    );
+  }
+
+  if (dialog.kind === "share-first") {
+    return (
+      <Dialog key="share-first" title={share.title} closeLabel={t.close} onClose={saved.close}>
+        <ShareFirst saved={saved} locale={locale}>
+          {problem ? <Problem>{problem}</Problem> : null}
+        </ShareFirst>
+      </Dialog>
+    );
+  }
+
+  if (dialog.kind === "share") {
+    // The browser's Back button can have changed the panel behind the dialog, and it was of the other one.
+    if (panel?.id !== dialog.id) return null;
+    return (
+      <Dialog key="share" title={share.title} closeLabel={t.close} onClose={saved.close}>
+        <ShareDialog saved={saved} panel={panel} locale={locale} today={formatDay(dayNumber(today), locale)} context={context} />
       </Dialog>
     );
   }
@@ -354,6 +395,9 @@ export function SavedDialogs({ saved, locale, today, name }: { saved: SavedPanel
         href={(id) => viewSearch("", null, locale, id)}
         onOpen={(item) => void saved.open(item.id, { seen: item.updatedAt })}
       />
+      <div className="mt-6">
+        <MyShares locale={locale} />
+      </div>
       <p className="mt-4 text-xs">
         <a href={routePath(locale, "account")} className={`inline-flex items-center gap-1.5 rounded font-medium underline ${FOCUS_RING}`}>
           {t.inAccountPage}
