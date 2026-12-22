@@ -40,6 +40,15 @@ export function usePanelList(owner: string | null, events: PanelListEvents = {})
   const [gone, setGone] = useState<{ panel: SavedSummary; copy: PanelCopy | null } | null>(null);
   const [said, setSaid] = useState<{ kind: "renamed" | "restored"; title: string } | null>(null);
   const asked = useRef(0);
+  // Another person signed in: the titles of the one before are not theirs to see, nor to take back.
+  const [whose, setWhose] = useState(owner);
+  if (whose !== owner) {
+    setWhose(owner);
+    setList(null);
+    setFailure(null);
+    setGone(null);
+    setSaid(null);
+  }
 
   const refresh = useCallback(async () => {
     const turn = ++asked.current;

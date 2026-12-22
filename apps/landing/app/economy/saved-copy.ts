@@ -137,6 +137,9 @@ const es = {
   } as Record<Failure, string>,
   /** After a failed save: what the reader most needs to know. */
   notLost: "Tus cambios siguen acá.",
+  /** It failed after the reader went on to something else. */
+  notSaved: (title: string) => `No se guardó «${title}». Tus cambios siguen en ese panel: volvé y guardalo de nuevo.`,
+  backToPanel: "Volver a ese panel",
 };
 
 export type SavedCopy = typeof es;
@@ -259,6 +262,8 @@ const en: SavedCopy = {
     generic: "That did not work. Try again.",
   },
   notLost: "Your changes are still here.",
+  notSaved: (title) => `“${title}” was not saved. Your changes are still in that panel: go back and save it again.`,
+  backToPanel: "Back to that panel",
 };
 
 export const SAVED_COPY: Record<Locale, SavedCopy> = { es, en };

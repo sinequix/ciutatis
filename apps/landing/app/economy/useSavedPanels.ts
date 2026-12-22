@@ -82,8 +82,8 @@ export async function openAtStart({ search, shared, rules, today }: { search: st
   return alone ? { session, ...alone, notOpened: null } : { ...nothing, session, notOpened };
 }
 
-/** What signing in was for. */
-export type After = { kind: "save" } | { kind: "open"; id: string | null };
+/** What signing in was for. `id` is the panel "Guardar" was pressed on, when the session ended while it was saved. */
+export type After = { kind: "save"; id?: string } | { kind: "open"; id: string | null };
 
 export interface SaveFields {
   title: string;
@@ -218,6 +218,9 @@ export function useSavedPanels({
     setArrived(true);
     if (!now || !ready || !before || before === user.id) return false;
     persist();
+    // What the other person typed, and a button that would bring a panel of theirs back.
+    setFields(null);
+    setNotice(null);
     const theirs = now.present.panel != null;
     for (const id of Object.keys(now.panels)) send({ type: "forget", id, rules: ready.rules });
     if (theirs) say(t.otherAccount);
@@ -347,24 +350,29 @@ export function useSavedPanels({
     const answer = await changePanel(panel.id, over ? { ...body, updatedAt: over } : body);
     writing.current = false;
     setWorking(false);
+    // They can go on to something else while it travels. The answer is still about this panel.
+    const away = page.current.history?.present.panel !== panel.id;
     if (answer.ok) {
       const back = settled(answer.data.panel, null, ready.rules, ready.today, answer.data.dropped);
       if (back) {
         const whole = !lostSomething(back.dropped);
         send({ type: "saved", panel: back.panel, sent, whole });
-        say(whole ? t.saved : `${t.saved}. ${t.dropped(back.dropped)}`);
+        const done = away ? t.savedIn(back.panel.title) : t.saved;
+        say(whole ? done : `${done}. ${t.dropped(back.dropped)}`);
         return close();
       }
     }
     const failure = answer.ok ? "generic" : answer.failure;
-    if (!answer.ok && answer.failure === "conflict" && answer.updatedAt) {
-      send({ type: "newer", id: panel.id, updatedAt: answer.updatedAt });
-      return setDialog({ kind: "conflict", id: panel.id, updatedAt: answer.updatedAt });
+    const newer = !answer.ok && answer.failure === "conflict" ? answer.updatedAt : undefined;
+    if (newer) send({ type: "newer", id: panel.id, updatedAt: newer });
+    if (failure === "signed-out") setWho(null);
+    if (away) {
+      // The dialogs below are about what is on screen, and this panel is not: it is said, with the way back to it.
+      close();
+      return fail(t.notSaved(panel.title), { label: t.backToPanel, run: () => send({ type: "panel", id: panel.id, rules: ready.rules }) });
     }
-    if (failure === "signed-out") {
-      setWho(null);
-      return setDialog({ kind: "signin", after: { kind: "save" }, ended: true });
-    }
+    if (newer) return setDialog({ kind: "conflict", id: panel.id, updatedAt: newer });
+    if (failure === "signed-out") return setDialog({ kind: "signin", after: { kind: "save", id: panel.id }, ended: true });
     if (failure === "not-found") return setDialog({ kind: "save", how: "copy", reason: t.deletedElsewhere });
     const why = `${t.failures[failure]} ${t.notLost}`;
     // In the dialog of the newer version it is said there: the page behind is out of reach.
@@ -440,6 +448,8 @@ export function useSavedPanels({
     if (adopt(user) || !now) return;
     const panel = onScreen(now);
     if (after.kind === "save") {
+      // Only the panel "Guardar" was pressed on goes up. The browser's Back button can have changed the one on screen.
+      if (after.id && after.id !== panel?.id) return;
       // What was typed is still there, for a session that ended in the middle of a "Guardar como…".
       if (!panel || fields) return nameIt(panel ? "copy" : "draft");
       return isUnsaved(panel) ? void put(panel) : say(t.nothingToSave);
@@ -454,6 +464,7 @@ export function useSavedPanels({
     const { history: now, loaded: ready } = page.current;
     const mine = now && onScreen(now);
     if (!mine || !ready || writing.current) return;
+    if (dialog?.kind !== "conflict" || dialog.id !== mine.id) return close();
     writing.current = true;
     setWorking(true);
     setProblem(null);
@@ -470,7 +481,9 @@ export function useSavedPanels({
   function saveOver() {
     const now = page.current.history;
     const mine = now && onScreen(now);
-    if (mine && dialog?.kind === "conflict") void put(mine, dialog.updatedAt);
+    // Back can have changed the panel behind the dialog, and the version in it is of the other one.
+    if (dialog?.kind !== "conflict" || dialog.id !== mine?.id) return close();
+    void put(mine, dialog.updatedAt);
   }
 
   // ── The draft of this browser ────────────────────────────────────────────

@@ -43,7 +43,8 @@ export default function AccountPanels({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const unsaved = useMemo(() => new Set(unsavedIn(readKey(SHELF_KEY), owner).map((item) => item.id)), [owner, list, gone, leaving]);
 
-  const asks = leaving && unsaved.size > 0;
+  // A build without the routes draws nothing here, so it cannot ask: leaving goes on.
+  const asks = SAVING && leaving && unsaved.size > 0;
   useEffect(() => {
     if (leaving && !asks) onLeave();
   }, [leaving, asks, onLeave]);

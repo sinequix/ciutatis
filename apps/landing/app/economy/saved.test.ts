@@ -364,6 +364,19 @@ test("Guardar writes the panel that is open, and what changed while it travelled
   assert.equal(state(late).widgets.length, state(edited).widgets.length - 1);
 });
 
+test("what the server left out of an open panel goes as a step, and an undo brings it back", () => {
+  const edited = run(openSaved(reader(), "p1"), drop("w1"));
+  const sent = state(edited);
+  const stored = { ...edited.account.get("p1")!, state: { ...sent, widgets: sent.widgets.slice(1) }, updatedAt: version() };
+  const panel = settled(stored, null, rules, TODAY)!.panel;
+  const after = run(edited, { type: "saved", panel, sent, whole: false });
+  assert.equal(state(after).widgets.length, sent.widgets.length - 1);
+  assert.equal(isUnsaved(onScreen(after.history)!), false);
+  const back = run(after, undo);
+  assert.ok(sameContent(state(back), sent));
+  assert.equal(isUnsaved(onScreen(back.history)!), true);
+});
+
 test("a panel saved while the reader went on to something else changes nothing on screen", () => {
   const before = reader();
   const sent = state(before);
