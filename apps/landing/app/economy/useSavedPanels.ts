@@ -319,14 +319,24 @@ export function useSavedPanels({
     const { history: now, loaded: ready, dialog: over } = page.current;
     setWho(null);
     if (!now || !ready) return;
+    const edits = Object.values(now.panels).some(isUnsaved);
     // The browser could not keep their edits: these are the only ones there are.
-    if (!persist() && Object.values(now.panels).some(isUnsaved)) return;
+    if (!persist() && edits) return;
     believed.current = null;
     setOwner(null);
     setNotOpened(null);
     putAway(ready.rules);
-    if (now.present.panel != null || over) say(t.signedOut, { label: t.signIn, run: () => setDialog({ kind: "signin", after: { kind: "open", id: null }, ended: false }) });
+    // Also when they had gone on to a view: a "Guardar" of theirs can have failed because of this, and its notice names the panel.
+    if (now.present.panel != null || over || edits) say(t.signedOut, { label: t.signIn, run: () => setDialog({ kind: "signin", after: { kind: "open", id: null }, ended: false }) });
   }
+
+  // The sign-in was open, and it went away without anybody signing in: they closed it, or Back did. Their panel does not stay
+  // behind it. Before the page is drawn, so it is not seen for an instant.
+  useLayoutEffect(() => {
+    if (who === null && afterLook({ here: null, believed: believed.current, signingIn: dialog?.kind === "signin" }) === "signed-out") signedOut();
+    // It is about these two only. The browser that could not keep the edits is asked again when the tab comes back.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [who, dialog]);
 
   /**
    * Asks again who is here: when the tab comes back, and after the account refused a request because the session is another
