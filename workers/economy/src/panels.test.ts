@@ -16,6 +16,7 @@ import {
 import { createTestD1 } from "../../api/src/test-support/sqlite-d1.js";
 import { createEconomyApp, type EconomyEnv } from "./app.js";
 import { PANEL_KEY } from "./decide.js";
+import { DELETED_PANEL_DAYS, MAX_DELETED_PANELS } from "./panels.js";
 import { forgetPublishedIds } from "./published.js";
 import { whoIs, type AccountsService } from "./session.js";
 
@@ -463,6 +464,47 @@ describe("a deleted panel", () => {
     assert.equal((await call("DELETE", `/${saved.id}`)).status, 404);
     assert.ok((await env.DB.prepare("SELECT deleted_at FROM economy_panels").first<{ deleted_at: string }>())?.deleted_at);
   });
+
+  const kept = async (who = "ana") =>
+    (await env.DB.prepare("SELECT id FROM economy_panels WHERE user_id = ?1 AND deleted_at IS NOT NULL").bind(who).all<{ id: string }>()).results.map((row) => row.id);
+
+  it("is not kept for ever: saving and deleting without end leaves a fixed number of rows", async () => {
+    let clock = Date.parse("2026-12-22T12:00:00.000Z");
+    mock.method(Date, "now", () => (clock += 1000));
+    const his = (await save({}, "beto")).json.panel;
+    await call("DELETE", `/${his.id}`, { who: "beto" });
+    const ids: string[] = [];
+    for (let turn = 0; turn < MAX_DELETED_PANELS + 5; turn += 1) {
+      const { id } = (await save()).json.panel;
+      ids.push(id);
+      assert.equal((await call("DELETE", `/${id}`)).status, 200);
+      assert.ok((await kept()).length <= MAX_DELETED_PANELS);
+    }
+    // The ones that went are the first ones deleted. The last one can always be taken back, and nobody else's is touched.
+    assert.deepEqual((await kept()).sort(), ids.slice(5).sort());
+    assert.equal((await call("POST", `/${ids[0]}/restore`)).json.reason, "not-found");
+    assert.equal((await call("POST", `/${ids.at(-1)}/restore`)).status, 200);
+    assert.deepEqual(await kept("beto"), [his.id]);
+  });
+
+  it(`goes for good after ${DELETED_PANEL_DAYS} days, the next time its owner saves or deletes one`, async () => {
+    const day = 86_400_000;
+    let clock = Date.parse("2026-12-22T12:00:00.000Z");
+    mock.method(Date, "now", () => clock);
+    const [old, recent, other] = [(await save()).json.panel, (await save()).json.panel, (await save()).json.panel];
+    await call("DELETE", `/${old.id}`);
+    clock += DELETED_PANEL_DAYS * day;
+    await call("DELETE", `/${recent.id}`);
+    assert.deepEqual((await kept()).sort(), [old.id, recent.id].sort());
+    clock += 1;
+    // Somebody else's visit cleans nothing of hers.
+    await save({}, "beto");
+    assert.equal((await kept()).length, 2);
+    await save();
+    assert.deepEqual(await kept(), [recent.id]);
+    clock += DELETED_PANEL_DAYS * day;
+    await call("DELETE", `/${other.id}`);
+    assert.deepEqual(await kept(), [other.id]);  });
 
   it("comes back as it was, with the version it had", async () => {
     const saved = (await save()).json.panel as { id: string; state: DashboardState };
