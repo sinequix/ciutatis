@@ -147,7 +147,7 @@ test("a panel that was all in the account goes when another person signs in, als
 
 test("a panel that comes late is offered to whoever did anything on the page, and opens for who did not", async () => {
   here = "ana";
-  for (const event of [null, "pointerdown", "keydown", "click"]) {
+  for (const event of [null, "pointerdown", "keydown", "click", "wheel", "touchstart", "scroll", "input", "paste", "popstate"]) {
     let come!: (opening: Opening) => void;
     const found = new Promise<Opening>((resolve) => (come = resolve));
     store.delete(DRAFT_KEY);

@@ -113,9 +113,12 @@ async function lookFor(named: string | null, asked: Promise<Session>, rules: Pan
   return alone ? { ...nothing, session, ...alone } : { ...nothing, session, notOpened };
 }
 
-/** Whether the reader presses or types anything from now on. A page they are using does not change under their hands. */
+/**
+ * Whether the reader does anything from now on: press, type, move the page or go back. A page they are using does not change
+ * under their hands. A scroll can also be the browser putting a reloaded page where it was: then the panel is offered, and not lost.
+ */
 function watchReader(): { pressed: boolean; stop: () => void } {
-  const events = ["pointerdown", "click", "keydown"] as const;
+  const events = ["pointerdown", "click", "keydown", "wheel", "touchstart", "scroll", "input", "paste", "popstate"] as const;
   const watch = { pressed: false, stop: () => events.forEach((name) => window.removeEventListener(name, note, true)) };
   function note() {
     watch.pressed = true;
