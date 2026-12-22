@@ -276,6 +276,35 @@ export {
   restrictedSeriesIn,
 } from "./saved.js";
 export type { DroppedParts } from "./saved.js";
+export {
+  MAX_DISPLAY_NAME,
+  MAX_LIVE_SHARES,
+  MAX_ORGANIZATION,
+  MAX_ROLE,
+  MAX_SHARES_PER_DAY,
+  MAX_SHARE_NOTE,
+  MAX_SHARE_TITLE,
+  ODBL_NOTICE,
+  REPORTS_TO_HIDE,
+  REPORT_REASONS,
+  RESERVED_NAMES,
+  SHARE_EXPIRY_DAYS,
+  SHARE_TERMS,
+  cleanLine,
+  freezeSeries,
+  hasAddress,
+  isHandle,
+  isShareId,
+  isShareable,
+  planShare,
+  reservedHandle,
+  shareTerms,
+  signsAsReserved,
+  usesReservedName,
+  widgetSeriesIds,
+  writtenIn,
+} from "./share.js";
+export type { LeftOut, LeftOutReason, ReportReason, ShareExpiry, SharePlan, ShareTerms } from "./share.js";
 export { DEFINITION_GROUPS, MAX_GUIDE_CHARS, MAX_OBSERVATIONS, MAX_SERIES_IDS, RATE_LIMIT, RATE_WINDOW_MS } from "./types.js";
 export { EconomyInputError, addDays, isSeriesId, parseGroup, parseIsoDate, parseLimit, parseOptionalDate, parseSeriesIds, tokensMatch } from "./validate.js";
 export {

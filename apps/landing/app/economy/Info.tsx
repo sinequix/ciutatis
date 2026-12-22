@@ -4,17 +4,11 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Popover } from "radix-ui";
 import {
   AUCTION_SOURCE,
-  BRIDGE_ALTERNATE_IDS,
-  BRIDGE_SUBTRACT_IDS,
   DEBT_PROFILE_SOURCE,
   DEFINITIONS,
   DEFINITION_TEXT_ES,
-  FLOW_SERIES_IDS,
   MERVAL_SPLICE_SOURCE_ID,
-  SERIES,
   SERIES_FORMULA_ES,
-  definitionsFor,
-  flowSeriesIds,
   formatFormula,
   isRestrictedSeries,
   isUnofficialSeries,
@@ -22,26 +16,12 @@ import {
   refTitle,
   seriesRefIds,
   seriesRefKey,
+  widgetSeriesIds,
   type SeriesMeta,
   type SeriesRef,
   type WidgetSpec,
 } from "@ciutatis/economy";
 import { drawnRefs, formatDay, refFrequency, shortName, type PanelContext } from "./lib";
-
-/** Every series a widget reads, whatever its kind. */
-function widgetIds(widget: WidgetSpec): string[] {
-  const ids =
-    widget.kind === "bridge"
-      ? [SERIES.reserves, ...BRIDGE_SUBTRACT_IDS, ...BRIDGE_ALTERNATE_IDS]
-      : widget.kind === "flows"
-        ? [SERIES.reserves, ...FLOW_SERIES_IDS]
-        : widget.kind === "sankey"
-          ? flowSeriesIds(widget.flow ?? "fiscal")
-          : widget.kind === "definitions"
-            ? definitionsFor(widget.group).flatMap((item) => (item.seriesId ? [item.seriesId] : []))
-            : drawnRefs(widget).flatMap(seriesRefIds);
-  return [...new Set(ids)];
-}
 
 /** The calculation of a combined series, with the names a reader knows in place of the ids. */
 function calculation(context: PanelContext, ref: SeriesRef): string | null {
@@ -96,7 +76,7 @@ export function InfoButton({ widget, title, context, className }: { widget: Widg
 
 function InfoContent({ widget, title, context }: { widget: WidgetSpec; title: string; context: PanelContext }) {
   const { t, index } = context;
-  const metas = widgetIds(widget).flatMap((id) => index.get(id) ?? []);
+  const metas = widgetSeriesIds(widget).flatMap((id) => index.get(id) ?? []);
   const computed = drawnRefs(widget).flatMap((ref) => {
     const text = calculation(context, ref);
     return text ? [{ key: seriesRefKey(ref), title: refTitle(index, ref), text }] : [];

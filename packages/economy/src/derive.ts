@@ -1,11 +1,18 @@
 import { BRIDGE_ALTERNATE_IDS, BRIDGE_SUBTRACT_IDS, FLOW_SERIES_IDS, seriesById } from "./catalog.js";
 import { latestVintage } from "./store.js";
+import type { SimulationSpec } from "./dashboard.js";
 import type { BridgeStep, EconomyStore, Observation, SimulationResult } from "./types.js";
 import { EconomyInputError, addDays, parseIsoDate } from "./validate.js";
 
 const REER_ID = "sspm.116.4_TCRZE_2015_D_36_4";
 const GROSS_ID = "bcra.monetarias.1";
 const PURCHASE_ID = "bcra.monetarias.78";
+
+/** The series each simulation below reads. */
+export function simulationSeriesIds(simulation: SimulationSpec): string[] {
+  if (simulation.kind === "fx-rebase") return [REER_ID];
+  return simulation.kind === "reserve-purchases-off" ? [GROSS_ID, PURCHASE_ID] : [];
+}
 
 const PAGE_ROWS = 5000;
 const MAX_PAGES = 64;

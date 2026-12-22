@@ -16,7 +16,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/economy.test.ts src/dashboard.test.ts src/saved.test.ts src/compare.test.ts src/bands.test.ts src/forecast.test.ts src/agent.test.ts src/agent-edits.test.ts src/agent-kinds.test.ts src/auctions.test.ts src/analysis.test.ts src/debt-bulletin.test.ts src/debt-quarterly.test.ts src/decision.test.ts src/raw-store.test.ts src/formula.test.ts src/steps.test.ts src/markets.test.ts src/statistics.test.ts src/layers.test.ts src/maturities.test.ts src/circuit.test.ts src/compose.test.ts src/multipart.test.ts src/bonds.test.ts src/auction-results.test.ts src/auction-prose.test.ts",
+    "test": "tsx --test src/economy.test.ts src/dashboard.test.ts src/saved.test.ts src/share.test.ts src/compare.test.ts src/bands.test.ts src/forecast.test.ts src/agent.test.ts src/agent-edits.test.ts src/agent-kinds.test.ts src/auctions.test.ts src/analysis.test.ts src/debt-bulletin.test.ts src/debt-quarterly.test.ts src/decision.test.ts src/raw-store.test.ts src/formula.test.ts src/steps.test.ts src/markets.test.ts src/statistics.test.ts src/layers.test.ts src/maturities.test.ts src/circuit.test.ts src/compose.test.ts src/multipart.test.ts src/bonds.test.ts src/auction-results.test.ts src/auction-prose.test.ts",
     "backfill": "tsx src/backfill-cli.ts",
     "auctions": "tsx src/auctions-cli.ts",
     "debt-profile": "tsx src/debt-profile-cli.ts"
