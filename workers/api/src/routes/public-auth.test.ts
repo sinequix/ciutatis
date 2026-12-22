@@ -516,7 +516,8 @@ describe("attempt limits", () => {
     }
 
     const blocked = await operatorSignIn(undefined, PASSWORD, "198.51.100.99");
-    expect([blocked.status, blocked.json.code]).toEqual([429, "rate_limited"]);
+    expect(blocked.status).toBe(429);
+    expect(blocked.json).toEqual({ error: "Too many attempts. Try again in 15 minutes.", code: "rate_limited" });
     expect(Number(blocked.headers.get("retry-after"))).toBe(15 * 60);
     expect((await signIn(undefined, PASSWORD, "198.51.100.98")).status).toBe(429);
 

@@ -87,9 +87,10 @@ export async function overLimit(c: AppContext, checks: Array<[Limit, string]>): 
   for (const [limit, subject] of checks) {
     const wait = await countAttempt(c, limit, subject);
     if (wait !== null) {
-      return c.json({ error: "Too many attempts. Try again later.", code: "rate_limited" }, 429, {
-        "Retry-After": String(wait),
-      });
+      const minutes = Math.ceil(wait / 60);
+      // The admin shows `error` as it is. The public site translates `code`.
+      const error = `Too many attempts. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`;
+      return c.json({ error, code: "rate_limited" }, 429, { "Retry-After": String(wait) });
     }
   }
   return null;
