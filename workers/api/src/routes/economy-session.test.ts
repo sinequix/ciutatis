@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PUBLISHED_SERIES } from "../../../../packages/economy/src/catalog.js";
+import { PERSON_HEADER } from "../../../../packages/economy/src/saved.js";
 import { PANEL_KEY } from "../../../economy/src/decide.js";
 import { panelRoutes, type PanelsEnv } from "../../../economy/src/panels.js";
 import { createApp } from "../app.js";
@@ -53,16 +54,33 @@ async function signUp(email: string): Promise<string> {
   return response.headers.get("set-cookie")!.split(";")[0]!;
 }
 
-const list = (cookie?: string) => panels.request(`${SITE}/`, { headers: cookie ? { cookie } : {} });
-const save = (cookie: string) =>
-  panels.request(`${SITE}/`, { method: "POST", headers: { cookie, origin: SITE, "content-type": "application/json" }, body: JSON.stringify({ title: "Reservas", state }) });
+/** Who the page believes is signed in: the id that the session route gives it. */
+async function personOf(cookie: string): Promise<string> {
+  const response = await accounts.request(`${SITE}/api/public/auth/session`, { headers: { cookie } }, env);
+  return ((await response.json()) as { user: { id: string } }).user.id;
+}
+
+const list = (cookie?: string, person?: string) =>
+  panels.request(`${SITE}/`, { headers: { ...(cookie ? { cookie } : {}), ...(person ? { [PERSON_HEADER]: person } : {}) } });
+const save = (cookie: string, person: string) =>
+  panels.request(`${SITE}/`, {
+    method: "POST",
+    headers: { cookie, origin: SITE, "content-type": "application/json", [PERSON_HEADER]: person },
+    body: JSON.stringify({ title: "Reservas", state }),
+  });
 
 describe("the economy worker and the session of this one", () => {
   it("knows the person who signed in, and keeps two people apart", async () => {
     const [ana, beto] = [await signUp("ana@example.com"), await signUp("beto@example.com")];
-    expect((await save(ana)).status).toBe(201);
-    expect(((await (await list(ana)).json()) as { panels: unknown[] }).panels).toHaveLength(1);
-    expect(((await (await list(beto)).json()) as { panels: unknown[] }).panels).toHaveLength(0);
+    const [anaId, betoId] = [await personOf(ana), await personOf(beto)];
+    expect((await save(ana, anaId)).status).toBe(201);
+    expect(((await (await list(ana, anaId)).json()) as { panels: unknown[] }).panels).toHaveLength(1);
+    expect(((await (await list(beto, betoId)).json()) as { panels: unknown[] }).panels).toHaveLength(0);
+    // A page that Ana opened, after Beto signed in from another tab.
+    const stale = await save(beto, anaId);
+    expect(stale.status).toBe(403);
+    expect(await stale.json()).toMatchObject({ reason: "other-person" });
+    expect(((await (await list(beto, betoId)).json()) as { panels: unknown[] }).panels).toHaveLength(0);
   });
 
   it("knows nobody without a cookie, with one that is not a session, or after signing out", async () => {

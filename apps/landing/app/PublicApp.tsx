@@ -54,6 +54,7 @@ import {
   accountHref,
   fetchAccountConfig,
   fetchAccountUser,
+  readSession,
   returnPathFrom,
   takeAccountLink,
   type AccountConfig,
@@ -1863,6 +1864,26 @@ function AccountPage({ locale }: { locale: Locale }) {
     };
   }, []);
 
+  // Somebody else can sign in from another tab while this one shows the account of the person before them.
+  const shown = user?.id;
+  const lookAgain = useCallback(async () => {
+    const session = await readSession();
+    if (!session.known) return;
+    setUser((now) => {
+      if (!now || now.id !== shown || now.id === session.user?.id) return now;
+      setSignUpEmail(null);
+      return session.user;
+    });
+  }, [shown]);
+  useEffect(() => {
+    if (!shown) return;
+    const onReturn = () => {
+      if (document.visibilityState === "visible") void lookAgain();
+    };
+    document.addEventListener("visibilitychange", onReturn);
+    return () => document.removeEventListener("visibilitychange", onReturn);
+  }, [shown, lookAgain]);
+
   // The link may be for an account other than the one signed in, so ask again who is here.
   async function finishLink(message: string) {
     const current = await fetchAccountUser();
@@ -1940,8 +1961,10 @@ function AccountPage({ locale }: { locale: Locale }) {
           />
         ) : null}
         <AccountDashboard
+          key={user.id}
           locale={locale}
           user={user}
+          onOtherPerson={lookAgain}
           onSignedOut={() => {
             setDone(null);
             setSignUpEmail(null);
@@ -1966,7 +1989,7 @@ function AccountPage({ locale }: { locale: Locale }) {
   );
 }
 
-function AccountDashboard({ locale, user, onSignedOut }: { locale: Locale; user: AccountUser; onSignedOut: () => void }) {
+function AccountDashboard({ locale, user, onSignedOut, onOtherPerson }: { locale: Locale; user: AccountUser; onSignedOut: () => void; onOtherPerson: () => void }) {
   const t = copy[locale].account;
   const [requests, setRequests] = useState<MeRequest[] | null>(null);
   const [contributions, setContributions] = useState<MeContribution[] | null>(null);
@@ -2030,6 +2053,7 @@ function AccountDashboard({ locale, user, onSignedOut }: { locale: Locale; user:
           void signOut();
         }}
         onStay={() => setLeaving(false)}
+        onOtherPerson={onOtherPerson}
       />
 
       <section>

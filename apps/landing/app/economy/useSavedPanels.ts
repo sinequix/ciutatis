@@ -72,7 +72,7 @@ export async function openAtStart({ search, shared, rules, today }: { search: st
   const id = named ?? shelf.open?.id;
   if (!id) return { ...nothing, session };
   const copy = shelf.copies[id] ?? null;
-  const answer = await readPanel(id);
+  const answer = await readPanel(session.user.id, id);
   if (answer.ok) {
     const opened = settled(answer.data.panel, copy, rules, today, answer.data.dropped);
     if (opened) return { session, ...opened, notOpened: null };
@@ -143,6 +143,12 @@ export function useSavedPanels({
   useLayoutEffect(() => {
     page.current = { history, loaded, owner };
   });
+  /**
+   * Who the page believes is here, in every request to the account. It changes in the same step that changes what is on screen,
+   * `arrive` and `adopt`, and never from an answer alone: a request about one person's panel must not say it is another's.
+   */
+  const believed = useRef<string | null>(null);
+  const looks = useRef(0);
   const tab = useRef("");
   const disk = useRef<DraftOnDisk>({ draft: undefined, text: null });
   const writing = useRef(false);
@@ -173,16 +179,19 @@ export function useSavedPanels({
     return () => window.clearTimeout(timer);
   }, [history, owner, persist]);
 
-  // The last change does not wait for its turn when the page goes away.
+  // The last change does not wait for its turn when the page goes away. When it comes back, somebody else can have signed in.
+  const onReturn = useRef(() => {});
+  useLayoutEffect(() => {
+    // While the page still waits to know who is here, or could not know it, there is nobody to compare with.
+    onReturn.current = () => void (who !== undefined && who !== "unknown" && lookAgain(false));
+  });
   useEffect(() => {
-    const onHide = () => {
-      if (document.visibilityState === "hidden") persist();
-    };
+    const onVisibility = () => (document.visibilityState === "hidden" ? persist() : onReturn.current());
     window.addEventListener("pagehide", persist);
-    document.addEventListener("visibilitychange", onHide);
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       window.removeEventListener("pagehide", persist);
-      document.removeEventListener("visibilitychange", onHide);
+      document.removeEventListener("visibilitychange", onVisibility);
       persist();
     };
   }, [persist]);
@@ -213,19 +222,41 @@ export function useSavedPanels({
    */
   function adopt(user: AccountUser): boolean {
     const { history: now, loaded: ready, owner: before } = page.current;
+    believed.current = user.id;
+    // A question about who is here that is still on its way was asked before this.
+    looks.current += 1;
     setOwner(user.id);
     setWho(user);
     setNotOpened(null);
     setArrived(true);
     if (!now || !ready || !before || before === user.id) return false;
     persist();
-    // What the other person typed, and a button that would bring a panel of theirs back.
-    setFields(null);
+    // A dialog about a panel of the other person, what they typed in it, a panel of theirs on its way, and a button that would bring one back.
+    close();
+    turn.current += 1;
+    setOpening(null);
     setNotice(null);
     const theirs = now.present.panel != null;
     for (const id of Object.keys(now.panels)) send({ type: "forget", id, rules: ready.rules });
     if (theirs) say(t.otherAccount);
     return theirs;
+  }
+
+  /**
+   * Asks again who is here: when the tab comes back, and after the account refused a request because the session is another
+   * person's. The page then becomes theirs. What was refused is not sent again: whoever is here now did not ask for it.
+   */
+  async function lookAgain(refused: boolean) {
+    const mine = ++looks.current;
+    const session = await readSession();
+    if (mine !== looks.current || !session.known) return;
+    const { user } = session;
+    if (!user || user.id === believed.current) return setWho(user);
+    const wanted = believed.current ? null : notOpened?.id;
+    const theirs = adopt(user);
+    if (refused && !theirs) fail(t.failures["other-person"]);
+    // They signed in from another tab, and this one was waiting for that to open a panel.
+    if (wanted) void open(wanted);
   }
 
   /** Once, after the page opened. `text` is the stored draft it opened with. */
@@ -238,6 +269,7 @@ export function useSavedPanels({
     if (!session.known) return setWho("unknown");
     setWho(session.user);
     if (session.user) {
+      believed.current = session.user.id;
       setOwner(session.user.id);
       setArrived(true);
     } else if (shelfHolds(readKey(SHELF_KEY)).unsaved) {
@@ -283,15 +315,17 @@ export function useSavedPanels({
       setWho(null);
       setDialog({ kind: "signin", after: { kind: "open", id: null }, ended: true });
     },
+    onOtherPerson: () => void lookAgain(true),
   });
   const { refresh } = panels;
 
   // ── Opening ──────────────────────────────────────────────────────────────
 
-  /** `seen` is the version the list has. `whose` is given right after a sign-in, before the page knows it. */
-  async function open(id: string, { seen, whose }: { seen?: string; whose?: string } = {}) {
+  /** `seen` is the version the list has. */
+  async function open(id: string, { seen }: { seen?: string } = {}) {
     const { history: now, loaded: ready } = page.current;
-    if (!now || !ready) return;
+    const person = believed.current;
+    if (!now || !ready || !person) return;
     const { rules, today } = ready;
     const here = now.panels[id];
     if (here && (isUnsaved(here) || now.present.panel === id)) {
@@ -304,17 +338,21 @@ export function useSavedPanels({
     persist();
     setOpening(id);
     setProblem(null);
-    const answer = await readPanel(id);
-    // They pressed something else while this one was on its way.
+    const answer = await readPanel(person, id);
+    // They pressed something else while this one was on its way, or it is another person by now.
     if (mine !== turn.current) return;
     setOpening(null);
+    if (!answer.ok && answer.failure === "other-person") {
+      if (dialog?.kind === "panels") setProblem(t.failures[answer.failure]);
+      else setNotOpened({ id, title: "", why: answer.failure });
+      return lookAgain(true);
+    }
     const later = page.current.history?.panels[id];
     if (later && isUnsaved(later)) {
       send({ type: "panel", id, rules });
       return close();
     }
-    const person = whose ?? page.current.owner;
-    const copy = person ? (readShelf(readKey(SHELF_KEY), person).copies[id] ?? null) : null;
+    const copy = readShelf(readKey(SHELF_KEY), person).copies[id] ?? null;
     const result = answer.ok ? settled(answer.data.panel, copy, rules, today, answer.data.dropped) : answer.failure === "not-found" && copy ? settledAlone(id, copy, rules, today) : null;
     if (result) {
       send({ type: "open", panel: result.panel, rules });
@@ -342,15 +380,18 @@ export function useSavedPanels({
   /** Writes the open panel in the account. `over` is the newer version the reader chose to replace. */
   async function put(panel: OpenSaved, over?: string) {
     const { loaded: ready } = page.current;
-    if (!ready || writing.current) return;
+    const person = believed.current;
+    if (!ready || !person || writing.current) return;
     writing.current = true;
     setWorking(true);
     setProblem(null);
     const sent: DashboardState = panel.work;
     const body = saveBody(panel, ready.today);
-    const answer = await changePanel(panel.id, over ? { ...body, updatedAt: over } : body);
+    const answer = await changePanel(person, panel.id, over ? { ...body, updatedAt: over } : body);
     writing.current = false;
     setWorking(false);
+    // The page is another person's by now. It was saved for whoever asked, or their edits wait in this browser.
+    if (believed.current !== person) return;
     // They can go on to something else while it travels. The answer is still about this panel.
     const away = page.current.history?.present.panel !== panel.id;
     if (answer.ok) {
@@ -367,6 +408,7 @@ export function useSavedPanels({
     const newer = !answer.ok && answer.failure === "conflict" ? answer.updatedAt : undefined;
     if (newer) send({ type: "newer", id: panel.id, updatedAt: newer });
     if (failure === "signed-out") setWho(null);
+    if (failure === "other-person") void lookAgain(true);
     if (away) {
       // The dialogs below are about what is on screen, and this panel is not: it is said, with the way back to it.
       close();
@@ -384,16 +426,18 @@ export function useSavedPanels({
   /** Saves what is on screen as a new panel. */
   async function create(values: SaveFields) {
     const { history: now, loaded: ready } = page.current;
-    if (!now || !ready || writing.current) return;
+    const person = believed.current;
+    if (!now || !ready || !person || writing.current) return;
     writing.current = true;
     setWorking(true);
     setProblem(null);
     setFields(values);
     const sent = now.present.state;
     const wasDraft = now.present.panel == null && !now.present.kept;
-    const answer = await createPanel({ ...values, state: sent });
+    const answer = await createPanel(person, { ...values, state: sent });
     writing.current = false;
     setWorking(false);
+    if (believed.current !== person) return;
     const back = answer.ok ? settled(answer.data.panel, null, ready.rules, ready.today, answer.data.dropped) : null;
     if (back) {
       const whole = !lostSomething(back.dropped);
@@ -408,12 +452,13 @@ export function useSavedPanels({
       return setDialog({ kind: "signin", after: { kind: "save" }, ended: true });
     }
     setProblem(`${t.failures[failure]} ${t.notLost}`);
+    if (failure === "other-person") void lookAgain(true);
   }
 
   function nameIt(how: "draft" | "copy") {
     setProblem(null);
     setDialog({ kind: "save", how });
-    void refresh();
+    void refresh(believed.current ?? undefined);
   }
 
   /** "Guardar": a panel of the account is saved where it was, and anything else gets a name first. */
@@ -456,7 +501,7 @@ export function useSavedPanels({
       return isUnsaved(panel) ? void put(panel) : say(t.nothingToSave);
     }
     const id = after.id ?? (now.present.panel == null ? readShelf(readKey(SHELF_KEY), user.id).open?.id : undefined);
-    if (id) void open(id, { whose: user.id });
+    if (id) void open(id);
   }
 
   // ── The two versions of a conflict ───────────────────────────────────────
@@ -464,16 +509,22 @@ export function useSavedPanels({
   async function seeNewest() {
     const { history: now, loaded: ready } = page.current;
     const mine = now && onScreen(now);
-    if (!mine || !ready || writing.current) return;
+    const person = believed.current;
+    if (!mine || !ready || !person || writing.current) return;
     if (dialog?.kind !== "conflict" || dialog.id !== mine.id) return close();
     writing.current = true;
     setWorking(true);
     setProblem(null);
-    const answer = await readPanel(mine.id);
+    const answer = await readPanel(person, mine.id);
     writing.current = false;
     setWorking(false);
+    if (believed.current !== person) return;
     const newest = answer.ok ? settled(answer.data.panel, null, ready.rules, ready.today, answer.data.dropped) : null;
-    if (!newest) return setProblem(`${t.failures[answer.ok ? "generic" : answer.failure]} ${t.notLost}`);
+    if (!newest) {
+      const failure = answer.ok ? "generic" : answer.failure;
+      setProblem(`${t.failures[failure]} ${t.notLost}`);
+      return failure === "other-person" ? lookAgain(true) : undefined;
+    }
     send({ type: "open", panel: newest.panel, rules: ready.rules });
     say(t.newestOpen, { label: t.backToMine, run: () => send({ type: "open", panel: { ...mine, newer: newest.panel.updatedAt }, rules: ready.rules }) });
     close();
@@ -535,6 +586,7 @@ export function useSavedPanels({
   return {
     t,
     who,
+    owner,
     signedIn: who != null && who !== "unknown",
     present: history?.present.state ?? null,
     panel,

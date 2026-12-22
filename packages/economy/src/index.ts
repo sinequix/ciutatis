@@ -268,6 +268,7 @@ export {
   MAX_PANEL_TITLE,
   MAX_SAVED_PANELS,
   NOTHING_DROPPED,
+  PERSON_HEADER,
   canonicalJson,
   checkDashboard,
   endsAtLatest,

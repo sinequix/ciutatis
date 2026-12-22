@@ -3,6 +3,7 @@ import {
   MAX_PANEL_STATE_BYTES,
   MAX_PANEL_TITLE,
   MAX_SAVED_PANELS,
+  PERSON_HEADER,
   checkDashboard,
   restrictedSeriesIn,
   type DashboardState,
@@ -200,6 +201,10 @@ export function panelRoutes(env: PanelsEnv): Hono<Vars> {
     c.header("cache-control", "no-store");
     if (who.kind === "unknown") throw new Refusal(503, "session-unavailable", "session lookup unavailable");
     if (who.kind === "nobody") return c.json({ error: "sign in required", reason: "signed-out" }, 401);
+    // The person who is signed in has to be who the page thinks it is. A page open since before somebody else signed in from
+    // another tab sends their cookie: without this it would show them the panels of one person as the other's, and save the
+    // edits of one in the account of the other. It goes before any route, and a page that does not say it is refused too.
+    if (c.req.header(PERSON_HEADER) !== who.userId) throw new Refusal(403, "other-person", "another person is signed in");
     c.set("userId", who.userId);
     await next();
   });

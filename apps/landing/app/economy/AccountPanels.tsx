@@ -21,6 +21,7 @@ export default function AccountPanels({
   onReady,
   onLeave,
   onStay,
+  onOtherPerson,
 }: {
   locale: Locale;
   owner: string;
@@ -29,9 +30,11 @@ export default function AccountPanels({
   onReady: () => void;
   onLeave: () => void;
   onStay: () => void;
+  /** The session is another person's by now. The account page asks who is here, and draws theirs. */
+  onOtherPerson: () => void;
 }) {
   const t = SAVED_COPY[locale];
-  const panels = usePanelList(owner);
+  const panels = usePanelList(owner, { onOtherPerson });
   const { refresh, list, gone } = panels;
 
   useEffect(() => {

@@ -14,6 +14,12 @@ export const MAX_PANEL_NOTE = 500;
 /** The stored state, as JSON, in bytes. */
 export const MAX_PANEL_STATE_BYTES = 64 * 1024;
 
+/**
+ * The id of the person a page believes is signed in, on each of its requests to `/api/economy/me/*`. Somebody else can
+ * have signed in from another tab since: the cookie is then theirs and the page is not, and the worker refuses.
+ */
+export const PERSON_HEADER = "x-ciutatis-person";
+
 /** What a check left out of a panel. All zero when nothing was lost. */
 export interface DroppedParts {
   /** Widgets that are not in the panel any more. */

@@ -6,6 +6,7 @@ import {
   MAX_PANEL_TITLE,
   MAX_SAVED_PANELS,
   MemoryStore,
+  PERSON_HEADER,
   PUBLISHED_SERIES,
   RESTRICTED_SERIES,
   type DashboardState,
@@ -78,7 +79,7 @@ async function call(method: string, path: string, { who = "ana", body, raw, head
   const response = await createEconomyApp(new MemoryStore(), env).fetch(
     new Request(`${SITE}${PANELS}${path}`, {
       method,
-      headers: { ...(write ? { origin: SITE, "content-type": "application/json" } : {}), ...(who ? { cookie: `session=${who}` } : {}), ...headers },
+      headers: { ...(write ? { origin: SITE, "content-type": "application/json" } : {}), ...(who ? { cookie: `session=${who}`, [PERSON_HEADER]: who } : {}), ...headers },
       ...(write ? { body: raw ?? JSON.stringify(body ?? {}) } : {}),
     }),
   );
@@ -225,6 +226,41 @@ describe("who is asking", () => {
     assert.deepEqual(await whoIs({ fetch: () => never }, request, 20), { kind: "unknown" });
     const endless = { status: 200, json: () => never } as unknown as Response;
     assert.deepEqual(await whoIs({ fetch: async () => endless }, request, 20), { kind: "unknown" });
+  });
+});
+
+describe("a page that was opened by somebody else", () => {
+  /** What a tab of Ana's sends after Beto signed in from another one: his cookie, and the person the tab believes it is. */
+  const stale = { who: "beto", headers: { [PERSON_HEADER]: "ana" } };
+
+  it("is refused by every route, before anything is read or written", async () => {
+    const hers = (await save()).json.panel;
+    const his = (await save({ title: "De Beto" }, "beto")).json.panel;
+    const rows = async () => JSON.stringify((await env.DB.prepare("SELECT * FROM economy_panels ORDER BY id").all()).results);
+    const before = await rows();
+    const touched = mock.method(env.DB, "prepare");
+    for (const id of [hers.id, his.id]) {
+      const body = { title: "Mío", state: panel(chart("w1", second)), updatedAt: his.updatedAt };
+      for (const [method, path] of [["GET", ""], ["POST", ""], ["GET", `/${id}`], ["PUT", `/${id}`], ["DELETE", `/${id}`], ["POST", `/${id}/restore`]] as const) {
+        const answer = await call(method, path, { ...stale, body });
+        assert.equal(answer.status, 403, `${method} ${path}`);
+        assert.deepEqual(answer.json, { error: "another person is signed in", reason: "other-person" });
+      }
+    }
+    assert.equal(touched.mock.callCount(), 0);
+    touched.mock.restore();
+    assert.equal(await rows(), before);
+  });
+
+  it("has to say who it believes it is", async () => {
+    for (const person of ["", "Ana", "ana,beto"]) assert.equal((await call("GET", "", { headers: { [PERSON_HEADER]: person } })).json.reason, "other-person", person);
+    const silent = await createEconomyApp(new MemoryStore(), env).fetch(new Request(`${SITE}${PANELS}`, { headers: { cookie: "session=ana" } }));
+    assert.equal(silent.status, 403);
+    assert.equal(((await silent.json()) as { reason: string }).reason, "other-person");
+  });
+
+  it("is told that the session ended when it did, whoever it was", async () => {
+    assert.equal((await call("GET", "", { who: null, headers: { [PERSON_HEADER]: "ana" } })).json.reason, "signed-out");
   });
 });
 
