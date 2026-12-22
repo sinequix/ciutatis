@@ -297,6 +297,7 @@ export {
   freezeSeries,
   hasAddress,
   isHandle,
+  isOnlyReservedName,
   isShareId,
   isShareable,
   planShare,
@@ -307,7 +308,7 @@ export {
   widgetSeriesIds,
   writtenIn,
 } from "./share.js";
-export type { LeftOut, LeftOutReason, ReportReason, ShareExpiry, SharePlan, ShareTerms } from "./share.js";
+export type { LeftOut, LeftOutReason, ReportReason, ShareExpiry, SharePlan, ShareTerms, WrittenText } from "./share.js";
 export { DEFINITION_GROUPS, MAX_GUIDE_CHARS, MAX_OBSERVATIONS, MAX_SERIES_IDS, RATE_LIMIT, RATE_WINDOW_MS } from "./types.js";
 export { EconomyInputError, addDays, isSeriesId, parseGroup, parseIsoDate, parseLimit, parseOptionalDate, parseSeriesIds, tokensMatch } from "./validate.js";
 export {

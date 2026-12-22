@@ -299,6 +299,9 @@ const DIVIDED = `(?!(?:ministerios?|ministry|ministries)(?!${LETTER})(?!${GAP}+(
 /** The name alone, the name before a colon or a dash, or "por" and the name. "Reservas del BCRA" is about it, and is fine. */
 const SIGNS_AS = new RegExp(`^${GAP}*${ARTICLE}${NAME}(?: ?[:|·•–—-]|${GAP}*$)|(?<!${LETTER})(?:por|by)${GAP}+${DIVIDED}${ARTICLE}${NAME}`, "u");
 
+/** Nothing but the name, or "por" and the name. */
+const ONLY_NAME = new RegExp(`^${GAP}*(?:(?:por|by)${GAP}+${DIVIDED})?${ARTICLE}${NAME}${GAP}*$`, "u");
+
 /** Endings of an address that are not also a word somebody could write after a full stop. */
 const ENDINGS =
   "com|net|org|info|biz|io|co|ar|gob|gov|edu|app|dev|tv|xyz|site|online|shop|store|club|link|live|news|blog|page|web|uy|cl|br|mx|uk|eu|ai|gg|cc|ly|gl|ru|cn|tk|pro|top|vip|fun|lat";
@@ -310,8 +313,14 @@ export const hasAddress = (value: string): boolean => ADDRESS.test(plain(value))
 /** True when a name, a role or an organisation uses a name that is not theirs to use. */
 export const usesReservedName = (value: string): boolean => HAS_RESERVED.test(folded(value));
 
-/** True when a title, a note or a text of the panel speaks as one of the reserved names. */
+/** True when the title or the note of a publication speaks as one of the reserved names. */
 export const signsAsReserved = (value: string): boolean => SIGNS_AS.test(folded(value));
+
+/**
+ * True when a text inside the panel is only a reserved name, as a signature is. There "INDEC: IPC mensual" and "Dólares comprados
+ * por el BCRA" say where a number comes from or what it is, and nobody reads the title of a widget as who publishes the page.
+ */
+export const isOnlyReservedName = (value: string): boolean => ONLY_NAME.test(folded(value));
 
 /** A handle has no spaces, so the name can be anywhere in it. */
 export const reservedHandle = (value: string): boolean => {
@@ -345,12 +354,20 @@ function mapTexts(widgets: readonly WidgetSpec[], change: (text: string) => stri
   });
 }
 
-/** What the author wrote inside the panel. */
-export function writtenIn(state: DashboardState): string[] {
-  const texts: string[] = [];
-  mapTexts(state.widgets, (text) => {
-    if (text) texts.push(text);
-    return text;
+/** A text the author wrote inside the panel, and the id of the widget it is in. */
+export interface WrittenText {
+  id: string;
+  text: string;
+}
+
+/** What the author wrote inside the panel. A text that is twice in a widget is here once. */
+export function writtenIn(state: DashboardState): WrittenText[] {
+  return state.widgets.flatMap((widget) => {
+    const texts = new Set<string>();
+    mapTexts([widget], (text) => {
+      if (text) texts.add(text);
+      return text;
+    });
+    return [...texts].map((text) => ({ id: widget.id, text }));
   });
-  return texts;
 }

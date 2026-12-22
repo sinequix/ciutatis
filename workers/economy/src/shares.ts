@@ -15,6 +15,7 @@ import {
   freezeSeries,
   hasAddress,
   isHandle,
+  isOnlyReservedName,
   isShareId,
   isShareable,
   planShare,
@@ -378,10 +379,14 @@ export async function publishShare(env: SharesEnv, c: Context<PersonVars>, panel
   if (plan.leftOut.some((item) => !accepted.has(item.id))) {
     throw new Refusal(409, "left-out", "some widgets cannot be published", { leftOut: plan.leftOut });
   }
-  // The same two rules as the title and the note have. `planShare` gives the texts clean.
-  const written = writtenIn(plan.state);
-  if (written.some(hasAddress)) throw new Refusal(400, "address", "a text of the panel has a web address", { field: "panel" });
-  if (written.some(signsAsReserved)) throw new Refusal(400, "reserved-name", "a text of the panel speaks as a reserved name", { field: "panel" });
+  // `planShare` gives the texts clean. They can name a source in ways the title and the note cannot: see `isOnlyReservedName`.
+  const refuse = (reason: string, message: string, isBad: (text: string) => boolean) => {
+    const texts = writtenIn(plan.state).filter((item) => isBad(item.text));
+    // All of them, so the person can change them in one go.
+    if (texts.length > 0) throw new Refusal(400, reason, message, { field: "panel", texts });
+  };
+  refuse("address", "a text of the panel has a web address", hasAddress);
+  refuse("reserved-name", "a text of the panel is only a reserved name", isOnlyReservedName);
 
   // Not named after the id: a file is never written over another one.
   const key = `${folderOf(userId)}${crypto.randomUUID()}.json`;

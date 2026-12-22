@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ExternalLink } from "lucide-react";
-import { MAX_DISPLAY_NAME, MAX_ORGANIZATION, MAX_ROLE, MAX_SHARE_NOTE, MAX_SHARE_TITLE, SHARE_EXPIRY_DAYS, SOURCES, planShare, type LeftOut } from "@ciutatis/economy";
+import { MAX_DISPLAY_NAME, MAX_ORGANIZATION, MAX_ROLE, MAX_SHARE_NOTE, MAX_SHARE_TITLE, SHARE_EXPIRY_DAYS, SOURCES, cleanLine, planShare, type LeftOut, type WrittenText } from "@ciutatis/economy";
 import { fetchAccountConfig, type AccountConfig } from "../../lib/account";
 import { sharePath, type Locale } from "../../lib/routes";
 import { VerifyEmailNotice } from "../account/AccountLinks";
@@ -219,7 +219,7 @@ function ShareForm({
   const [fields, setFields] = useState<ShareFields>(() => shareFieldsFor(saved.shareFields, panel, asTyped(profile)));
   const [signing, setSigning] = useState(profile == null || saved.shareFields != null);
   const [working, setWorking] = useState(false);
-  const [problem, setProblem] = useState<{ text: string; field?: ShareField } | null>(null);
+  const [problem, setProblem] = useState<{ text: string; field?: ShareField; texts?: WrittenText[] } | null>(null);
   /** What the server says that stays out, when it is not what the page had worked out. */
   const [corrected, setCorrected] = useState<LeftOut[] | null>(null);
 
@@ -253,7 +253,14 @@ function ShareForm({
     const inPanel = named ? t.nameInPanel : t.addressInPanel;
     // The name of a person cannot have it at all. A title and a note can speak of it.
     const inText = named && (field === "title" || field === "note") ? t.nameInText : t.failures[failure];
-    setProblem({ text: lost ? t.maybeDone : field === "panel" ? inPanel : inText, field: failure === "profile" ? "displayName" : field });
+    setProblem({ text: lost ? t.maybeDone : field === "panel" ? inPanel : inText, field: failure === "profile" ? "displayName" : field, texts: answer.texts });
+  }
+
+  /** The title of the widget a text is in, or null when the text is that title. */
+  function widgetOf({ id, text }: WrittenText): string | null {
+    const widget = panel.saved.widgets.find((candidate) => candidate.id === id);
+    const title = widget ? cleanLine(titleFor(widget, context)) : null;
+    return title === text ? null : title;
   }
 
   async function submit(event: FormEvent) {
@@ -380,9 +387,18 @@ function ShareForm({
 
       <p className="text-xs leading-relaxed text-[var(--muted-strong)]">{t.forever}</p>
       {problem ? (
-        <p id={`${ids}-problem`} role="alert" className={BOX}>
-          {problem.text}
-        </p>
+        <div id={`${ids}-problem`} role="alert" className={BOX}>
+          <p>{problem.text}</p>
+          {problem.texts?.length ? (
+            <ul className="mt-1.5 list-disc space-y-1 pl-4">
+              {problem.texts.map((item) => (
+                <li key={`${item.id} ${item.text}`} className="[overflow-wrap:anywhere]">
+                  {t.textIn(item.text, widgetOf(item))}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
       ) : null}
       <footer className="flex flex-wrap justify-end gap-2">
         <button type="button" className={GHOST} onClick={saved.close}>

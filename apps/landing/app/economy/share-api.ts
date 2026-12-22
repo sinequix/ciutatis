@@ -1,4 +1,4 @@
-import { isShareId, type LeftOut } from "@ciutatis/economy";
+import { isShareId, type LeftOut, type WrittenText } from "@ciutatis/economy";
 import type { Locale } from "../../lib/routes";
 import { askAccount } from "./saved-api";
 
@@ -49,6 +49,8 @@ export interface ShareFailed {
   updatedAt?: string;
   /** What cannot be published, when it is not what the person had seen. */
   leftOut?: LeftOut[];
+  /** The texts of the panel that cannot be published, each with its widget. */
+  texts?: WrittenText[];
 }
 export type ShareAnswer<T> = { ok: true; data: T } | ShareFailed;
 
@@ -89,6 +91,10 @@ export function shareFailureFrom(status: number, body: unknown): ShareFailed {
   if (failure === "conflict") return text(answer.updatedAt) ? { ok: false, failure, updatedAt: text(answer.updatedAt) } : { ok: false, failure: "generic" };
   if (failure === "left-out" || failure === "nothing-to-share") return { ok: false, failure, leftOut: Array.isArray(answer.leftOut) ? (answer.leftOut as LeftOut[]) : [] };
   const field = failure === "handle-taken" ? "handle" : SHARE_FIELDS.find((item) => item === (answer.field ?? failure));
+  if (field === "panel" && Array.isArray(answer.texts)) {
+    const texts = answer.texts.map(record).flatMap((item) => (text(item.id) && text(item.text) ? [{ id: text(item.id), text: text(item.text) }] : []));
+    return { ok: false, failure, field, texts };
+  }
   return field ? { ok: false, failure, field } : { ok: false, failure };
 }
 

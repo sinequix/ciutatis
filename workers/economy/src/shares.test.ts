@@ -385,9 +385,9 @@ describe("publishing", () => {
     assert.deepEqual([...refusal(note), note.json.field], [400, "reserved-name", "note"]);
     const base = chart("w1", SERIES.reserves);
     for (const widget of [
-      { ...base, title: "Informe por el B\u200bCRA" },
-      { ...base, series: [{ op: "ratio", a: SERIES.reserves, b: SERIES.base, label: "BCRAoficial: serie" }] },
-      { ...base, layers: [{ type: "note", at: "2025-01-01", text: "Publicado por Banco-Central" }] },
+      { ...base, title: "El B\u200bCRA" },
+      { ...base, series: [{ op: "ratio", a: SERIES.reserves, b: SERIES.base, label: "BCRAoficial" }] },
+      { ...base, layers: [{ type: "note", at: "2025-01-01", text: "Por el Banco-Central." }] },
     ]) {
       const answer = await publish(await save(panel(widget)));
       assert.deepEqual([...refusal(answer), answer.json.field], [400, "reserved-name", "panel"], JSON.stringify(widget));
@@ -397,6 +397,41 @@ describe("publishing", () => {
     const { state } = (await visit((await publish(clean)).json.share.id)).json.share;
     assert.deepEqual([state.widgets[0].title, state.widgets[0].layers[0].text], ["Dólar oficial", "Sube según el INDEC"]);
     assert.equal((await publish(saved, { title: "Reservas del BCRA", note: "x".repeat(MAX_SHARE_NOTE) })).status, 201);
+  });
+
+  it("lets the texts of a panel name their source, which its title and its note cannot do as if it signed", async () => {
+    await profile();
+    const base = chart("w1", SERIES.reserves);
+    const texts = ["INDEC: IPC mensual", "BCRA - reservas", "Dólares comprados por el BCRA"];
+    const saved = await save(
+      panel(
+        { ...base, title: texts[0], series: [{ op: "ratio", a: SERIES.reserves, b: SERIES.base, label: texts[1] }] },
+        { ...base, id: "w2", title: texts[2], layers: [{ type: "note", at: "2025-01-01", text: texts[0] }] },
+      ),
+    );
+    for (const text of texts) {
+      for (const field of ["title", "note"]) {
+        const answer = await publish(saved, { [field]: text });
+        assert.deepEqual([...refusal(answer), answer.json.field], [400, "reserved-name", field], text);
+      }
+    }
+    const answer = await publish(saved);
+    assert.equal(answer.status, 201, answer.text);
+    const { state } = (await visit(answer.json.share.id)).json.share;
+    assert.deepEqual(state.widgets.map((widget: { title: string }) => widget.title), [texts[0], texts[2]]);
+  });
+
+  it("says which texts of which widgets it does not publish, all at once", async () => {
+    await profile();
+    const base = chart("w1", SERIES.reserves);
+    const note = (text: string) => ({ type: "note", at: "2025-01-01", text });
+    const named = await publish(await save(panel({ ...base, title: "Reservas", layers: [note("BC\u200bRA"), note("BCRA"), note("Sube")] }, { ...base, id: "w2", title: "INDEC" })));
+    assert.deepEqual(refusal(named), [400, "reserved-name"]);
+    assert.deepEqual(named.json.texts, [{ id: "w1", text: "BCRA" }, { id: "w2", text: "INDEC" }]);
+    const address = await publish(await save(panel({ ...base, title: "Reservas" }, { ...base, id: "w2", title: "Dólar", layers: [note("Más en www.ejemplo.com")] })));
+    assert.deepEqual(refusal(address), [400, "address"]);
+    assert.deepEqual(address.json.texts, [{ id: "w2", text: "Más en www.ejemplo.com" }]);
+    await nothingWritten();
   });
 
   it("answers 503, and writes nothing, without its bucket or without the public data", async () => {

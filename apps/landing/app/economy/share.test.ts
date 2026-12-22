@@ -23,6 +23,12 @@ test("a refusal says what it is about, and what is not ours is not taken for one
   assert.deepEqual(shareFailureFrom(400, { reason: "expiry" }), { ok: false, failure: "generic" });
 });
 
+test("a refusal about the panel brings the texts it is about", () => {
+  const texts = [{ id: "w1", text: "BCRA" }, { id: "w2", text: "INDEC" }];
+  for (const reason of ["reserved-name", "address"]) assert.deepEqual(shareFailureFrom(400, { reason, field: "panel", texts }), { ok: false, failure: reason, field: "panel", texts });
+  assert.deepEqual(shareFailureFrom(400, { reason: "address", field: "panel", texts: [null, 7, { id: "w1" }, texts[1]] }), { ok: false, failure: "address", field: "panel", texts: [texts[1]] });
+});
+
 test("a link of the list is read whole or not at all", () => {
   const share = { id: "Ab3dE6gH9k", title: "Dólar", locale: "en", vintage: "2026-12-18", status: "live", createdAt: "2026-12-19", expiresAt: null, panelId: "p" };
   assert.deepEqual(shareSummaryFrom(share), { id: "Ab3dE6gH9k", title: "Dólar", locale: "en", vintage: "2026-12-18", status: "live", createdAt: "2026-12-19", expiresAt: null });

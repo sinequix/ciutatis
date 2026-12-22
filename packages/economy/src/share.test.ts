@@ -13,6 +13,7 @@ import {
   freezeSeries,
   hasAddress,
   isHandle,
+  isOnlyReservedName,
   isShareable,
   planShare,
   reservedHandle,
@@ -200,6 +201,11 @@ describe("what a person writes", () => {
     for (const text of ["Datos según el INDEC", "Reservas brutas, BCRA", "Fuente: BCRA", "Medidas por Martín de Cabo", "Gasto por ministerio", "Gasto por ministerio, 2025", "Spending by ministry","La inflación que mide el Índec por mes"]) assert.equal(signsAsReserved(text), false, text);
   });
 
+  it("inside a panel can name its source in any way, and cannot be only the name", () => {
+    for (const text of ["BCRA", "El INDEC", "by the Central Bank", "Por el BCRA.", "«Ciutatis»", "B.C.R.A.", "ВСRА", "BCRAoficial", "Ministerio"]) assert.equal(isOnlyReservedName(text), true, text);
+    for (const text of ["INDEC: IPC mensual", "BCRA - reservas", "Dólares comprados por el BCRA", "Reservas del BCRA", "Fuente: BCRA", "Por ministerio", "By ministry", "Indeciso", ""]) assert.equal(isOnlyReservedName(text), false, text);
+  });
+
   it("goes out of a panel clean, wherever it is", () => {
     const dirty = "Do\u202elar\n\tof\u200bicial\u3164";
     const state: DashboardState = {
@@ -219,7 +225,8 @@ describe("what a person writes", () => {
       ],
     };
     const out = planShare(state, sourceOf).state;
-    assert.deepEqual(writtenIn(out), Array(6).fill("Dolar oficial"));
+    assert.deepEqual(writtenIn(out), [{ id: out.widgets[0]!.id, text: "Dolar oficial" }]);
+    assert.equal(JSON.stringify(out).split('"Dolar oficial"').length - 1, 6);
     // What has nothing left to read is as if it had never been written.
     assert.deepEqual(out.widgets[0]!.layers!.map((layer) => [layer.type, "label" in layer]), [["line", true], ["band", false], ["note", false]]);
     assert.equal(state.widgets[0]!.title, dirty);
@@ -248,14 +255,16 @@ describe("what a person writes", () => {
         ],
       },
     ]);
-    assert.deepEqual(writtenIn(state).sort(), ["cinco", "cuatro", "dos", "ocho", "seis", "siete", "tres", "uno"]);
+    assert.deepEqual(writtenIn(state).map((item) => item.text).sort(), ["cinco", "cuatro", "dos", "ocho", "seis", "siete", "tres", "uno"]);
+    const two = withWidgets([{ ...chart({ id: SERIES.reserves }), title: "uno" }, { ...chart({ id: SERIES.reserves }), title: "dos" }]);
+    assert.deepEqual(writtenIn(two), two.widgets.map((widget) => ({ id: widget.id, text: widget.title })));
   });
 
   it("lets every view of the site through", () => {
     for (const preset of PRESET_IDS) {
-      for (const text of writtenIn(withWidgets(presetWidgets(preset)))) {
+      for (const { text } of writtenIn(withWidgets(presetWidgets(preset)))) {
         assert.equal(hasAddress(text), false, text);
-        assert.equal(signsAsReserved(text), false, text);
+        assert.equal(isOnlyReservedName(text), false, text);
       }
     }
   });

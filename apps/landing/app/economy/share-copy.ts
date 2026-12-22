@@ -125,9 +125,11 @@ const es = {
   /** No answer came to "Publicar", so nobody knows if it was done. */
   maybeDone: "No llegó la respuesta, y puede haber quedado publicado. Podés apretar Publicar otra vez: si no cambiás nada, no se publica dos veces. Si vas a cambiar algo, fijate antes en Mis publicaciones.",
   /** A text of the panel itself, which the dialog does not have a box for. */
-  addressInPanel: "Un título o una nota del panel lleva una dirección web, y lo publicado no puede llevarlas. Sacala, guardá el panel y probá de nuevo.",
+  addressInPanel: "Hay textos del panel con una dirección web, y lo publicado no puede llevarlas. Sacalas, guardá el panel y probá de nuevo.",
   nameInText: "Ese texto parece firmado por un organismo o por Ciutatis. Para nombrar la fuente, escribí “según el INDEC” y no “por el INDEC”.",
-  nameInPanel: "Un título, una etiqueta o una nota del panel parece firmado por un organismo o por Ciutatis. Para nombrar la fuente, escribí “según el INDEC” y no “por el INDEC”. Cambialo, guardá el panel y probá de nuevo.",
+  nameInPanel: "Hay textos del panel que son solo el nombre de un organismo o de Ciutatis, y parecen una firma. Agregales qué muestran, como “Reservas del BCRA”, guardá el panel y probá de nuevo.",
+  /** One of those texts, and its widget when the text is not its title. */
+  textIn: (text: string, widget: string | null) => (widget ? `«${text}», en ${widget}` : `«${text}»`),
 };
 
 export type ShareCopy = typeof es;
@@ -241,9 +243,10 @@ const en: ShareCopy = {
     generic: "That did not work. Try again.",
   },
   maybeDone: "No answer came, and it may have been published. You can press Publish again: if you change nothing, it is not published twice. If you are going to change something, check My publications first.",
-  addressInPanel: "A title or a note of the panel has a web address, and what is published cannot have them. Remove it, save the panel and try again.",
+  addressInPanel: "There are texts of the panel with a web address, and what is published cannot have them. Remove the addresses, save the panel and try again.",
   nameInText: "That text reads as signed by a public body or by Ciutatis. To name the source, write “according to INDEC” and not “by INDEC”.",
-  nameInPanel: "A title, a label or a note of the panel reads as signed by a public body or by Ciutatis. To name the source, write “according to INDEC” and not “by INDEC”. Change it, save the panel and try again.",
+  nameInPanel: "There are texts of the panel that are only the name of a public body or of Ciutatis, and read as a signature. Add what they show, like “Reserves of the BCRA”, save the panel and try again.",
+  textIn: (text: string, widget: string | null) => (widget ? `“${text}”, in ${widget}` : `“${text}”`),
 };
 
 export const SHARE_COPY: Record<Locale, ShareCopy> = { es, en };
