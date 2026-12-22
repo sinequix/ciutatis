@@ -123,7 +123,7 @@ const es = {
     generic: "No se pudo hacer. Probá de nuevo.",
   } as Record<ShareFailure, string>,
   /** No answer came to "Publicar", so nobody knows if it was done. */
-  maybeDone: "No llegó la respuesta, y puede haber quedado publicado. Fijate en Mis publicaciones antes de probar de nuevo.",
+  maybeDone: "No llegó la respuesta, y puede haber quedado publicado. Podés apretar Publicar otra vez: si no cambiás nada, no se publica dos veces. Si vas a cambiar algo, fijate antes en Mis publicaciones.",
   /** A text of the panel itself, which the dialog does not have a box for. */
   addressInPanel: "Un título o una nota del panel lleva una dirección web, y lo publicado no puede llevarlas. Sacala, guardá el panel y probá de nuevo.",
 };
@@ -238,7 +238,7 @@ const en: ShareCopy = {
     unavailable: "The site is not answering right now. Try again in a few minutes.",
     generic: "That did not work. Try again.",
   },
-  maybeDone: "No answer came, and it may have been published. Check My publications before you try again.",
+  maybeDone: "No answer came, and it may have been published. You can press Publish again: if you change nothing, it is not published twice. If you are going to change something, check My publications first.",
   addressInPanel: "A title or a note of the panel has a web address, and what is published cannot have them. Remove it, save the panel and try again.",
 };
 

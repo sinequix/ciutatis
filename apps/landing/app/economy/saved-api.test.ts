@@ -42,6 +42,37 @@ test("every request to the account says who the page believes is signed in, and 
   }
 });
 
+test("a publication without an answer has the same name when it is sent again, and anything else has another one", async () => {
+  const names: unknown[] = [];
+  let answers = false;
+  mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    names.push(JSON.parse(String(init.body)).requestId);
+    if (!answers) throw new Error("the connection was lost");
+    return Response.json({ share: { id: "0123456789", title: "x", locale: "es", vintage: "2026-12-18", status: "live", createdAt: "v1", expiresAt: null } }, { status: 201 });
+  });
+  const hadWindow = "window" in globalThis;
+  if (!hadWindow) Object.assign(globalThis, { window: globalThis });
+  const body = { title: "x", note: "", locale: "es" as const, expiresInDays: null, updatedAt: "v1", accepts: [] };
+  try {
+    assert.deepEqual(await publishPanel("ana", "p", body), { ok: false, failure: "offline" });
+    answers = true;
+    // What the worker reads as the same request: `workers/economy/src/shares.ts`.
+    assert.equal((await publishPanel("ana", "p", { ...body })).ok, true);
+    assert.ok(typeof names[0] === "string" && /^[\w.-]{8,64}$/.test(names[0]), `the name is ${names[0]}`);
+    assert.equal(names[1], names[0]);
+    // It was answered, so publishing the same panel once more is a wish for another link.
+    answers = false;
+    await publishPanel("ana", "p", body);
+    await publishPanel("ana", "p", { ...body, title: "y" });
+    await publishPanel("ana", "q", { ...body, title: "y" });
+    await publishPanel("beto", "q", { ...body, title: "y" });
+    assert.equal(new Set(names).size, 5);
+  } finally {
+    if (!hadWindow) Reflect.deleteProperty(globalThis, "window");
+    mock.restoreAll();
+  }
+});
+
 test("every answer of the worker that is not a panel has its own reason", () => {
   const reason = (status: number, body: unknown) => failureFrom(status, body).failure;
   assert.equal(reason(401, { reason: "signed-out" }), "signed-out");

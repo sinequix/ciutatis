@@ -138,8 +138,21 @@ export interface ShareRequest {
   accepts: string[];
 }
 
-export const publishPanel = (person: string, panelId: string, body: ShareRequest) =>
-  call(person, "POST", `/panels/${encodeURIComponent(panelId)}/shares`, body, (answer) => shareSummaryFrom(record(answer).share));
+/** The last publication that did not end well, and the name it was sent with. */
+let unanswered: { what: string; requestId: string } | null = null;
+
+/**
+ * A publication whose answer is lost may have been done. It keeps its name while the same thing is sent again, also from a
+ * dialog that was closed and opened, and the worker answers with the link it already made. With any change it is another one.
+ */
+export async function publishPanel(person: string, panelId: string, body: ShareRequest): Promise<ShareAnswer<ShareSummary>> {
+  const what = JSON.stringify([person, panelId, body]);
+  const requestId = unanswered?.what === what ? unanswered.requestId : crypto.randomUUID();
+  unanswered = { what, requestId };
+  const answer = await call(person, "POST", `/panels/${encodeURIComponent(panelId)}/shares`, { ...body, requestId }, (sent) => shareSummaryFrom(record(sent).share));
+  if (answer.ok && unanswered?.requestId === requestId) unanswered = null;
+  return answer;
+}
 
 export const listShares = (person: string) =>
   call<ShareList>(person, "GET", "/shares", undefined, (body) => {

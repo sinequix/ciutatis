@@ -454,6 +454,49 @@ describe("publishing", () => {
   });
 });
 
+describe("the same publication sent twice", () => {
+  const requestId = "5f0c1f0e-0000-4000-8000-00000000000a";
+
+  it("is one link, also when the panel changed since and there is no place for another", async () => {
+    await profile();
+    const saved = await save();
+    for (let at = 1; at < MAX_SHARES_PER_DAY; at += 1) await publish(saved);
+    const first = await publish(saved, { requestId });
+    assert.equal(first.status, 201);
+    await call("PUT", `/me/panels/${saved.id}`, { body: { updatedAt: saved.updatedAt, title: "Otro" } });
+    const again = await publish(saved, { requestId });
+    assert.equal(again.status, 200, again.text);
+    assert.deepEqual(again.json.share, first.json.share);
+    assert.equal(await count("economy_shares"), MAX_SHARES_PER_DAY);
+    assert.equal(bucket.files.size, MAX_SHARES_PER_DAY);
+  });
+
+  it("is one link when the second comes before the first ends", async () => {
+    await profile();
+    const saved = await save();
+    const answers = await Promise.all([publish(saved, { requestId }), publish(saved, { requestId })]);
+    assert.deepEqual(answers.map((answer) => answer.status).sort(), [200, 201]);
+    assert.equal(answers[0]!.json.share.id, answers[1]!.json.share.id);
+    assert.equal(await count("economy_shares"), 1);
+    assert.equal(bucket.files.size, 1);
+    assert.equal((await visit(answers[0]!.json.share.id, "/data")).status, 200);
+  });
+
+  it("is another one for another person, for another request, and once the first was retired", async () => {
+    await profile();
+    await profile("beto", { displayName: "Beto" });
+    const saved = await save();
+    const { share } = (await publish(saved, { requestId })).json;
+    assert.equal((await publish(await save(undefined, "beto"), { requestId }, "beto")).status, 201);
+    assert.equal((await publish(saved, { requestId: `${requestId.slice(0, -1)}b` })).status, 201);
+    await call("PATCH", `/me/shares/${share.id}`, { body: { retire: true } });
+    const next = await publish(saved, { requestId });
+    assert.equal(next.status, 201);
+    assert.notEqual(next.json.share.id, share.id);
+    for (const wrong of [7, "", "x".repeat(65), "a b c d e f"]) assert.deepEqual(refusal(await publish(saved, { requestId: wrong })), [400, "invalid"]);
+  });
+});
+
 describe("how many links", () => {
   it(`are ${MAX_SHARES_PER_DAY} a day and ${MAX_LIVE_SHARES} at once, for each person`, async () => {
     await profile();

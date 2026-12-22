@@ -44,6 +44,8 @@ export const economyShares = sqliteTable(
     vintage: text("vintage").notNull(),
     /** The file with its numbers. Null once it was deleted, which is after it is retired or expires. */
     dataKey: text("data_key"),
+    /** What the page drew for this publication, so the same one sent again is the same link. */
+    requestId: text("request_id"),
     /** To find every link that uses a source, if that source asks to be taken out. */
     sourceIdsJson: text("source_ids_json").notNull(),
     hasUnofficial: integer("has_unofficial", { mode: "boolean" }).notNull().default(false),

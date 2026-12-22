@@ -28,6 +28,7 @@ CREATE TABLE `economy_shares` (
   `locale` text DEFAULT 'es' NOT NULL,
   `vintage` text NOT NULL,
   `data_key` text,
+  `request_id` text,
   `source_ids_json` text NOT NULL,
   `has_unofficial` integer DEFAULT false NOT NULL,
   `visibility` text DEFAULT 'unlisted' NOT NULL,

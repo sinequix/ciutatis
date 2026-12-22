@@ -281,7 +281,12 @@ async function tidy(env: SharesEnv, userId: string, at: number): Promise<void> {
   }
 }
 
-const LIVE_COUNT = "(SELECT COUNT(*) FROM economy_shares WHERE user_id = ?1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?2))";
+/** What the page draws to name one publication. */
+const REQUEST_ID = /^[\w.-]{8,64}$/;
+
+/** `?2` is now. */
+const LIVE = "revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?2)";
+const LIVE_COUNT = `(SELECT COUNT(*) FROM economy_shares WHERE user_id = ?1 AND ${LIVE})`;
 const DAY_COUNT = "(SELECT COUNT(*) FROM economy_shares WHERE user_id = ?1 AND created_at > ?3)";
 
 /** Throws when the person has no place left. */
@@ -323,6 +328,18 @@ export async function publishShare(env: SharesEnv, c: Context<PersonVars>, panel
   const expiresAt = readExpiry(body.expiresInDays, now);
   if (typeof body.updatedAt !== "string") throw new Refusal(400, "invalid", "updatedAt is required");
   const accepted = new Set(Array.isArray(body.accepts) ? body.accepts : []);
+  const requestId = body.requestId ?? null;
+  if (requestId !== null && !(typeof requestId === "string" && REQUEST_ID.test(requestId))) throw new Refusal(400, "invalid", "requestId is not one");
+
+  const iso = new Date(now).toISOString();
+  /** The link this same request made, when its answer did not reach the page. It goes before every check: it was published already. */
+  const already = async () => {
+    if (requestId === null) return null;
+    const row = await env.DB.prepare(`SELECT ${COLUMNS} FROM economy_shares WHERE user_id = ?1 AND request_id = ?3 AND ${LIVE}`).bind(userId, iso, requestId).first<ShareRow>();
+    return row && !isOver(row, iso) ? c.json({ share: summary(row, iso) }) : null;
+  };
+  const before = await already();
+  if (before) return before;
 
   const panel = await env.DB.prepare("SELECT title, state_json, follow_latest, updated_at FROM economy_panels WHERE user_id = ?1 AND id = ?2 AND deleted_at IS NULL")
     .bind(userId, panelId)
@@ -352,17 +369,18 @@ export async function publishShare(env: SharesEnv, c: Context<PersonVars>, panel
   const key = `${folderOf(userId)}${crypto.randomUUID()}.json`;
   // The file goes first: a link that exists always has its numbers.
   await SHARES.put(key, JSON.stringify(freezeSeries(packed, new Set(plan.seriesIds))), { httpMetadata: { contentType: "application/json; charset=utf-8" } });
-  // The counts and the write are one statement, so two tabs cannot both take the last place.
+  // The counts and the write are one statement, so two tabs cannot both take the last place, nor one request sent twice make two links.
   const write = (id: string) =>
     env.DB.prepare(
-      `INSERT INTO economy_shares (user_id, created_at, id, panel_id, title, note, state_json, locale, vintage, data_key, source_ids_json, has_unofficial, report_salt, expires_at)
-       SELECT ?1, ?2, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15
-       WHERE ${LIVE_COUNT} < ${MAX_LIVE_SHARES} AND ${DAY_COUNT} < ${MAX_SHARES_PER_DAY} AND NOT EXISTS (SELECT 1 FROM economy_shares WHERE id = ?4)
+      `INSERT INTO economy_shares (user_id, created_at, id, panel_id, title, note, state_json, locale, vintage, data_key, source_ids_json, has_unofficial, report_salt, expires_at, request_id)
+       SELECT ?1, ?2, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16
+       WHERE ${LIVE_COUNT} < ${MAX_LIVE_SHARES} AND ${DAY_COUNT} < ${MAX_SHARES_PER_DAY}
+         AND NOT EXISTS (SELECT 1 FROM economy_shares WHERE id = ?4 OR (user_id = ?1 AND request_id = ?16 AND ${LIVE}))
        RETURNING ${COLUMNS}`,
     )
       .bind(
         userId,
-        new Date(now).toISOString(),
+        iso,
         new Date(now - DAY_MS).toISOString(),
         id,
         panelId,
@@ -376,25 +394,33 @@ export async function publishShare(env: SharesEnv, c: Context<PersonVars>, panel
         plan.hasUnofficial ? 1 : 0,
         hex(crypto.getRandomValues(new Uint8Array(16))),
         expiresAt,
+        requestId,
       )
       .first<ShareRow>();
+  const discard = () => SHARES.delete(key).catch((problem: unknown) => console.error("[economy] numbers without a link were not deleted", problem));
   let row: ShareRow | null = null;
   try {
     for (let tries = 0; !row && tries < 3; tries += 1) {
       row = await write(newShareId());
-      // Nothing was written: there is no place left, which this throws, or somebody has that id, and another one is drawn.
-      if (!row) await checkLimits(env, userId, now);
+      if (row) break;
+      // Nothing was written: the same request got here first, there is no place left, or somebody has that id and another one is drawn.
+      const same = await already();
+      if (same) {
+        await discard();
+        return same;
+      }
+      await checkLimits(env, userId, now);
     }
     if (!row) throw new Error("a link was not written");
   } catch (error) {
     // The write can have been done and its answer lost. The numbers go only when it is known that no link has them.
     row = await env.DB.prepare(`SELECT ${COLUMNS} FROM economy_shares WHERE user_id = ?1 AND data_key = ?2`).bind(userId, key).first<ShareRow>();
     if (!row) {
-      await SHARES.delete(key).catch((problem: unknown) => console.error("[economy] numbers without a link were not deleted", problem));
+      await discard();
       throw error;
     }
   }
-  return c.json({ share: summary(row, new Date(now).toISOString()), leftOut: plan.leftOut }, 201);
+  return c.json({ share: summary(row, iso), leftOut: plan.leftOut }, 201);
 }
 
 /** `/api/economy/me/shares`: what a person published, and what they can still do with it. */
