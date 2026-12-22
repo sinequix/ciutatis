@@ -8,6 +8,7 @@ import {
   asksAboutDraft,
   draftAfter,
   isUnsaved,
+  leftBehind,
   onScreen,
   readShelf,
   sameContent,
@@ -77,7 +78,9 @@ function load(world: Pick<World, "draft" | "shelf" | "account">, search = "", ta
   const opened = found ? settled(found, readShelf(world.shelf, ANA).copies[found.id] ?? null, rules, TODAY) : null;
   const history = panelHistoryReducer(null, opened ? { type: "init", state, view, panel: opened.panel, draft: own, rules } : { type: "init", state, view, kept, rules });
   assert.ok(history);
-  return stored({ ...world, history, tab });
+  // What the page offers once it knows who is here, before it writes anything of theirs.
+  const left = leftBehind(world.shelf, ANA);
+  return stored({ ...world, history: (left && panelHistoryReducer(history, { type: "beside", left })) || history, tab });
 }
 const reload = (world: World, search = "") => load(world, search);
 
@@ -268,9 +271,9 @@ test("a reload opens the same panel with its edits, and the draft is still there
   // At a view, the view opens over both, and both stay.
   const view = reload(edited, "?vista=fiscal");
   assert.equal(view.draft, before.draft);
-  const beside = run(view, { type: "beside", left: { id, title: "Reservas", chosen: false } });
-  assert.deepEqual(copies(beside), [id]);
-  assert.equal(readShelf(beside.shelf, ANA).open?.id, id);
+  assert.equal(view.history.present.left?.id, id);
+  assert.deepEqual(copies(view), [id]);
+  assert.equal(readShelf(view.shelf, ANA).open?.id, id);
 });
 
 test("after going to the draft, a reload opens the draft, and the panel's edits are still stored", () => {
@@ -550,6 +553,16 @@ test("edits left behind by somebody who signed out are kept for them, and not sh
   assert.deepEqual(unsavedIn(beto, ANA), [{ id: "p1", title: "Panel p1" }]);
 });
 
+test("edits behind a draft the reader chose are offered after a reload, and the draft is still what opens", () => {
+  const chose = run(openSaved(reader(), "p1"), drop("w1"), { type: "draft" });
+  const again = reload(reload(chose));
+  assert.equal(onScreen(again.history), null);
+  assert.ok(sameContent(state(again), state(chose)));
+  assert.deepEqual(again.history.present.left, { id: "p1", title: "Panel p1", chosen: true });
+  assert.deepEqual(copies(again), ["p1"]);
+  assert.equal(leftBehind(again.shelf, "beto"), null);
+});
+
 test("a stored text that is not a shelf is an empty one", () => {
   for (const bad of [null, "", "{", "3", "[]", '{"owners":[]}', '{"owners":{"ana":3}}', '{"owners":{"ana":{"copies":{"p1":7},"open":"p1"}}}']) {
     assert.deepEqual(readShelf(bad, ANA), { open: null, asked: false, copies: {} });
@@ -656,6 +669,9 @@ test("in any order: the account changes only with Guardar, and no step loses the
       }
       // And a panel with edits that leaves the screen is named by what comes after it.
       if (panel && isUnsaved(panel) && now?.id !== panel.id && !["reload", "new"].includes(what)) assert.equal(world.history.present.left?.id, panel.id, `the panel is not offered. ${where}`);
+
+      // After a reload too, also when they had gone on to something else before it.
+      if (what === "reload" && !now && copies(world).length > 0) assert.ok(copies(world).includes(world.history.present.left?.id ?? ""), `no panel with edits is offered. ${where}`);
 
       // Nothing of one place is ever in the other.
       if (now) assert.equal(world.history.present.view, null, where);

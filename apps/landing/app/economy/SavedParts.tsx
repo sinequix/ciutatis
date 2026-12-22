@@ -13,7 +13,7 @@ import type { SaveFields, SavedPanels } from "./useSavedPanels";
 import { viewSearch } from "./views";
 
 const TOOL = `inline-flex h-8 items-center justify-center gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--panel)] px-2.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--panel-strong)] disabled:opacity-40 aria-disabled:opacity-60 ${FOCUS_RING}`;
-const SOLID = `${TOOL} !border-[var(--ink)] !bg-[var(--ink)] !text-white hover:!bg-black`;
+const SOLID = `${TOOL} !border-[var(--ink)] !bg-[var(--ink)] !text-[var(--panel)] hover:!bg-[var(--muted-strong)]`;
 const ADMIN = process.env.NEXT_PUBLIC_ADMIN_SHELL_URL ?? "https://admin.ciutatis.com";
 
 // ── Toolbar ────────────────────────────────────────────────────────────────

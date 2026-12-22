@@ -8,7 +8,7 @@ import { FOCUS_RING } from "./shell";
 import type { PanelListState } from "./usePanelList";
 
 const BUTTON = `inline-flex h-8 items-center justify-center gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--panel)] px-2.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--panel-strong)] disabled:opacity-40 ${FOCUS_RING}`;
-const SOLID = `${BUTTON} !border-[var(--ink)] !bg-[var(--ink)] !text-white hover:!bg-black`;
+const SOLID = `${BUTTON} !border-[var(--ink)] !bg-[var(--ink)] !text-[var(--panel)] hover:!bg-[var(--muted-strong)]`;
 
 /** "Mis paneles": the same list in the panel's dialog and in the account page. */
 export function MyPanels({
@@ -159,7 +159,7 @@ export function MyPanels({
                     <div className="min-w-0">
                       <p className="font-medium [overflow-wrap:anywhere]">
                         {panel.title}
-                        {openId === panel.id ? <span className="ml-2 inline-block rounded-full bg-[var(--accent-soft)] px-2 py-0.5 align-middle text-[11px] font-medium">{t.openNow}</span> : null}
+                        {openId === panel.id ? <span className="ml-2 inline-block rounded-full bg-[var(--accent-soft)] px-2 py-0.5 align-middle text-xs font-medium">{t.openNow}</span> : null}
                       </p>
                       <p className="mt-0.5 text-xs leading-relaxed text-[var(--muted-strong)]">
                         {[t.widgets(panel.widgets), t.savedOn(savedDate(panel.updatedAt, locale)), panel.followLatest ? t.follows : t.fixed].join(" · ")}

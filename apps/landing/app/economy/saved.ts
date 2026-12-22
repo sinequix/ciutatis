@@ -1,5 +1,5 @@
 import { NOTHING_DROPPED, canonicalJson, checkDashboard, endsAtLatest, followLatest, type DashboardState, type DroppedParts } from "@ciutatis/economy";
-import { hasOwnWork, withinLimits, type DraftPanel, type PanelHistory, type PanelRules } from "./views";
+import { hasOwnWork, withinLimits, type DraftPanel, type LeftPanel, type PanelHistory, type PanelRules } from "./views";
 
 /**
  * Panels of the reader's account on this page: which edits are not saved yet, what this browser
@@ -124,6 +124,17 @@ function written(shelf: Shelf, owner: string, own: OwnShelf): string {
 /** The panels of this person with edits that are only in this browser. */
 export function unsavedIn(stored: string | null, owner: string): Array<{ id: string; title: string }> {
   return Object.entries(readShelf(stored, owner).copies).map(([id, copy]) => ({ id, title: copy.title }));
+}
+
+/**
+ * The panel to offer beside what the page opened with: the one that was open the last time, or else one with edits that
+ * nobody saved. The second is `chosen`: the reader had gone on from it, so it is offered and it is not what opens next time.
+ */
+export function leftBehind(stored: string | null, owner: string, notOpened: string | null = null): LeftPanel | null {
+  const { open, copies } = readShelf(stored, owner);
+  if (open && (copies[open.id] || notOpened === open.id)) return { id: open.id, title: open.title, chosen: false };
+  const other = unsavedIn(stored, owner)[0];
+  return other ? { ...other, chosen: true } : null;
 }
 
 /** Somebody left a panel open or edits behind. It says so without a name: whoever reads it may be another person. */

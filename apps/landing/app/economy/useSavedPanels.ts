@@ -8,6 +8,7 @@ import {
   asksAboutDraft,
   draftAfter,
   isUnsaved,
+  leftBehind,
   onScreen,
   readShelf,
   saveBody,
@@ -251,8 +252,8 @@ export function useSavedPanels({
     if (!arrived || !owner || !history || !loaded) return;
     setArrived(false);
     const stored = readKey(SHELF_KEY);
-    const { open, copies } = readShelf(stored, owner);
-    if (open && (copies[open.id] || notOpened?.id === open.id)) send({ type: "beside", left: { id: open.id, title: open.title, chosen: false } });
+    const left = leftBehind(stored, owner, notOpened?.id);
+    if (left) send({ type: "beside", left });
     if (asksAboutDraft(stored, owner, history.draft, loaded.rules)) setQuestion(true);
   }, [arrived, owner, history, loaded, notOpened, send]);
 

@@ -39,7 +39,7 @@ export function Dialog({ title, closeLabel, onClose, children }: { title: string
       }}
       // Escape is this dialog's: the page has its own uses for the key.
       onKeyDown={(event) => event.stopPropagation()}
-      className="m-auto max-h-[calc(100dvh-1.5rem)] w-[calc(100vw-1.5rem)] max-w-lg overflow-y-auto overscroll-contain rounded-lg border border-[var(--border-strong)] bg-[var(--page)] p-0 text-[var(--ink)] shadow-2xl backdrop:bg-[rgba(28,25,23,0.45)]"
+      className="m-auto max-h-[calc(100dvh-1.5rem)] w-[calc(100vw-1.5rem)] max-w-lg overflow-y-auto overscroll-contain rounded-lg border border-[var(--border-strong)] bg-[var(--page)] p-0 text-[var(--ink)] shadow-2xl backdrop:bg-[color-mix(in_srgb,var(--ink)_45%,transparent)]"
     >
       <header className="flex items-start justify-between gap-3 border-b border-[var(--border)] px-4 py-3 sm:px-6">
         <h2 id={heading} className="min-w-0 font-serif text-xl [overflow-wrap:anywhere]">
