@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
 import { X } from "lucide-react";
+import { backTo, focusOn, holdStill, trailOf } from "./modal";
 import { FOCUS_RING } from "./shell";
 
 /**
@@ -13,15 +14,19 @@ export function Dialog({ title, closeLabel, onClose, children }: { title: string
   useLayoutEffect(() => {
     const dialog = node.current;
     if (!dialog) return;
-    const opener = document.activeElement as HTMLElement | null;
-    const root = document.documentElement;
-    const overflow = root.style.overflow;
+    const trail = trailOf(document.activeElement as HTMLElement | null, document.body);
     dialog.showModal();
-    root.style.overflow = "hidden";
+    const release = holdStill(document.documentElement);
     return () => {
-      root.style.overflow = overflow;
+      release();
       dialog.close();
-      if (opener?.isConnected) opener.focus({ preventScroll: true });
+      // At once, so a dialog that takes the place of this one finds the same opener.
+      if (trail[0]?.isConnected) trail[0].focus({ preventScroll: true });
+      // What opened it can go away with it, in the same step. Then the focus is nowhere, and goes to what was around it.
+      queueMicrotask(() => {
+        const next = backTo(trail);
+        if (next && (!document.activeElement || document.activeElement === document.body)) focusOn(next);
+      });
     };
   }, []);
 

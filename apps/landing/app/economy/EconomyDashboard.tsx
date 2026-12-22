@@ -26,6 +26,7 @@ import { TimelineBar } from "./TimelineBar";
 import { ViewsBar } from "./ViewsBar";
 import { WidgetCard } from "./Widgets";
 import { COPY, clampIso, formatDay, dayNumber, type PanelContext } from "./lib";
+import { holdStill } from "./modal";
 import { ECONOMY_SHELL, FOCUS_RING, revealCard } from "./shell";
 import { SHELL_COPY } from "./shell-copy";
 import { DRAFT_KEY } from "./saved";
@@ -325,9 +326,7 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
   useEffect(() => {
     const node = chat.current;
     if (!drawer || !node) return;
-    const root = document.documentElement;
-    const overflow = root.style.overflow;
-    root.style.overflow = "hidden";
+    const release = holdStill(document.documentElement);
     if (!node.contains(document.activeElement)) node.focus({ preventScroll: true });
 
     // The on-screen keyboard covers part of the window without resizing it: the drawer takes the part that is seen.
@@ -363,7 +362,7 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
     };
     document.addEventListener("keydown", onKey, true);
     return () => {
-      root.style.overflow = overflow;
+      release();
       seen?.removeEventListener("resize", fit);
       seen?.removeEventListener("scroll", fit);
       document.removeEventListener("keydown", onKey, true);
