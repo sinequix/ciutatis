@@ -828,6 +828,15 @@ describe("the public name", () => {
     assert.equal(await count("economy_profiles"), 0);
   });
 
+  it("has a handle that only one of two people who ask for it at once gets", async () => {
+    // The look and the write are one statement, so the second one finds it taken and never meets the unique index.
+    for (const handle of ["primera_vez", "otra_vez"]) {
+      const both = await Promise.all([profile("ana", { handle }), profile("beto", { displayName: "Beto", handle })]);
+      assert.deepEqual(both.map((answer) => answer.status).sort(), [200, 409]);
+      assert.deepEqual(refusal(both.find((answer) => answer.status !== 200)!), [409, "handle-taken"]);
+    }
+  });
+
   it("has a handle nobody else has", async () => {
     assert.equal((await profile("ana", { handle: "economia" })).status, 200);
     assert.deepEqual(refusal(await profile("beto", { displayName: "Beto", handle: "@Economia" })), [409, "handle-taken"]);
