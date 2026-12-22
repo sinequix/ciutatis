@@ -745,10 +745,10 @@ Escrito el 2026-12-22 y sin desplegar. Es el paso 2 de `PROPUESTA-GUARDAR-COMPAR
 | `POST /api/economy/me/panels` | Crea. `{ title, note?, followLatest?, state }` |
 | `GET /api/economy/me/panels/:id` | Abre uno |
 | `PUT /api/economy/me/panels/:id` | Guarda o cambia el nombre. `updatedAt` es obligatorio: es la versión que se editó |
-| `DELETE /api/economy/me/panels/:id` | Borra. La fila queda marcada |
+| `DELETE /api/economy/me/panels/:id` | Borra. La fila queda marcada hasta 30 días |
 | `POST /api/economy/me/panels/:id/restore` | Deshace el borrado. No estaba en la propuesta: sin ella, "Deshacer" no podía volver con el mismo panel |
 
-Errores: `{ error, reason }` con 400, 401 (`signed-out`), 403 (`origin`, `panel-limit`), 404, 409 (`conflict`, con la versión nueva), 413, 415 y 503 si la cuenta o la lista de series publicadas no responden. La página tiene un texto para cada uno, en los dos idiomas.
+Errores: `{ error, reason }` con 400, 401 (`signed-out`), 403 (`origin`, `other-person`, `panel-limit`), 404, 409 (`conflict`, con la versión nueva), 413, 415, 422 (`unreadable`, con el id y el título) y 503 si la cuenta o la lista de series publicadas no responden. La página tiene un texto para cada uno, en los dos idiomas.
 
 Qué controla el servidor antes de guardar:
 
@@ -758,9 +758,15 @@ Qué controla el servidor antes de guardar:
 
 **Quién es.** El worker de economía no lee la sesión: le pasa la cookie a `GET /api/public/auth/session` de `ciutatis-admin-api` por un *service binding* (`ACCOUNTS`). Así hay una sola implementación de la sesión. Si esa llamada falla responde 503 y no 401, para que la página no diga que la sesión terminó cuando no lo sabe.
 
-**Orden para desplegar.** (1) La migración `0013_economy_panels.sql`, que solo agrega una tabla. (2) `workers/economy`, que suma el binding `ACCOUNTS`; `workers/api` no cambia. (3) La página. Si la página sale primero, "Guardar" responde que la cuenta no contesta y el borrador sigue. Para volver atrás, primero la página y después el worker. La tabla puede quedar. La dirección de prueba de la página no tiene estas rutas, así que ahí no se puede probar guardar.
+**Si ingresa otra persona en otra pestaña.** La cookie cambia y la página abierta no se entera. Por eso cada pedido a `/api/economy/me/*` dice quién cree la página que está, en el encabezado `x-ciutatis-person`. Si no es la persona de la sesión, o si falta, el worker responde 403 (`other-person`) antes de leer o escribir nada. La página vuelve a leer la sesión y pasa a ser de quien ingresó, sin repetir lo que se había pedido. También la lee cuando la pestaña vuelve a estar a la vista. Los paneles, los avisos y los títulos de la persona anterior salen de la pantalla, y sus cambios la esperan en el navegador.
 
-**Qué falta.** Los paneles borrados quedan marcados y nadie los purga: la propuesta dice 30 días.
+**Paneles borrados.** Se guardan 30 días, y como mucho los últimos 50 de cada persona. Lo que pasa de ahí se borra para siempre cuando esa misma persona guarda uno nuevo o borra otro, en la misma transacción y sin tarea programada. Una persona tiene entonces 100 filas como mucho. Nadie se encuentra con ese tope: la página solo ofrece deshacer el último borrado, y borrar siempre se puede. Quien no vuelve a guardar ni a borrar conserva sus borrados más de 30 días. Lo publicado desde un panel queda.
+
+**Un panel guardado que no se puede leer.** Puede pasar si una versión posterior deja de aceptar lo que otra guardó. Abrirlo responde 422 con su id y su título, y la página lo nombra y ofrece "Mis paneles". Ahí se le puede cambiar el nombre y se puede borrar.
+
+**Un borrador que no se puede leer.** La página lo dice y abre la vista que corresponde. El texto dañado queda en el navegador hasta que el lector cambia algo.
+
+**Orden para desplegar.** (1) La migración `0013_economy_panels.sql`, que solo agrega una tabla. (2) `workers/economy`, que suma el binding `ACCOUNTS`; `workers/api` no cambia. (3) La página. Si la página sale primero, "Guardar" responde que la cuenta no contesta y el borrador sigue. Para volver atrás, primero la página y después el worker. La tabla puede quedar. La dirección de prueba de la página no tiene estas rutas, así que ahí no se puede probar guardar.
 
 ### 6.5 Paneles publicados con un enlace
 
@@ -793,7 +799,7 @@ De las 13 vistas, diez salen enteras. Actividad pierde un gráfico y un número 
 
 Tiene `noindex`, no está en el sitemap y no declara imagen. `canonical` es la dirección del idioma en que se publicó. Un enlace que no existe, se retiró o venció responde 404 y lo explica. La API responde 410 en los dos últimos casos, pero una página de Next no puede. Si el servidor no pudo leer el enlace, la página sale con un título genérico y lo pide el navegador: una falla nuestra no dice que un panel ya no está.
 
-**Rutas**, en `workers/economy/src/shares.ts`. Las de `/me` piden sesión.
+**Rutas**, en `workers/economy/src/shares.ts`. Las de `/me` piden sesión y el encabezado `x-ciutatis-person` (sección 6.4).
 
 | Ruta | Qué hace |
 |---|---|
@@ -1436,7 +1442,6 @@ Qué quiere decir "verificado" acá: hay una prueba que corre, o una revisión a
 | Gráfico de bandas de desvío: **en curso** en esta rama | No | `packages/economy/src/bands.ts` | — |
 | Cobertura del agente: **en curso** en esta rama | No | `packages/economy/src/agent.test.ts` | — |
 | Paneles guardados en la cuenta: escritos y probados sin navegador el 2026-12-22. Falta verlos en un navegador y desplegarlos | No | `apps/landing/app/economy/saved.ts`, `workers/economy/src/panels.ts` | 6.4 |
-| Borrar para siempre los paneles que llevan 30 días en la papelera | No | `workers/economy/src/panels.ts` | 6.4 |
 | Paneles publicados con un enlace: escritos y probados sin navegador el 2026-12-22. Falta verlos en un navegador, crear el bucket y desplegarlos | No | `packages/economy/src/share.ts`, `workers/economy/src/shares.ts`, `apps/landing/app/economy/SharedPanel.tsx`, `ShareDialog.tsx` | 6.5 |
 | Prender el envío de emails en producción: sin eso, quien no confirmó su email no puede publicar | Sí | `workers/api/README.md` | 6.5 |
 | Pantalla para moderar los paneles denunciados. Por ahora se hace con SQL | No | — | 6.5 |
