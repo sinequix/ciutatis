@@ -1,9 +1,15 @@
 import type { Metadata, Viewport } from "next";
+import type { ReactNode } from "react";
 import "./globals.css";
-import { allLocalizedPaths, resolveRoute } from "../lib/routes";
 import { SITE_NAME, SITE_URL } from "../lib/site-meta";
 
-export const metadata: Metadata = {
+/**
+ * The document of every page, and its default metadata. There are two root layouts, because the
+ * language of `<html>` can only be told by one: `(site)` for the whole site, and `(es)` for the pages
+ * that are only in Spanish and are made on each request. Both are this document, so they cannot drift.
+ */
+
+export const siteMetadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
     default: "Ciutatis — open source GovOps platform for public institutions",
@@ -26,7 +32,7 @@ export const metadata: Metadata = {
   robots: { index: true, follow: true },
 };
 
-export const viewport: Viewport = {
+export const siteViewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
@@ -65,20 +71,11 @@ const jsonLd = {
   ],
 };
 
-// The page's language follows its route, as resolveRoute() reads it. This layout sits above `[[...slug]]`, so it does not
-// receive the path, and asking the request for it (headers, a proxy) would turn every prerendered page into a dynamic
-// one. The browser knows the path: this script runs while the HTML is parsed, before the first paint and before React,
-// and corrects the attribute (suppressHydrationWarning tells React to keep it). Links between pages are full loads, so
-// it runs on each. The prerendered file itself still says "en": only a root layout below `[[...slug]]` could change that.
-// "/es" is a bare prefix here because it is one in resolveRoute(): any path that starts so gets the Spanish page.
-const spanishOutsideEs = allLocalizedPaths().filter((path) => !path.startsWith("/es") && resolveRoute(path).locale === "es");
-const langScript = `(function(){var p=location.pathname.replace(/\\/+$/,"")||"/";if(p.indexOf("/es")===0||${JSON.stringify(spanishOutsideEs)}.indexOf(p)>=0)document.documentElement.lang="es"})()`;
-
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export function SiteDocument({ lang, langScript, children }: { lang: "en" | "es"; /** Corrects `lang` in the browser, where the server could not know it. */ langScript?: string; children: ReactNode }) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang={lang} suppressHydrationWarning={langScript != null}>
       <body>
-        <script dangerouslySetInnerHTML={{ __html: langScript }} />
+        {langScript ? <script dangerouslySetInnerHTML={{ __html: langScript }} /> : null}
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
         {children}
       </body>

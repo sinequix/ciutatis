@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
-import PublicApp from "../PublicApp";
-import { allLocalizedPaths, resolveRoute } from "../../lib/routes";
-import { buildMetadata, SITE_NAME } from "../../lib/site-meta";
+import PublicApp from "../../PublicApp";
+import { allLocalizedPaths, resolveRoute } from "../../../lib/routes";
+import { buildMetadata, SITE_NAME } from "../../../lib/site-meta";
 
 function slugFor(path: string): string[] {
   return path.split("/").filter(Boolean);
