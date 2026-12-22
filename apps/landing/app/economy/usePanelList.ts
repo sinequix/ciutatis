@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { SHELF_KEY, readShelf, shelfRenamed, shelfWith, shelfWithout, type PanelCopy, type SavedSummary } from "./saved";
-import { changePanel, deletePanel, listPanels, restorePanel, type Failure, type PanelList } from "./saved-api";
+import { deletePanel, listPanels, renamePanel, restorePanel, type Failure, type PanelList } from "./saved-api";
 
 /** The storage can be blocked. Reading it is then the same as finding nothing. */
 export function readKey(key: string): string | null {
@@ -97,9 +97,9 @@ export function usePanelList(owner: string | null, events: PanelListEvents = {})
   async function rename(panel: SavedSummary, title: string): Promise<boolean> {
     if (!owner) return false;
     start(panel.id);
-    const answer = await changePanel(owner, panel.id, { updatedAt: panel.updatedAt, title });
+    const answer = await renamePanel(owner, panel.id, { updatedAt: panel.updatedAt, title });
     if (answer.ok) {
-      const next = shelfRenamed(readKey(SHELF_KEY), owner, panel.id, answer.data.panel.title, panel.updatedAt, answer.data.panel.updatedAt);
+      const next = shelfRenamed(readKey(SHELF_KEY), owner, panel.id, answer.data.title, panel.updatedAt, answer.data.updatedAt);
       if (next) writeKey(SHELF_KEY, next);
     }
     if (replaced()) return false;
@@ -109,7 +109,7 @@ export function usePanelList(owner: string | null, events: PanelListEvents = {})
       failed(answer.failure);
       return false;
     }
-    const { state: _state, ...changed } = answer.data.panel;
+    const changed = answer.data;
     setList((now) => now && { ...now, panels: now.panels.map((item) => (item.id === panel.id ? changed : item)) });
     events.onRenamed?.(changed, panel.updatedAt);
     setSaid({ kind: "renamed", title: changed.title });
