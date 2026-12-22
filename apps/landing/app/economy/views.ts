@@ -12,11 +12,18 @@ import {
 } from "@ciutatis/economy";
 import type { Locale } from "../../lib/routes";
 import { clampIso } from "./lib";
+import type { OpenSaved } from "./saved";
 
 /**
  * Which view the panel is on, its undo history and its address. Everything
  * here is a pure function: the dashboard component calls them and does the
  * reading and writing of the address and of the storage.
+ *
+ * What is on screen is one of two things: the reader's draft, which lives in
+ * this browser, or a panel of their account that is open. The history keeps the
+ * last state of each one apart from its steps (`draft` and `panels`), and those
+ * two are what goes to the storage. So no step, and no undo, can write one over
+ * the other. Nothing here writes to the account.
  */
 
 type Range = { from: string; to: string };
@@ -50,12 +57,21 @@ export function readView(search: string): PresetId | null {
   return PRESET_IDS.find((id) => id === slug || SLUG_ES[id] === slug) ?? null;
 }
 
-/** The query of an address on this view. Any other parameter stays as it was. */
-export function viewSearch(search: string, view: PresetId | null, locale: Locale): string {
+const SAVED_PARAM: Record<Locale, string> = { es: "guardado", en: "saved" };
+
+/** The account panel an address names. It opens only for its owner: the id alone gives nobody anything. */
+export function readSaved(search: string): string | null {
   const params = new URLSearchParams(search);
-  params.delete(PARAM.es);
-  params.delete(PARAM.en);
-  if (view) params.set(PARAM[locale], locale === "es" ? SLUG_ES[view] : view);
+  const id = (params.get(SAVED_PARAM.es) ?? params.get(SAVED_PARAM.en))?.trim().toLowerCase();
+  return id && /^[0-9a-f-]{8,64}$/.test(id) ? id : null;
+}
+
+/** The query of an address on this view, or on this panel of the account. Any other parameter stays as it was. */
+export function viewSearch(search: string, view: PresetId | null, locale: Locale, panel: string | null = null): string {
+  const params = new URLSearchParams(search);
+  for (const name of [PARAM.es, PARAM.en, SAVED_PARAM.es, SAVED_PARAM.en]) params.delete(name);
+  if (panel) params.set(SAVED_PARAM[locale], panel);
+  else if (view) params.set(PARAM[locale], locale === "es" ? SLUG_ES[view] : view);
   const text = params.toString();
   return text ? `?${text}` : "";
 }
@@ -116,8 +132,19 @@ export interface KeptPanel {
   opened: PresetId | null;
 }
 
+/** The reader's draft: what the storage of this browser holds, whatever is on screen. */
+export type DraftPanel = Pick<KeptPanel, "state" | "view">;
+
+/** The panel of the account the reader was on before this step, for the notice that offers it back. */
+export interface LeftPanel {
+  id: string;
+  title: string;
+  /** They went to their draft, or kept what is on screen. The page opens there next time, and not on the panel. */
+  chosen: boolean;
+}
+
 /** Keeps every date inside what the snapshot covers. */
-function withinLimits(state: DashboardState, limits: Range): DashboardState {
+export function withinLimits(state: DashboardState, limits: Range): DashboardState {
   const from = clampIso(state.range.from, limits.from, limits.to);
   const to = clampIso(state.range.to, limits.from, limits.to);
   const points = state.compare ? [state.compare.a, state.compare.b, ...(state.compare.more ?? [])] : [];
@@ -148,6 +175,9 @@ export interface PanelEntry {
    * of the page: undo to the reader's own panel leaves nothing set aside, and redo to the view over it sets it aside again.
    */
   kept: KeptPanel | null;
+  /** The panel of the account this step belongs to. Null for the draft and for what opens over it. A panel of the account is on no view. */
+  panel: string | null;
+  left: LeftPanel | null;
 }
 
 export interface PanelHistory {
@@ -155,11 +185,36 @@ export interface PanelHistory {
   present: PanelEntry;
   future: PanelEntry[];
   nextSerial: number;
+  /** Not part of a step, and what the storage gets. Null when there is none: it was saved in the account, or discarded. */
+  draft: DraftPanel | null;
+  /** The panels of the account opened in this visit, with the reader's edits. Their version is here, so an undo does not change it. */
+  panels: Readonly<Record<string, OpenSaved>>;
 }
 
 export type PanelHistoryAction =
-  /** Puts a whole panel on the page and starts the history again. */
-  | { type: "init"; state: DashboardState; view: PresetId | null; kept?: KeptPanel | null; rules: PanelRules }
+  /** Puts a whole panel on the page and starts the history again. With `panel`, one of the account, and then `draft` is the reader's own. */
+  | { type: "init"; state: DashboardState; view: PresetId | null; kept?: KeptPanel | null; panel?: OpenSaved; draft?: DraftPanel | null; rules: PanelRules }
+  /** Opens a panel of the account. What was on screen stays where it was: the draft in the browser, another panel's edits with it. */
+  | { type: "open"; panel: OpenSaved; rules: PanelRules }
+  /** Goes back to a panel opened in this visit, as the reader left it. */
+  | { type: "panel"; id: string; rules: PanelRules }
+  /** Goes to the draft, as it was left. */
+  | { type: "draft"; rules: PanelRules }
+  /** The account took the panel. `sent` is what was on screen then, and `whole` is false when the server left something out. */
+  | { type: "saved"; panel: OpenSaved; sent: DashboardState; whole: boolean }
+  /** The name and the note changed, and with them the version. */
+  | { type: "renamed"; id: string; title: string; note: string; updatedAt: string }
+  /** The account has a newer version than the one these edits were made on. */
+  | { type: "newer"; id: string; updatedAt: string }
+  /** The panel was deleted. Its steps go, so an undo cannot bring it back as a draft. */
+  | { type: "forget"; id: string; rules: PanelRules }
+  /** The page is on something else, and the panel that was open the last time is offered beside it. */
+  | { type: "beside"; left: LeftPanel }
+  /** The reader closed the notice about the panel they left. Its edits stay stored. */
+  | { type: "leave" }
+  /** The reader does not want the draft. `recover` is the way back. */
+  | { type: "discard"; rules: PanelRules }
+  | { type: "recover"; draft: DraftPanel; rules: PanelRules }
   | { type: "apply"; actions: DashboardAction[]; rules: PanelRules }
   /** Goes to a view: as the reader left it in this visit, or as it is published when `clean`. */
   | { type: "view"; view: PresetId | null; clean?: boolean; rules: PanelRules }
@@ -181,20 +236,40 @@ function numbered(widgets: WidgetSpec[], next: number, stays: (widget: WidgetSpe
 }
 
 function pushed(history: PanelHistory, present: PanelEntry, nextSerial: number): PanelHistory {
-  return { past: [...history.past, history.present].slice(-MAX_HISTORY), present, future: [], nextSerial };
+  return { ...history, past: [...history.past, history.present].slice(-MAX_HISTORY), present, future: [], nextSerial };
 }
 
-/** The panel of a view as the reader last had it in this visit. */
+/** The panel of a view as the reader last had it in this visit. A panel of the account is no view's. */
 function lastOf(history: PanelHistory, view: PresetId | null): PanelEntry | null {
+  const fits = (entry: PanelEntry) => entry.panel == null && entry.view === view;
   for (let i = history.past.length - 1; i >= 0; i -= 1) {
     const entry = history.past[i];
-    if (entry?.view === view) return entry;
+    if (entry && fits(entry)) return entry;
   }
-  return history.future.find((entry) => entry.view === view) ?? null;
+  return history.future.find(fits) ?? null;
+}
+
+/** The panel of the account that is on screen, or was before, for the notice of what opens now. */
+function leaving(history: PanelHistory, chosen: boolean): LeftPanel | null {
+  const { panel, left } = history.present;
+  if (panel == null) return left && chosen && !left.chosen ? { ...left, chosen } : left;
+  return { id: panel, title: history.panels[panel]?.title ?? "", chosen };
+}
+
+/**
+ * The reader's own draft, when a view is about to open over it. From a panel of the account the draft is not on screen,
+ * and the view would be saved in its place all the same.
+ */
+function setAside(history: PanelHistory, view: PresetId | null, rules: PanelRules): KeptPanel | null {
+  const { present, draft } = history;
+  if (present.kept) return present.kept;
+  const own: DraftPanel | null = present.panel == null ? present : draft;
+  return own && hasOwnWork(own.state.widgets, rules) ? { state: own.state, view: own.view, over: "view", opened: view } : null;
 }
 
 function applied(history: PanelHistory, actions: DashboardAction[], rules: PanelRules): PanelHistory {
-  let entry = history.present;
+  const from = history.present;
+  let entry = from;
   let next = history.nextSerial;
   /**
    * The published view the batch put in place of the whole panel, whatever cards it added or changed after. A later
@@ -221,8 +296,15 @@ function applied(history: PanelHistory, actions: DashboardAction[], rules: Panel
     // A panel changed by hand still belongs to its view. An empty one, or one put together whole, belongs to none.
     const kept = whole || state.widgets.length === 0 ? null : entry.view;
     const published = rules.viewOf(state.widgets);
-    if (action.type === "replaceWidgets") loaded = published;
-    entry = { ...entry, state, view: published ?? kept, serials: given.serials };
+    if (action.type === "replaceWidgets") {
+      loaded = published;
+      // A published view is not the panel of the account that was open: it starts a draft. Anything else the chat does to
+      // that panel, also emptying it, is an edit of it, which is not saved until the reader says so.
+      if (from.panel != null && entry.panel !== (published ? null : from.panel)) {
+        entry = published ? { ...entry, panel: null, left: leaving(history, false), kept: null } : { ...entry, panel: from.panel, left: from.left, kept: null };
+      }
+    }
+    entry = { ...entry, state, view: entry.panel != null ? null : (published ?? kept), serials: given.serials };
   }
   const state = withinLimits(entry.state, rules.limits);
   if (state !== entry.state) entry = { ...entry, state };
@@ -230,57 +312,184 @@ function applied(history: PanelHistory, actions: DashboardAction[], rules: Panel
   // A view the chat loads goes over the reader's own panel as a press on its tab does, also when the same message adds a
   // card to it. An edit that happens to leave a view as published (a card added and taken out again), or the undo of a
   // reply, loads none: it is the reader's panel.
-  const { present } = history;
-  if (loaded && !entry.kept && hasOwnWork(present.state.widgets, rules)) {
-    // The panel before the whole batch: a reset replaces the widgets first and takes the comparison out after.
-    entry = { ...entry, kept: { state: present.state, view: present.view, over: "view", opened: loaded } };
-  }
+  // `setAside` takes the panel before the whole batch: a reset replaces the widgets first and takes the comparison out after.
+  if (loaded && !entry.kept) entry = { ...entry, kept: setAside(history, loaded, rules) };
   return pushed(history, entry, next);
 }
 
-/** The panel that was set aside, back whole: its widgets, its range and its comparison. What was over it stays in the history. */
-function restored(history: PanelHistory, kept: KeptPanel, rules: PanelRules): PanelHistory {
-  const state = withinLimits(kept.state, rules.limits);
+/** Puts a whole panel on screen as the next step. What was there stays in the history. */
+function shown(history: PanelHistory, to: Pick<PanelEntry, "state" | "view" | "panel" | "left">, rules: PanelRules): PanelHistory {
+  const state = withinLimits(to.state, rules.limits);
   // A panel of this visit keeps its numbers, so the chat's links to its cards work again.
-  const source = [...history.past, ...history.future].find((entry) => entry.state.widgets === state.widgets);
+  const source = [...history.past, history.present, ...history.future].find((entry) => entry.state.widgets === state.widgets);
   const given = numbered(state.widgets, history.nextSerial, (widget) => source?.serials[widget.id]);
-  return pushed(history, { state, view: kept.view, serials: given.serials, kept: null }, given.next);
+  return pushed(history, { ...to, state, serials: given.serials, kept: null }, given.next);
+}
+
+/** The reader's draft, back whole: its widgets, its range and its comparison. */
+function restored(history: PanelHistory, own: DraftPanel, rules: PanelRules): PanelHistory {
+  return shown(history, { state: own.state, view: own.view, panel: null, left: leaving(history, true) }, rules);
+}
+
+/** The draft, or the overview when there is none: whoever leaves a panel has to land on something. */
+function toDraft(history: PanelHistory, rules: PanelRules): PanelHistory {
+  const overview: DraftPanel = { state: { ...history.present.state, compare: null, widgets: rules.widgetsOf("overview") }, view: "overview" };
+  return restored(history, history.draft ?? overview, rules);
 }
 
 function opened(history: PanelHistory, view: PresetId | null, clean: boolean, rules: PanelRules): PanelHistory {
-  const { present } = history;
+  const { present, draft } = history;
+  if (present.panel != null) {
+    // From a panel of the account, the view the draft is on is the draft. So is the address without a view, for a draft that is on none.
+    if (!clean && draft && draft.view === view && (!view || hasOwnWork(draft.state.widgets, rules))) return restored(history, draft, rules);
+    if (!view) return history;
+  }
   const left = clean ? null : lastOf(history, view);
   const own = clean ? null : present.kept;
   // The view of the reader's own panel is that panel. "No view" can also be one they emptied since, which is then the last one.
   if (own && own.view === view && (view || !left || left.state.widgets === own.state.widgets)) return restored(history, own, rules);
   if (present.view === view && !clean) return history;
   // The first panel set aside is the reader's own: going on to more views does not replace it. A reset is their choice, and sets nothing aside.
-  const kept: KeptPanel | null =
-    present.kept ?? (!clean && hasOwnWork(present.state.widgets, rules) ? { state: present.state, view: present.view, over: "view", opened: view } : null);
+  const kept = clean && present.panel == null ? present.kept : setAside(history, view, rules);
+  const to = { view, kept, panel: null, left: leaving(history, false) };
   // The range and the comparison are the panel's, not the view's: they stay as they are.
-  if (left) return pushed(history, { state: { ...present.state, widgets: left.state.widgets }, view, serials: left.serials, kept }, history.nextSerial);
-  if (!view || rules.viewOf(present.state.widgets) === view) return history;
+  if (left) return pushed(history, { ...to, state: { ...present.state, widgets: left.state.widgets }, serials: left.serials }, history.nextSerial);
+  // A panel of the account with the widgets of a view is still another panel than the view.
+  if (!view || (present.panel == null && rules.viewOf(present.state.widgets) === view)) return history;
   const widgets = rules.widgetsOf(view);
   const now = new Map(present.view === view ? present.state.widgets.map((widget) => [widget.id, JSON.stringify(widget)]) : []);
   const given = numbered(widgets, history.nextSerial, (widget) => (now.get(widget.id) === JSON.stringify(widget) ? present.serials[widget.id] : undefined));
-  return pushed(history, { state: { ...present.state, widgets }, view, serials: given.serials, kept }, given.next);
+  return pushed(history, { ...to, state: { ...present.state, widgets }, serials: given.serials }, given.next);
+}
+
+// ── Panels of the account ──────────────────────────────────────────────────
+
+const everyStep = (history: PanelHistory, change: (entry: PanelEntry) => PanelEntry): PanelHistory => ({
+  ...history,
+  past: history.past.map(change),
+  present: change(history.present),
+  future: history.future.map(change),
+});
+
+/**
+ * The account has the panel now. A panel saved for the first time, or as a copy, is what is on screen from here on. The
+ * steps that led to it go with it, back to the last change of view: an undo is then an edit of the saved panel, and not
+ * a jump to a draft that no longer exists.
+ */
+function savedAs(history: PanelHistory, panel: OpenSaved, sent: DashboardState, whole: boolean): PanelHistory {
+  const { present } = history;
+  const from = present.panel;
+  const before = history.panels[panel.id];
+  // What the server left out goes from the screen too. What the reader changed while it travelled is an edit on top of it.
+  const settle = (state: DashboardState) => (state === sent && !whole ? panel.saved : state);
+  if (before) {
+    const panels = { ...history.panels, [panel.id]: { ...panel, work: settle(before.work) } };
+    return { ...history, panels, present: from === panel.id ? { ...present, state: settle(present.state) } : present };
+  }
+  const panels: Record<string, OpenSaved> = { ...history.panels, [panel.id]: panel };
+  // They went on to something else while it travelled. The panel is in the account, and nothing on screen changes.
+  if (present.state !== sent) return { ...history, panels };
+  // The edits of the panel this is a copy of are in the copy.
+  const source = from != null ? panels[from] : undefined;
+  if (source && whole) panels[source.id] = { ...source, work: source.saved };
+  const same = (entry: PanelEntry | undefined) => entry != null && entry.panel === from && entry.view === present.view && entry.kept === present.kept;
+  let first = history.past.length;
+  while (first > 0 && same(history.past[first - 1])) first -= 1;
+  let last = 0;
+  while (same(history.future[last])) last += 1;
+  const moved = (entry: PanelEntry): PanelEntry => ({ ...entry, panel: panel.id, view: null, kept: null });
+  return {
+    ...history,
+    panels,
+    past: [...history.past.slice(0, first), ...history.past.slice(first).map(moved)],
+    present: { ...moved(present), state: settle(present.state) },
+    future: [...history.future.slice(0, last).map(moved), ...history.future.slice(last)],
+    // The draft is that panel now. It stays when the server left something out of it, or when another panel was saved.
+    draft: from == null && !present.kept && whole ? null : history.draft,
+  };
+}
+
+function forgotten(history: PanelHistory, id: string, rules: PanelRules): PanelHistory {
+  const panels = Object.fromEntries(Object.entries(history.panels).filter(([key]) => key !== id));
+  const next = history.present.panel === id ? toDraft(history, rules) : history;
+  const stays = (entry: PanelEntry) => entry.panel !== id;
+  const without = { ...next, panels, past: next.past.filter(stays), future: next.future.filter(stays) };
+  return everyStep(without, (entry) => (entry.left?.id === id ? { ...entry, left: null } : entry));
+}
+
+/** Keeps the draft and the panels of the account up to date with what is on screen. The one place that says which of them a step belongs to. */
+function shelved(history: PanelHistory): PanelHistory {
+  const { present, draft, panels } = history;
+  if (present.panel != null) {
+    const panel = panels[present.panel];
+    return !panel || panel.work === present.state ? history : { ...history, panels: { ...panels, [panel.id]: { ...panel, work: present.state } } };
+  }
+  const own: DraftPanel = present.kept ?? present;
+  return draft && draft.state === own.state && draft.view === own.view ? history : { ...history, draft: { state: own.state, view: own.view } };
 }
 
 export function panelHistoryReducer(history: PanelHistory | null, action: PanelHistoryAction): PanelHistory | null {
+  const next = stepped(history, action);
+  return next && next !== history ? shelved(next) : next;
+}
+
+function stepped(history: PanelHistory | null, action: PanelHistoryAction): PanelHistory | null {
   if (action.type === "init") {
-    const state = withinLimits(action.state, action.rules.limits);
+    const { panel } = action;
+    const state = withinLimits(panel ? panel.work : action.state, action.rules.limits);
     // The count goes on, so a widget the chat drew before does not match one of the new panel.
     const given = numbered(state.widgets, history?.nextSerial ?? 1, () => undefined);
-    return { past: [], present: { state, view: action.view, serials: given.serials, kept: action.kept ?? null }, future: [], nextSerial: given.next };
+    const on = panel ? { view: null, kept: null, panel: panel.id } : { view: action.view, kept: action.kept ?? null, panel: null };
+    return {
+      past: [],
+      present: { ...on, state, serials: given.serials, left: null },
+      future: [],
+      nextSerial: given.next,
+      draft: action.draft ?? null,
+      panels: panel ? { [panel.id]: panel } : {},
+    };
   }
   if (!history) return history;
   if (action.type === "apply") return applied(history, action.actions, action.rules);
   if (action.type === "view") return opened(history, action.view, action.clean === true, action.rules);
   if (action.type === "own") return history.present.kept ? restored(history, history.present.kept, action.rules) : history;
   if (action.type === "keep") {
-    const settled = (entry: PanelEntry): PanelEntry => (entry.kept ? { ...entry, kept: null } : entry);
-    return { ...history, past: history.past.map(settled), present: settled(history.present), future: history.future.map(settled) };
+    return everyStep(history, (entry) => (entry.kept || (entry.left && !entry.left.chosen) ? { ...entry, kept: null, left: entry.left && { ...entry.left, chosen: true } } : entry));
   }
+  if (action.type === "open") {
+    const { panel, rules } = action;
+    const left = leaving(history, true);
+    return shown({ ...history, panels: { ...history.panels, [panel.id]: panel } }, { state: panel.work, view: null, panel: panel.id, left: left?.id === panel.id ? null : left }, rules);
+  }
+  if (action.type === "panel") {
+    const panel = history.panels[action.id];
+    return !panel || history.present.panel === action.id ? history : stepped(history, { type: "open", panel, rules: action.rules });
+  }
+  if (action.type === "draft") return history.present.panel == null ? history : toDraft(history, action.rules);
+  if (action.type === "saved") return savedAs(history, action.panel, action.sent, action.whole);
+  if (action.type === "renamed") {
+    const panel = history.panels[action.id];
+    if (!panel) return history;
+    const { title, note, updatedAt } = action;
+    const named = everyStep(history, (entry) => (entry.left?.id === action.id ? { ...entry, left: { ...entry.left, title } } : entry));
+    return { ...named, panels: { ...history.panels, [action.id]: { ...panel, title, note, updatedAt } } };
+  }
+  if (action.type === "newer") {
+    const panel = history.panels[action.id];
+    return panel ? { ...history, panels: { ...history.panels, [action.id]: { ...panel, newer: action.updatedAt } } } : history;
+  }
+  if (action.type === "forget") return forgotten(history, action.id, action.rules);
+  if (action.type === "beside") {
+    if (history.present.panel != null || history.present.left) return history;
+    return everyStep(history, (entry) => (entry.panel == null && !entry.left ? { ...entry, left: action.left } : entry));
+  }
+  if (action.type === "leave") return everyStep(history, (entry) => (entry.left ? { ...entry, left: null } : entry));
+  if (action.type === "discard") {
+    // With a panel of the account on screen the draft is not there to be taken off it.
+    const without = { ...history, draft: null };
+    return history.present.panel == null ? toDraft(without, action.rules) : without;
+  }
+  if (action.type === "recover") return history.present.panel == null ? restored(history, action.draft, action.rules) : { ...history, draft: action.draft };
   if (action.type === "undo") {
     const previous = history.past[history.past.length - 1];
     if (!previous) return history;
