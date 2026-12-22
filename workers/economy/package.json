@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "wrangler dev",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/budget.test.ts src/decide.test.ts src/review.test.ts src/spending.test.ts src/written.test.ts",
+    "test": "tsx --test src/budget.test.ts src/decide.test.ts src/panels.test.ts src/review.test.ts src/spending.test.ts src/written.test.ts",
     "deploy": "wrangler deploy"
   },
   "dependencies": {

@@ -1,0 +1,49 @@
+/**
+ * Who is asking. This worker keeps no session of its own: it asks the worker that serves the
+ * accounts of the site, `ciutatis-admin-api`, over a service binding, with the cookie the
+ * browser sent. There is one implementation of the session, in workers/api.
+ *
+ * Three answers, and the third one matters. A lookup that fails, takes too long or answers
+ * something unexpected is "unknown": never a person, and never "nobody" either, because the
+ * page would tell somebody whose session is fine that it ended.
+ */
+export interface AccountsService {
+  fetch(request: Request): Promise<Response>;
+}
+
+export type Who = { kind: "person"; userId: string } | { kind: "nobody" } | { kind: "unknown" };
+
+export const SESSION_PATH = "/api/public/auth/session";
+export const SESSION_TIMEOUT_MS = 3000;
+
+export async function whoIs(accounts: AccountsService | undefined, request: Request, timeoutMs = SESSION_TIMEOUT_MS): Promise<Who> {
+  const cookie = request.headers.get("cookie");
+  // No cookie is no session, and it needs no lookup to say so.
+  if (!cookie) return { kind: "nobody" };
+  if (!accounts) return { kind: "unknown" };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    // Only the cookie goes along. An Authorization header would make the other worker read another kind of session.
+    const lookup = accounts.fetch(new Request(new URL(SESSION_PATH, request.url), { headers: { cookie, accept: "application/json" } }));
+    const late = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error("the session lookup took too long")), timeoutMs);
+    });
+    const user = Promise.race([lookup, late]).then(async (response) => {
+      if (response.status !== 200) throw new Error(`the session lookup answered ${response.status}`);
+      return ((await response.json()) as { user?: unknown } | null)?.user;
+    });
+    return readUser(await Promise.race([user, late]));
+  } catch (error) {
+    console.error("[economy] session lookup failed", error instanceof Error ? error.message : error);
+    return { kind: "unknown" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** `null` is how the other worker says "nobody". Anything else that is not a user with an id is an answer nobody can read. */
+function readUser(user: unknown): Who {
+  if (user === null) return { kind: "nobody" };
+  const id = user && typeof user === "object" ? (user as { id?: unknown }).id : undefined;
+  return typeof id === "string" && id.length > 0 ? { kind: "person", userId: id } : { kind: "unknown" };
+}

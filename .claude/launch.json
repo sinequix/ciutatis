@@ -56,7 +56,7 @@
       "runtimeExecutable": "/bin/sh",
       "runtimeArgs": [
         "-c",
-        "cd workers/economy && pnpm exec wrangler dev --port 8791 --var ECONOMY_DECIDE_LIMIT:100000"
+        "cd workers/economy && pnpm exec wrangler dev --port 8791 --var ECONOMY_DECIDE_LIMIT:100000 --var ECONOMY_PANEL_ORIGINS:http://localhost:3210,http://127.0.0.1:3210"
       ],
       "port": 8791
     },
@@ -65,7 +65,7 @@
       "runtimeExecutable": "/bin/sh",
       "runtimeArgs": [
         "-c",
-        "cd workers/economy && pnpm exec wrangler dev --port 8791 --var ECONOMY_DECIDE_LIMIT:100000 --var ECONOMY_PRIVATE_SERIES:true"
+        "cd workers/economy && pnpm exec wrangler dev --port 8791 --var ECONOMY_DECIDE_LIMIT:100000 --var ECONOMY_PRIVATE_SERIES:true --var ECONOMY_PANEL_ORIGINS:http://localhost:3210,http://127.0.0.1:3210"
       ],
       "port": 8791
     },

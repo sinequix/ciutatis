@@ -13,11 +13,11 @@ const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
 
 export function createTestD1(): D1Database {
   const sqlite = new DatabaseSync(":memory:");
-  const journal = JSON.parse(readFileSync(fileURLToPath(new URL("meta/_journal.json", MIGRATIONS)), "utf8")) as {
+  const journal = JSON.parse(readFileSync(fileURLToPath(new URL("meta/_journal.json", MIGRATIONS).href), "utf8")) as {
     entries: Array<{ tag: string }>;
   };
   for (const { tag } of journal.entries) {
-    sqlite.exec(readFileSync(fileURLToPath(new URL(`${tag}.sql`, MIGRATIONS)), "utf8"));
+    sqlite.exec(readFileSync(fileURLToPath(new URL(`${tag}.sql`, MIGRATIONS).href), "utf8"));
   }
 
   const toSql = (value: unknown) => (typeof value === "boolean" ? Number(value) : value) as SQLInputValue;

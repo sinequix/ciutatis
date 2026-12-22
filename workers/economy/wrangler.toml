@@ -56,6 +56,15 @@ database_name = "ciutatis-db"
 database_id = "2978f493-067e-40c8-ab7d-ca4b2926d17c"
 migrations_dir = "../../packages/db-cloudflare/src/migrations"
 
+# Who is asking, for the panels people save (src/session.ts). It names the worker that
+# serves ciutatis.com/api/public/* (workers/api/wrangler.toml), which is where the site's
+# accounts sign in. That worker has to exist before this one is deployed. When it does not
+# answer, the saved panels answer 503 and the rest of this worker keeps working.
+# In `wrangler dev` it connects to a local `wrangler dev` of workers/api, if one is running.
+[[services]]
+binding = "ACCOUNTS"
+service = "ciutatis-admin-api"
+
 # Every download (raw/) and the snapshots built from them (snapshots/).
 # The bucket has no public address. `remote = true` makes `wrangler dev` read and
 # write this bucket, not a local copy, so the script and the panel see one store.

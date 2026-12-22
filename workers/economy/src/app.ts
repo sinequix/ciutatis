@@ -23,9 +23,11 @@ import type { EconomyGuide } from "./agent.js";
 import { meterModel, spendFromBudget, type BudgetNamespace } from "./budget.js";
 import { DecisionUnavailable, PANEL_KEY, decide, shape, type DecisionModel } from "./decide.js";
 import { guideResponse } from "./guide-http.js";
+import { panelRoutes, type PanelsEnv } from "./panels.js";
 import { writeFormula } from "./written.js";
 
-export interface EconomyEnv {
+/** `ACCOUNTS` and `ECONOMY_PANEL_ORIGINS`, for the panels people save, are described in panels.ts. */
+export interface EconomyEnv extends PanelsEnv {
   DB: D1Database;
   /** Every download and the snapshots built from them. Private: it has no public address. */
   RAW?: R2Bucket;
@@ -261,6 +263,9 @@ export function createEconomyApp(store: EconomyStore, env: EconomyEnv): Hono {
       return writeFormula(metered, message);
     }),
   );
+
+  // The panels a person saved in their account. Only their owner reaches them.
+  app.route("/api/economy/me/panels", panelRoutes(env));
 
   // The snapshot the panel draws, read from the bucket.
   // A second file in the bucket also holds the series whose terms keep them private (BYMA's indices). It is served only

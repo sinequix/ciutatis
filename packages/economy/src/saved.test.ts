@@ -67,8 +67,8 @@ describe("the series that are never stored", () => {
     "an operation": { series: [{ op: "ratio", a: first, b: secret }] },
     "a formula": { series: [{ expr: `${first} / ${secret}` }] },
     "a formula that does not parse": { series: [{ expr: `((${secret}` }] },
-    "a layer": { series: [{ id: first }], layers: [{ kind: "line", ref: { id: secret } }] },
-    "the edge of a band": { layers: [{ kind: "band", lower: { id: first }, upper: { id: secret } }] },
+    "a layer": { series: [{ id: first }], layers: [{ type: "line", ref: { id: secret } }] },
+    "the edge of a band": { layers: [{ type: "band", lower: { id: first }, upper: { id: secret } }] },
     "a key nobody knows": { future: { deep: [{ id: secret }] } },
   };
   for (const [place, widget] of Object.entries(places)) {
