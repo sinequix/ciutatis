@@ -1,10 +1,8 @@
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
-import { routePath, sharePath, type Locale } from "../../lib/routes";
+import { sharePath, type Locale } from "../../lib/routes";
 import { readSharedOnServer } from "../../lib/shared-server";
 import { SITE_NAME, SITE_URL } from "../../lib/site-meta";
 import SharedPanel from "./SharedPanel";
-import { SharedFrame, SharedMissing } from "./SharedFrame";
 import { SHARED_COPY, sharedDay } from "./shared-copy";
 
 /** The two routes of a published panel, `/es/economia/p/<id>` and `/economy/p/<id>`. Only the language changes. */
@@ -50,15 +48,8 @@ export async function sharedMetadata(locale: Locale, params: SharedParams): Prom
 export async function SharedPage({ locale, params }: { locale: Locale; params: SharedParams }) {
   const { id } = await params;
   const answer = await readSharedOnServer(id);
-  // Next cannot answer 410 from a page. The API does, and here it is a 404 that says what happened.
-  if (answer && !answer.ok && answer.problem === "gone") notFound();
+  // A link that is gone is a page that says so, with status 200. `notFound()` would answer 404, but Next sends
+  // that with an empty document that only a script fills: no words, no `lang` and the title of the site. The
+  // API answers 404 and 410, and `sharedMetadata` keeps the page out of the indexes.
   return <SharedPanel id={id} locale={locale} initial={answer} />;
-}
-
-export function SharedNotFound({ locale }: { locale: Locale }) {
-  return (
-    <SharedFrame locale={locale} other={routePath(locale === "es" ? "en" : "es", "economy")}>
-      <SharedMissing locale={locale} which="gone" />
-    </SharedFrame>
-  );
 }

@@ -815,7 +815,7 @@ De las 13 vistas, diez salen enteras. Actividad pierde un gráfico y un número 
 - "Ver con los datos de hoy" cambia los números en el lugar, y ofrece volver a la foto.
 - "Abrir y editar mi copia" va a `/es/economia#panel=…`, el camino de siempre: el borrador que hubiera se conserva y la página ofrece volver a él.
 
-Tiene `noindex`, no está en el sitemap y no declara imagen. `canonical` es la dirección del idioma en que se publicó. Un enlace que no existe, se retiró o venció responde 404 y lo explica. La API responde 410 en los dos últimos casos, pero una página de Next no puede. Si el servidor no pudo leer el enlace, la página sale con un título genérico y lo pide el navegador: una falla nuestra no dice que un panel ya no está.
+Tiene `noindex`, no está en el sitemap y no declara imagen. `canonical` es la dirección del idioma en que se publicó. Un enlace que no existe, se retiró o venció es una página que lo explica, con estado 200, igual que uno en revisión. La API sí responde 404, y 410 en los dos últimos casos. La página no usa `notFound()`: Next lo responde con 404 pero con un documento vacío que solo un script completa, sin texto, sin `lang` y con el título del sitio. Si el servidor no pudo leer el enlace, la página sale con un título genérico y lo pide el navegador: una falla nuestra no dice que un panel ya no está.
 
 **Rutas**, en `workers/economy/src/shares.ts`. Las de `/me` piden sesión y el encabezado `x-ciutatis-person` (sección 6.4).
 
@@ -850,7 +850,7 @@ El nombre se busca también con separadores ("B.C.R.A.", "Banco-Central"), pegad
 
 - Borra los archivos de sus enlaces retirados o vencidos. También se borra el de un enlace cuando alguien lo abre y ya terminó.
 - Borra los archivos de su carpeta que no son de ningún enlace y tienen más de una hora. Quedan así si el servidor se corta en medio de una publicación.
-- Borra de la base los enlaces que terminaron hace más de 30 días, con sus denuncias. Desde entonces la dirección responde 404 y no 410.
+- Borra de la base los enlaces que terminaron hace más de 30 días, con sus denuncias. Desde entonces la API responde 404 y no 410.
 
 Queda sin borrar lo de quien no vuelve a entrar, hasta que alguien abra el enlace, y los archivos de una cuenta que se dio de baja, porque sus filas se van con ella. Cada archivo se llama `shares/<id de la persona>/<al azar>.json`. Para encontrar los que sobran, este comando lista el bucket (no se probó: `wrangler` 4.171 no tiene uno para listar, y este es el de la documentación de `cf`, el otro cliente de Cloudflare):
 
@@ -928,7 +928,7 @@ Dos cosas que no son de esta sección y frenan el despliegue o lo dejan a medias
 
 Si la página sale antes que el worker, guardar anda y "Compartir" dice que no se pudo. Si el worker sale sin la migración, los paneles andan y las rutas de esta sección dan 500. Para volver atrás, primero la página y después el worker: los paneles guardados quedan como hoy, y los enlaces publicados dejan de abrir hasta que vuelva la versión nueva. Las tablas y el bucket pueden quedar.
 
-Qué mirar después del paso 3: `GET /api/economy/me/panels` con una cookie cualquiera sigue dando 401 (un 503 dice que `ACCOUNTS` no anda), y `GET /api/economy/shares/AAAAAAAAAA` da 404 con `reason: "not-found"`, que prueba el código nuevo y la tabla. Después del paso 4: un enlace recién publicado tiene que traer su título y su `lang` en el HTML del servidor, y un id inventado tiene que dar 404: las dos cosas prueban `ECONOMY`. El entorno `staging` de la página no hereda ese binding: ahí la página abre con un título genérico.
+Qué mirar después del paso 3: `GET /api/economy/me/panels` con una cookie cualquiera sigue dando 401 (un 503 dice que `ACCOUNTS` no anda), y `GET /api/economy/shares/AAAAAAAAAA` da 404 con `reason: "not-found"`, que prueba el código nuevo y la tabla. Después del paso 4: un enlace recién publicado tiene que traer su título y su `lang` en el HTML del servidor, y un id inventado tiene que decir "Este panel ya no está publicado" en ese HTML, con estado 200: las dos cosas prueban `ECONOMY`. Sin el binding, el HTML dice "Cargando el panel…" y el navegador pide el enlace. El entorno `staging` de la página no hereda ese binding: ahí la página abre con un título genérico.
 
 **Qué falta.** Decidir quién cuenta para ocultar. La pantalla de moderación. La imagen de vista previa y el diálogo por red. "Basado en un panel de…" (`draft_of`). Borrar los archivos de los enlaces cuando se da de baja una cuenta: las filas se van con ella y los archivos no.
 
