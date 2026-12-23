@@ -10,7 +10,7 @@ import { SharedFrame, SharedMissing } from "./SharedFrame";
 import { WidgetBody } from "./Widgets";
 import { COPY, type PanelContext } from "./lib";
 import type { Shared, SharedAnswer } from "./shared";
-import { readShared, readSharedData, reportShared } from "./shared-api";
+import { readShared, readSharedData, reportShared, type ReportAnswer } from "./shared-api";
 import { SHARED_COPY, sharedDay } from "./shared-copy";
 import { FOCUS_RING } from "./shell";
 import { loadSnapshot, type Snapshot } from "./snapshot";
@@ -304,7 +304,8 @@ function CopyLink({ locale, path }: { locale: Locale; path: string }) {
 function Report({ id, locale, onClose }: { id: string; locale: Locale; onClose: () => void }) {
   const t = SHARED_COPY[locale];
   const [reason, setReason] = useState<ReportReason>(REPORT_REASONS[0]);
-  const [state, setState] = useState<"asking" | "sending" | "sent" | "wait" | "failed">("asking");
+  const [state, setState] = useState<"asking" | "sending" | ReportAnswer>("asking");
+  const said = { asking: "", sending: "", sent: t.reported, wait: t.reportWait, unsure: t.reportUnsure, failed: t.reportFailed }[state];
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -333,7 +334,7 @@ function Report({ id, locale, onClose }: { id: string; locale: Locale; onClose: 
         )}
         {/* Always there, so a screen reader hears what is written in it. */}
         <p role="status" className="leading-relaxed empty:hidden">
-          {state === "sent" ? t.reported : state === "wait" ? t.reportWait : state === "failed" ? t.reportFailed : ""}
+          {said}
         </p>
         <div className="flex flex-wrap justify-end gap-2">
           <button type="button" className={TOOL} onClick={onClose}>

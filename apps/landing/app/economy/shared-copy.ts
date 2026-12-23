@@ -53,7 +53,7 @@ const es = {
   // Report
   report: "Denunciar este panel",
   reportTitle: "Denunciar este panel",
-  reportText: "Elegí qué problema tiene. Guardamos el motivo y una marca de tu conexión, que no dice quién sos, para no contar dos veces la misma denuncia.",
+  reportText: "Elegí qué problema tiene. Guardamos el motivo y una marca de tu conexión o de tu cuenta, para no contar dos veces la misma denuncia. En la denuncia no quedan tu nombre, tu email ni tu dirección IP.",
   reasons: {
     false: "Dice algo falso o confunde",
     impersonation: "Se hace pasar por otra persona u organismo",
@@ -67,6 +67,7 @@ const es = {
   close: "Cerrar",
   reported: "Gracias. Recibimos la denuncia.",
   reportWait: "Enviaste varias denuncias seguidas. Probá de nuevo en unos minutos.",
+  reportUnsure: "No pudimos comprobar si entraste con una cuenta, así que no guardamos la denuncia. Probá de nuevo en unos minutos.",
   reportFailed: "No pudimos enviar la denuncia. Probá de nuevo.",
 
   // Not there
@@ -121,7 +122,7 @@ const en: SharedCopy = {
 
   report: "Report this panel",
   reportTitle: "Report this panel",
-  reportText: "Choose what is wrong with it. We store the reason and a mark of your connection, which does not say who you are, so the same report is not counted twice.",
+  reportText: "Choose what is wrong with it. We store the reason and a mark of your connection or of your account, so the same report is not counted twice. The report does not keep your name, your email or your IP address.",
   reasons: {
     false: "It says something false or misleading",
     impersonation: "It pretends to be another person or body",
@@ -135,6 +136,7 @@ const en: SharedCopy = {
   close: "Close",
   reported: "Thank you. We received the report.",
   reportWait: "You sent several reports in a row. Try again in a few minutes.",
+  reportUnsure: "We could not check whether you are signed in, so we did not keep the report. Try again in a few minutes.",
   reportFailed: "We could not send the report. Try again.",
 
   gone: "This panel is no longer published",

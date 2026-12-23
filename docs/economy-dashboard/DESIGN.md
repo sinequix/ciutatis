@@ -784,7 +784,7 @@ Qué controla el servidor antes de guardar:
 
 Qué mirar después del paso 2, sin una cuenta: `GET /api/economy/me/panels` sin cookie da 401 (`signed-out`), y prueba que el código nuevo responde. Con una cookie cualquiera (`Cookie: x=1`) también da 401, y prueba que `ACCOUNTS` anda: un 503 (`session-unavailable`) dice que no. Un `POST` con JSON y sin `Origin` da 403 (`origin`). El encabezado se controla después de la sesión, así que sin una sesión de verdad no se ve. Con una, el mismo `GET` sin `x-ciutatis-person` tiene que dar 403 (`other-person`): el 200 lo recibe solo la página.
 
-**Las pruebas y D1.** `panels.test.ts` y `shares.test.ts` corren sobre un D1 de mentira, `workers/api/src/test-support/sqlite-d1.ts`: SQLite en memoria con las migraciones reales y un `batch` escrito a mano. Guardar y borrar leen su fila de `batch(...)[0].results[0]`, con `RETURNING`, y la documentación de Cloudflare no dice qué trae `results` en ese caso. El 2026-12-22 las 97 pruebas de los dos archivos corrieron también, sin cambios, sobre el D1 local de `workerd` (miniflare 5), y pasaron. El D1 de producción no se probó. Si ahí `results` viniera vacío, el primer guardado diría que se llegó al tope de paneles aunque la fila esté escrita, y borrar diría que el panel no está aunque quede borrado.
+**Las pruebas y D1.** `panels.test.ts` y `shares.test.ts` corren sobre un D1 de mentira, `workers/api/src/test-support/sqlite-d1.ts`: SQLite en memoria con las migraciones reales y un `batch` escrito a mano. Guardar y borrar leen su fila de `batch(...)[0].results[0]`, con `RETURNING`, y la documentación de Cloudflare no dice qué trae `results` en ese caso. El 2026-12-23 las 108 pruebas de los dos archivos corrieron también, sin cambios, sobre el D1 local de `workerd` (miniflare 5), y pasaron. El D1 de producción no se probó. Si ahí `results` viniera vacío, el primer guardado diría que se llegó al tope de paneles aunque la fila esté escrita, y borrar diría que el panel no está aunque quede borrado.
 
 ### 6.5 Paneles publicados con un enlace
 
@@ -826,7 +826,7 @@ Tiene `noindex`, no está en el sitemap y no declara imagen. `canonical` es la d
 | `GET /api/economy/me/shares` | "Mis publicaciones" |
 | `PATCH /api/economy/me/shares/:id` | Retira (`{ retire: true }`) o cambia el vencimiento (`{ expiresInDays }`, contado desde hoy) |
 | `GET /api/economy/shares/:id` y `/data` | El panel y sus números. 404, 410 si se retiró o venció, 403 si está en revisión |
-| `POST /api/economy/shares/:id/report` | Una denuncia, con un motivo de una lista |
+| `POST /api/economy/shares/:id/report` | Una denuncia, con un motivo de una lista. No pide sesión, y la lee si la hay |
 
 Publicar un panel guardado que no se puede leer responde 422 (`unreadable`), igual que abrirlo.
 
@@ -860,17 +860,31 @@ cf r2 objects list --bucket-name ciutatis-economy-shares --prefix shares/
 
 Sobra todo archivo que no esté en `SELECT data_key FROM economy_shares WHERE data_key IS NOT NULL`, salvo los de la última hora.
 
-**Denuncias.** Tres denuncias de conexiones distintas ocultan el enlace hasta que alguien lo revise. De quien denuncia se guarda una marca corta de su conexión, con una sal distinta en cada enlace. No se guarda la dirección IP. Después de una revisión, la misma conexión puede denunciar otra vez: queda anotado para quien revise y no cuenta para ocultar, porque la foto es la misma que ya se miró. Hacen falta otras tres.
+**Denuncias.** Cualquiera puede denunciar, con cuenta o sin ella. Tres denuncias que cuentan ocultan el enlace hasta que alguien lo revise. Lo decidió Jorge: "Solo cuentas verificadas". La regla está en una sola función, `reporterOf`, en `workers/economy/src/shares.ts`, y cada denuncia guarda en `counts` si cuenta.
 
-**Quién cuenta para ocultar está sin decidir.** Hoy cuenta cualquier conexión, así que tres pedidos desde tres redes ocultan un enlace hasta que alguien lo devuelva a mano. La regla está en una sola función, `reporterOf`, en `workers/economy/src/shares.ts`, y cada denuncia guarda en `counts` si cuenta. Para que cuenten solo las personas con el email confirmado y las demás queden anotadas:
+| Quién denuncia | Cuenta para ocultar | Qué marca se guarda |
+|---|---|---|
+| Una persona con el email confirmado | Sí, una sola vez, desde cualquier red | De su cuenta |
+| El autor del enlace | No. Si quiere sacarlo, lo retira | De su conexión |
+| Con sesión y el email sin confirmar | No | De su conexión |
+| Sin sesión | No | De su conexión |
 
-1. `reporterOf` pregunta quién es con `whoIs(env.ACCOUNTS, …)`. Para una persona con el email confirmado devuelve una marca de su id y `counts: true`. Para todas las demás, y si las cuentas no contestan, la marca de la conexión y `counts: false`. La marca tiene que ser otra: una denuncia no cambia antes de una revisión, y quien denunció antes de confirmar el email no contaría nunca.
-2. `reportShared`, en `apps/landing/app/economy/shared-api.ts`, manda la sesión: `credentials: "same-origin"` en lugar de `"omit"`.
-3. Cambian la prueba que fija ese `"omit"` (`published.test.ts`) y las del grupo "a report" (`shares.test.ts`). La base no cambia.
+- **La respuesta es la misma en todos los casos.** Quien denuncia no se entera de si contó, y el diálogo no dice que el enlace se va a ocultar.
+- **La marca** es corta y usa una sal distinta en cada enlace. No se guardan la dirección IP ni el id de la persona. La de una cuenta no es anónima para quien tiene la base entera: con la sal y la tabla de cuentas se puede calcular de quién es. Por eso el diálogo ya no dice que la marca "no dice quién sos".
+- **Quien denunció antes de confirmar el email puede denunciar después**, y entonces cuenta: las dos marcas son distintas.
+- **Después de una revisión**, los mismos pueden denunciar otra vez. Queda anotado para quien revise y no cuenta, porque la foto es la misma que ya se miró. Hacen falta otras tres personas.
+- **Si las cuentas no contestan**, la respuesta es 503 (`session-unavailable`) y no se guarda nada. El diálogo pide probar de nuevo. Le pasa a todo pedido que trae alguna cookie, aunque no sea la de la sesión. Sin ninguna cookie no se pregunta quién es, y la denuncia entra igual.
+- **La pregunta a las cuentas va al final**, después del límite por conexión, del motivo y de ver que el enlace existe. Una cookie inventada no genera más consultas que las que deja pasar ese límite.
+- **Otro sitio no puede denunciar con la sesión de un visitante.** El pedido lleva la cookie, así que el servidor exige que venga de una página del sitio (`Origin`) y que sea JSON. No pide `x-ciutatis-person`, porque la página pública no sabe quién entró.
 
-No hay pantalla de moderación: se hace desde la consola de D1, en `ciutatis-db`.
+Lo que esta regla no resuelve:
 
-Qué hay para revisar (solo lee). `cuentan` son las que suman para ocultar:
+- **Tres cuentas descartables con el email confirmado todavía ocultan un enlace.** El registro tiene Turnstile apagado (`TURNSTILE_SITE_KEY` vacío en `workers/api/wrangler.toml`).
+- **Hasta que se prenda el envío de emails, ninguna denuncia oculta nada.** Según `workers/api/wrangler.toml`, el binding `EMAIL` está comentado. Las dos formas de confirmar un email, el enlace de confirmación y el de cambio de contraseña, dependen de él. Hasta entonces todo se revisa a mano. No se miró cuántas cuentas confirmadas hay en la base del sitio.
+
+**Una denuncia que no cuenta no aparece en ninguna pantalla ni le avisa a nadie.** Hay que ir a buscarla. No hay pantalla de moderación: se hace desde la consola de D1, en `ciutatis-db`.
+
+Los enlaces con denuncias sin revisar (solo lee). `denuncias` son todas y `cuentan` las que suman para ocultar:
 
 ```sql
 SELECT s.id, s.moderation, s.title, s.note, p.display_name, s.created_at,
@@ -890,7 +904,7 @@ Ocultar uno:
 UPDATE economy_shares SET moderation = 'hidden' WHERE id = 'EL_ID';
 ```
 
-Volver a mostrarlo. Las denuncias anteriores dejan de contar:
+Volver a mostrarlo, o dejar como está uno que se miró y no tiene nada malo. Las denuncias anteriores dejan de contar y sale de la lista:
 
 ```sql
 UPDATE economy_shares SET moderation = 'visible', reviewed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = 'EL_ID';

@@ -30,6 +30,9 @@ export class Refusal extends Error {
   }
 }
 
+/** The accounts did not say who is asking, which is not the same as nobody. */
+export const sessionUnavailable = (): Refusal => new Refusal(503, "session-unavailable", "session lookup unavailable");
+
 /** Routes that answer a refusal with its reason and are never cached. `what` names them in the log. */
 export function newRoutes(what: string): Hono<PersonVars> {
   const app = new Hono<PersonVars>();
@@ -69,7 +72,7 @@ export function writesFromHere(env: PersonEnv): MiddlewareHandler<PersonVars> {
 export function signedIn(env: PersonEnv): MiddlewareHandler<PersonVars> {
   return async (c, next) => {
     const who = await whoIs(env.ACCOUNTS, c.req.raw);
-    if (who.kind === "unknown") throw new Refusal(503, "session-unavailable", "session lookup unavailable");
+    if (who.kind === "unknown") throw sessionUnavailable();
     if (who.kind === "nobody") return c.json({ error: "sign in required", reason: "signed-out" }, 401);
     if (c.req.header(PERSON_HEADER) !== who.userId) throw new Refusal(403, "other-person", "another person is signed in");
     c.set("userId", who.userId);

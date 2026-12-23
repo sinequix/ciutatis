@@ -67,7 +67,7 @@ export const economyShares = sqliteTable(
   }),
 );
 
-/** One report per connection and link. The key is a short hash of the connection, never its address. */
+/** One report per link of each person with a verified email, and of each connection for everybody else. The key is a short hash, never an address or a user id. */
 export const economyShareReports = sqliteTable(
   "economy_share_reports",
   {

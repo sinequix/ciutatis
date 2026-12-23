@@ -1,7 +1,7 @@
 // What the server draws of a published panel and of the notice about an email that is not confirmed. What a press does is not here.
 // Run: cd packages/economy && pnpm exec tsx --test ../../apps/landing/app/economy/published.test.ts
 import assert from "node:assert/strict";
-import { mock, test } from "node:test";
+import { test } from "node:test";
 import { BCB_SOURCE_ID, ODBL_NOTICE, PRESET_IDS, REPORT_REASONS, SOURCES, applyActions, planShare, presetWidgets, type DashboardState, type PackedSnapshot } from "@ciutatis/economy";
 import packed from "@ciutatis/economy/panel.json";
 import * as React from "react";
@@ -9,7 +9,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { accountCopy } from "../account/copy";
 import { COPY } from "./lib";
 import type { Shared } from "./shared";
-import { reportShared } from "./shared-api";
 import { SHARED_COPY } from "./shared-copy";
 import { readSnapshot } from "./snapshot";
 
@@ -84,23 +83,13 @@ test("a card of a published panel only has the controls that read it", () => {
   assert.ok(editable > 0);
 });
 
-test("a report says apart that it went, that there were too many, and that it could not be sent", async () => {
-  const sent: unknown[] = [];
-  let status = 200;
-  mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
-    sent.push([init.method, init.credentials, JSON.parse(String(init.body))]);
-    if (status === 0) throw new TypeError("offline");
-    return new Response("{}", { status });
-  });
-  try {
-    for (const [answer, expected] of [[200, "sent"], [429, "wait"], [400, "failed"], [404, "failed"], [503, "failed"], [0, "failed"]] as const) {
-      status = answer;
-      assert.equal(await reportShared("0123456789", "spam"), expected, String(answer));
-    }
-    // Without the session: who reports is not known, and it is not asked for.
-    assert.deepEqual(sent[0], ["POST", "omit", { reason: "spam" }]);
-  } finally {
-    mock.restoreAll();
+test("what is said about a report is true with an account and without one", () => {
+  for (const locale of ["es", "en"] as const) {
+    const t = SHARED_COPY[locale];
+    for (const reason of REPORT_REASONS) assert.ok(t.reasons[reason]);
+    // The mark of an account can be traced to it, and only some reports hide a panel.
+    assert.doesNotMatch(t.reportText, /no dice quién sos|does not say who you are/);
+    assert.match(t.reportText, /cuenta|account/);
+    for (const text of [t.reportText, t.reported]) assert.doesNotMatch(text, /ocult|hid/i);
   }
-  for (const locale of ["es", "en"] as const) for (const reason of REPORT_REASONS) assert.ok(SHARED_COPY[locale].reasons[reason]);
 });

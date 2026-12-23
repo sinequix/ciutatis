@@ -780,26 +780,148 @@ describe("the links of a person", () => {
 });
 
 describe("a report", () => {
-  it("hides the link when three connections made one, and only then", async () => {
+  const nextAddress = () => `10.1.${Math.floor((address += 1) / 250)}.${address % 250}`;
+  /** As the public page sends it for somebody with a session: the cookie, and no word about who it thinks they are. */
+  const reportAs = (who: string, id: string, { from = nextAddress(), reason = "false", headers = {} }: { from?: string; reason?: string; headers?: Record<string, string> } = {}) =>
+    call("POST", `/shares/${id}/report`, { who: null, body: { reason }, headers: { cookie: `session=${who}`, "cf-connecting-ip": from, ...headers } });
+  const rows = async () => (await env.DB.prepare("SELECT reporter_key AS key, reason, counts FROM economy_share_reports ORDER BY created_at, rowid").all<{ key: string; reason: string; counts: number }>()).results;
+  const counted = async () => (await rows()).map((row) => row.counts);
+  const isUp = async (id: string) => (await visit(id)).status === 200;
+  /** How many times the accounts were asked from now on. */
+  const lookups = () => {
+    const { ACCOUNTS } = env;
+    let asked = 0;
+    env.ACCOUNTS = { fetch: (request) => ((asked += 1), ACCOUNTS!.fetch(request)) };
+    return () => asked;
+  };
+
+  it("hides the link when three people with a verified email made one, and only then", async () => {
     const { share } = await published();
-    for (const from of ["198.51.100.1", "198.51.100.1", "198.51.100.2"]) assert.deepEqual((await report(share.id, from)).json, { reported: true });
-    assert.equal(await count("economy_share_reports"), 2);
-    assert.equal((await visit(share.id)).status, 200);
-    assert.deepEqual((await report(share.id, "198.51.100.3")).json, { reported: true });
+    // From one address: who counts is the person.
+    const from = nextAddress();
+    for (const who of ["vera", "vito"]) assert.deepEqual((await reportAs(who, share.id, { from })).json, { reported: true });
+    assert.equal(await isUp(share.id), true);
+    assert.deepEqual((await reportAs("vico", share.id, { from })).json, { reported: true });
+    assert.deepEqual(await counted(), [1, 1, 1]);
     for (const path of ["", "/data"]) assert.deepEqual(refusal(await visit(share.id, path)), [403, "hidden"]);
     assert.equal((await call("GET", "/me/shares")).json.shares[0].status, "hidden");
     assert.equal(bucket.files.size, 1);
   });
 
+  it("without an account is kept for whoever reviews and does not hide the link, however many there are", async () => {
+    const { share } = await published();
+    for (let at = 0; at < 4; at += 1) assert.equal((await report(share.id)).status, 200);
+    assert.deepEqual(await counted(), [0, 0, 0, 0]);
+    assert.equal(await isUp(share.id), true);
+  });
+
+  it("without an account does not complete the three", async () => {
+    const { share } = await published();
+    for (const who of ["vera", "vito"]) await reportAs(who, share.id);
+    for (let at = 0; at < 3; at += 1) await report(share.id);
+    assert.deepEqual(await counted(), [1, 1, 0, 0, 0]);
+    assert.equal(await isUp(share.id), true);
+  });
+
+  it("of somebody signed in whose email is not verified does not count, and nothing but true says it is", async () => {
+    const { share } = await published();
+    for (const who of ["carla", "dario"]) await reportAs(who, share.id);
+    for (const who of ["vera", "vito"]) await reportAs(who, share.id);
+    assert.deepEqual(await counted(), [0, 0, 1, 1]);
+    assert.equal(await isUp(share.id), true);
+  });
+
+  it("of one person counts once, from as many networks as they use", async () => {
+    const { share } = await published();
+    for (let at = 0; at < 3; at += 1) assert.equal((await reportAs("vera", share.id)).status, 200);
+    assert.deepEqual(await counted(), [1]);
+    assert.equal(await isUp(share.id), true);
+  });
+
+  it("counts for somebody who had made one before verifying their email", async () => {
+    const { share } = await published();
+    const from = nextAddress();
+    await reportAs("carla", share.id, { from });
+    env.ACCOUNTS = { fetch: async () => Response.json({ user: { id: "carla", emailVerified: true } }) };
+    await reportAs("carla", share.id, { from });
+    assert.deepEqual(await counted(), [0, 1]);
+  });
+
+  it("of the author of the link is kept and does not count", async () => {
+    const { share } = await published();
+    assert.deepEqual((await reportAs("ana", share.id)).json, { reported: true });
+    for (const who of ["vera", "vito"]) await reportAs(who, share.id);
+    assert.deepEqual(await counted(), [0, 1, 1]);
+    assert.equal(await isUp(share.id), true);
+  });
+
+  it("is not kept when there is no telling whether it counts", async () => {
+    const { share } = await published();
+    const services: Array<AccountsService | undefined> = [
+      undefined,
+      { fetch: async () => { throw new Error("down"); } },
+      { fetch: async () => new Response("no", { status: 500 }) },
+    ];
+    for (const service of services) {
+      env.ACCOUNTS = service;
+      assert.deepEqual(refusal(await reportAs("vera", share.id)), [503, "session-unavailable"]);
+      assert.deepEqual(await rows(), []);
+    }
+    // Whoever has no cookie needs nobody to say who they are.
+    assert.equal((await report(share.id)).status, 200);
+    assert.deepEqual(await counted(), [0]);
+  });
+
+  it("asks the accounts who it is once, and only when there is a cookie and all the rest is right", async () => {
+    const { share } = await published();
+    const asked = lookups();
+    await report(share.id);
+    assert.equal(asked(), 0);
+    const from = nextAddress();
+    assert.equal((await reportAs("vera", share.id, { from, reason: "because" })).status, 400);
+    assert.equal((await reportAs("vera", "AAAAAAAAAA", { from })).status, 404);
+    assert.equal(asked(), 0);
+    for (let at = 0; at < 3; at += 1) assert.equal((await reportAs("vera", share.id, { from })).status, 200);
+    assert.equal(asked(), 3);
+    // Past the limit of the connection a cookie, true or invented, reaches nobody.
+    for (const who of ["vera", "junk"]) assert.equal((await reportAs(who, share.id, { from })).status, 429);
+    assert.equal(asked(), 3);
+  });
+
+  it("cannot be sent by a page of another site with the session of a visitor", async () => {
+    const { share } = await published();
+    const asked = lookups();
+    for (const origin of ["https://evil.example", "https://evil.ciutatis.com", "null", ""]) {
+      assert.deepEqual(refusal(await reportAs("vera", share.id, { headers: { origin } })), [403, "origin"], origin);
+    }
+    for (const type of ["text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x", ""]) {
+      assert.deepEqual(refusal(await reportAs("vera", share.id, { headers: { "content-type": type } })), [415, "content-type"], type);
+    }
+    assert.deepEqual(await rows(), []);
+    assert.equal(asked(), 0);
+  });
+
+  it("gets the same answer whether it counted or not", async () => {
+    const { share } = await published();
+    const answers = [await report(share.id)];
+    for (const who of ["ana", "carla", "vera", "vera", "vito", "vico"]) answers.push(await reportAs(who, share.id));
+    assert.equal(await isUp(share.id), false);
+    for (const answer of answers) {
+      assert.deepEqual([answer.status, answer.text], [200, answers[0]!.text]);
+      assert.deepEqual([...answer.headers], [...answers[0]!.headers]);
+    }
+  });
+
   it("does not hide it again with the old reports once somebody reviewed it", async () => {
     const { share } = await published();
-    for (const last of [11, 12, 13]) await report(share.id, `198.51.100.${last}`);
+    for (const who of ["vera", "vito", "vico"]) await reportAs(who, share.id);
+    assert.equal(await isUp(share.id), false);
     // The statement of DESIGN.md that brings a link back.
     await env.DB.prepare("UPDATE economy_shares SET moderation = 'visible', reviewed_at = ?2 WHERE id = ?1").bind(share.id, new Date(now).toISOString()).run();
     now += 1000;
-    await report(share.id, "198.51.100.14");
+    await reportAs("wanda", share.id);
     assert.equal((await visit(share.id)).status, 200);
-    for (const last of [15, 16]) await report(share.id, `198.51.100.${last}`);
+    for (const who of ["walter", "wally"]) await reportAs(who, share.id);
     assert.equal((await visit(share.id)).status, 403);
   });
 
@@ -807,19 +929,20 @@ describe("a report", () => {
     const { share } = await published();
     const sinceReview = async () =>
       (await env.DB.prepare("SELECT r.reason FROM economy_shares s JOIN economy_share_reports r ON r.share_id = s.id AND r.created_at > COALESCE(s.reviewed_at, '')").all<{ reason: string }>()).results.map((row) => row.reason);
-    for (const last of [21, 22, 23]) await report(share.id, `198.51.100.${last}`);
+    const three = ["vera", "vito", "vico"];
+    for (const who of three) await reportAs(who, share.id);
     assert.equal((await visit(share.id)).status, 403);
     await env.DB.prepare("UPDATE economy_shares SET moderation = 'visible', reviewed_at = ?2 WHERE id = ?1").bind(share.id, new Date(now).toISOString()).run();
     assert.deepEqual(await sinceReview(), []);
     now += 1000;
-    for (const last of [21, 22, 23]) await report(share.id, `198.51.100.${last}`, "offensive");
+    for (const who of three) await reportAs(who, share.id, { reason: "offensive" });
     assert.deepEqual(await sinceReview(), ["offensive", "offensive", "offensive"]);
     assert.equal(await count("economy_share_reports"), 3);
     // The photo is the one that was reviewed, so their opinion is not a new reason to hide it. Three others are.
     assert.equal((await visit(share.id)).status, 200);
-    for (const last of [24, 25]) await report(share.id, `198.51.100.${last}`);
+    for (const who of ["wanda", "walter"]) await reportAs(who, share.id);
     assert.equal((await visit(share.id)).status, 200);
-    await report(share.id, "198.51.100.26");
+    await reportAs("wally", share.id);
     assert.equal((await visit(share.id)).status, 403);
   });
 
@@ -850,6 +973,17 @@ describe("a report", () => {
     await report(share.id, "203.0.113.77");
     const rows = JSON.stringify([(await env.DB.prepare("SELECT * FROM economy_share_reports").all()).results, (await env.DB.prepare("SELECT * FROM economy_shares").all()).results]);
     assert.doesNotMatch(rows, /203\.0\.113/);
+  });
+
+  it("does not keep the id of a person, whose key is another in another link and is never one of a connection", async () => {
+    const { saved, share } = await published();
+    const other = (await publish(saved, { title: "Otro" })).json.share;
+    for (const id of [share.id, other.id]) await reportAs("vera", id);
+    const stored = await rows();
+    assert.equal(stored.length, 2);
+    assert.notEqual(stored[0]!.key, stored[1]!.key);
+    for (const row of stored) assert.match(row.key, /^person:[0-9a-f]{6}$/);
+    assert.doesNotMatch(JSON.stringify((await env.DB.prepare("SELECT * FROM economy_share_reports").all()).results), /vera/);
   });
 });
 

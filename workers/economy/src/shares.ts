@@ -28,7 +28,8 @@ import {
 import type { Context, Hono } from "hono";
 
 import { PANEL_KEY } from "./decide.js";
-import { Refusal, newRoutes, readBody, signedIn, writesFromHere, type PersonEnv, type PersonVars } from "./http.js";
+import { Refusal, newRoutes, readBody, sessionUnavailable, signedIn, writesFromHere, type PersonEnv, type PersonVars } from "./http.js";
+import { whoIs } from "./session.js";
 import { readStoredPanel, unreadable } from "./stored.js";
 
 /**
@@ -85,22 +86,37 @@ export function networkOf(address: string): string {
     .join(":");
 }
 
+async function shortHash(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return hex(new Uint8Array(digest).slice(0, 3));
+}
+
 /**
  * Tells two reporters of one link apart, and says little else. The salt is of the link, so the same
  * person has another key in another one. Only 24 bits are kept: about 256 addresses of IPv4 give each
  * key, so whoever reads the table cannot say which one it was.
  */
-export async function reporterKey(address: string, salt: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${salt}:${networkOf(address)}`));
-  return hex(new Uint8Array(digest).slice(0, 3));
-}
+export const reporterKey = (address: string, salt: string): Promise<string> => shortHash(`${salt}:${networkOf(address)}`);
 
 /**
- * THE rule of who counts toward hiding a link: today, every connection. A report that does not count is kept for whoever
- * reviews. DESIGN.md 6.5 says what changes for only the people with a verified email to count.
+ * The key of a person, which is never one of a connection. It keeps their id out of the table and no more than that: whoever
+ * has the accounts too can work out whose it is.
  */
-async function reporterOf(address: string | undefined, salt: string): Promise<{ key: string; counts: boolean }> {
-  return { key: await reporterKey(address?.trim() || "no address", salt), counts: true };
+const personKey = async (userId: string, salt: string): Promise<string> => `person:${await shortHash(`${salt}:person:${userId}`)}`;
+
+/**
+ * THE rule of who counts toward hiding a link: the people with a verified email, once each, but for its author, who can
+ * retire it. Any other report is kept for whoever reviews, under the connection it came from. It cannot go under the person:
+ * a report does not change before a review, so somebody who verified their email after it would never count.
+ *
+ * It asks the accounts, so it goes last, when all the rest of the request is right. When they do not answer nothing is kept:
+ * a report that should count would be one that does not, and nobody would know.
+ */
+async function reporterOf(env: SharesEnv, request: Request, address: string | undefined, share: Pick<ShareRow, "user_id" | "report_salt">): Promise<{ key: string; counts: boolean }> {
+  const who = await whoIs(env.ACCOUNTS, request);
+  if (who.kind === "unknown") throw sessionUnavailable();
+  if (who.kind === "person" && who.emailVerified && who.userId !== share.user_id) return { key: await personKey(who.userId, share.report_salt), counts: true };
+  return { key: await reporterKey(address?.trim() || "no address", share.report_salt), counts: false };
 }
 
 // ── Texts ──────────────────────────────────────────────────────────────────
@@ -545,7 +561,7 @@ export function shareRoutes(env: SharesEnv, admit: (address: string | undefined)
     return new Response(object.body, { headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
   });
 
-  // The answer is the same for a first report, a repeated one and the one that hides the link.
+  // The answer is the same for a first report, a repeated one, one that does not count and the one that hides the link.
   app.post("/:id/report", async (c) => {
     const address = c.req.header("cf-connecting-ip");
     if (!admit(address)) throw new Refusal(429, "rate-limit", "rate limit");
@@ -553,7 +569,7 @@ export function shareRoutes(env: SharesEnv, admit: (address: string | undefined)
     const reason = REPORT_REASONS.find((item) => item === body.reason);
     if (!reason) throw new Refusal(400, "report-reason", `reason must be ${REPORT_REASONS.join(", ")}`);
     const row = await open(c.req.param("id"));
-    const { key, counts } = await reporterOf(address, row.report_salt);
+    const { key, counts } = await reporterOf(env, c.req.raw, address, row);
     await env.DB.batch([
       // One for each reporter. After a review, the same one again is there for whoever reviews and does not count: what was looked
       // at has not changed, so the same people cannot hide it once more.
