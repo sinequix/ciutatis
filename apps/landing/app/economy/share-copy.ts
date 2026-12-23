@@ -130,6 +130,8 @@ const es = {
   nameInPanel: "Hay textos del panel que son solo el nombre de un organismo o de Ciutatis, y parecen una firma. Agregales qué muestran, como “Reservas del BCRA”, guardá el panel y probá de nuevo.",
   /** One of those texts, and its widget when the text is not its title. */
   textIn: (text: string, widget: string | null) => (widget ? `«${text}», en ${widget}` : `«${text}»`),
+  /** The texts the list does not show. */
+  moreTexts: (count: number) => (count === 1 ? "y 1 texto más" : `y ${count} textos más`),
 };
 
 export type ShareCopy = typeof es;
@@ -247,9 +249,19 @@ const en: ShareCopy = {
   nameInText: "That text reads as signed by a public body or by Ciutatis. To name the source, write “according to INDEC” and not “by INDEC”.",
   nameInPanel: "There are texts of the panel that are only the name of a public body or of Ciutatis, and read as a signature. Add what they show, like “Reserves of the BCRA”, save the panel and try again.",
   textIn: (text: string, widget: string | null) => (widget ? `“${text}”, in ${widget}` : `“${text}”`),
+  moreTexts: (count: number) => (count === 1 ? "and 1 more text" : `and ${count} more texts`),
 };
 
 export const SHARE_COPY: Record<Locale, ShareCopy> = { es, en };
+
+/** How many refused texts the dialog lists. A panel can have hundreds, and the first ones say what to fix. */
+export const TEXTS_SHOWN = 20;
+
+/** The texts the dialog lists, and how many it leaves out. */
+export function textsToShow<T>(texts: readonly T[]): { shown: T[]; more: number } {
+  const shown = texts.slice(0, TEXTS_SHOWN);
+  return { shown, more: texts.length - shown.length };
+}
 
 /** Why a widget is not in the photo, or not whole. `nameOf` gives the name of a source. */
 export function whyLeftOut(item: Pick<LeftOut, "reason" | "sourceIds" | "rows">, t: ShareCopy, nameOf: (id: string) => string | undefined): string {

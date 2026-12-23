@@ -930,7 +930,7 @@ Si la página sale antes que el worker, guardar anda y "Compartir" dice que no s
 
 Qué mirar después del paso 3: `GET /api/economy/me/panels` con una cookie cualquiera sigue dando 401 (un 503 dice que `ACCOUNTS` no anda), y `GET /api/economy/shares/AAAAAAAAAA` da 404 con `reason: "not-found"`, que prueba el código nuevo y la tabla. Después del paso 4: un enlace recién publicado tiene que traer su título y su `lang` en el HTML del servidor, y un id inventado tiene que decir "Este panel ya no está publicado" en ese HTML, con estado 200: las dos cosas prueban `ECONOMY`. Sin el binding, el HTML dice "Cargando el panel…" y el navegador pide el enlace. El entorno `staging` de la página no hereda ese binding: ahí la página abre con un título genérico.
 
-**Qué falta.** Decidir quién cuenta para ocultar. La pantalla de moderación. La imagen de vista previa y el diálogo por red. "Basado en un panel de…" (`draft_of`). Borrar los archivos de los enlaces cuando se da de baja una cuenta: las filas se van con ella y los archivos no.
+**Qué falta.** La pantalla de moderación. La imagen de vista previa y el diálogo por red. "Basado en un panel de…" (`draft_of`). Borrar los archivos de los enlaces cuando se da de baja una cuenta: las filas se van con ella y los archivos no.
 
 ## 7. Agente
 

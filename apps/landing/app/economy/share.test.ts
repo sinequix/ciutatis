@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MAX_DISPLAY_NAME, MAX_ORGANIZATION, MAX_ROLE, MAX_SHARE_NOTE, MAX_SHARE_TITLE, SOURCES } from "@ciutatis/economy";
 import { SHARE_FAILURES, shareFailureFrom, shareSummaryFrom } from "./share-api";
-import { SHARE_COPY, whyLeftOut } from "./share-copy";
+import { SHARE_COPY, TEXTS_SHOWN, textsToShow, whyLeftOut } from "./share-copy";
 
 test("a refusal says what it is about, and what is not ours is not taken for one", () => {
   assert.deepEqual(shareFailureFrom(401, { reason: "signed-out" }), { ok: false, failure: "signed-out" });
@@ -27,6 +27,18 @@ test("a refusal about the panel brings the texts it is about", () => {
   const texts = [{ id: "w1", text: "BCRA" }, { id: "w2", text: "INDEC" }];
   for (const reason of ["reserved-name", "address"]) assert.deepEqual(shareFailureFrom(400, { reason, field: "panel", texts }), { ok: false, failure: reason, field: "panel", texts });
   assert.deepEqual(shareFailureFrom(400, { reason: "address", field: "panel", texts: [null, 7, { id: "w1" }, texts[1]] }), { ok: false, failure: "address", field: "panel", texts: [texts[1]] });
+});
+
+test("the dialog lists the first refused texts and counts the others", () => {
+  const texts = Array.from({ length: 300 }, (_, i) => ({ id: `w${i}`, text: `BCRA ${i}` }));
+  assert.deepEqual(textsToShow(texts.slice(0, 2)), { shown: texts.slice(0, 2), more: 0 });
+  assert.deepEqual(textsToShow(texts.slice(0, TEXTS_SHOWN)), { shown: texts.slice(0, TEXTS_SHOWN), more: 0 });
+  assert.deepEqual(textsToShow(texts), { shown: texts.slice(0, TEXTS_SHOWN), more: 300 - TEXTS_SHOWN });
+  assert.deepEqual(textsToShow([]), { shown: [], more: 0 });
+  assert.equal(SHARE_COPY.es.moreTexts(1), "y 1 texto más");
+  assert.equal(SHARE_COPY.es.moreTexts(280), "y 280 textos más");
+  assert.equal(SHARE_COPY.en.moreTexts(1), "and 1 more text");
+  assert.equal(SHARE_COPY.en.moreTexts(280), "and 280 more texts");
 });
 
 test("a link of the list is read whole or not at all", () => {

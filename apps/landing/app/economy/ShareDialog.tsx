@@ -9,7 +9,7 @@ import { CopyButton, shareUrl } from "./MyShares";
 import type { PanelContext } from "./lib";
 import { shareFieldsFor, type OpenSaved, type ShareFields } from "./saved";
 import { publishPanel, readProfile, writeProfile, type PublicProfile, type ShareFailed, type ShareField, type ShareSummary } from "./share-api";
-import { SHARE_COPY, whyLeftOut } from "./share-copy";
+import { SHARE_COPY, textsToShow, whyLeftOut } from "./share-copy";
 import { FOCUS_RING } from "./shell";
 import type { SavedPanels } from "./useSavedPanels";
 
@@ -262,6 +262,7 @@ function ShareForm({
     const title = widget ? cleanLine(titleFor(widget, context)) : null;
     return title === text ? null : title;
   }
+  const listed = textsToShow(problem?.texts ?? []);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -391,11 +392,12 @@ function ShareForm({
           <p>{problem.text}</p>
           {problem.texts?.length ? (
             <ul className="mt-1.5 list-disc space-y-1 pl-4">
-              {problem.texts.map((item) => (
+              {listed.shown.map((item) => (
                 <li key={`${item.id} ${item.text}`} className="[overflow-wrap:anywhere]">
                   {t.textIn(item.text, widgetOf(item))}
                 </li>
               ))}
+              {listed.more > 0 ? <li className="list-none">{t.moreTexts(listed.more)}</li> : null}
             </ul>
           ) : null}
         </div>
