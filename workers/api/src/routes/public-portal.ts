@@ -11,6 +11,15 @@ import { enqueueHostedHeartbeatRun } from "../lib/hosted-heartbeats.js";
 import { publicPortalService, searchNominatim, lookupNominatim } from "../lib/public-portal.js";
 import { publicGeoService } from "../lib/public-geo.js";
 
+/** A body that is not JSON is the caller's mistake: a 400, not a 500. */
+async function readJson(c: { req: { json: () => Promise<unknown> } }): Promise<unknown> {
+  try {
+    return await c.req.json();
+  } catch {
+    return undefined;
+  }
+}
+
 export function publicPortalRoutes() {
   const app = new Hono<AppEnv>();
 
@@ -144,7 +153,7 @@ export function publicPortalRoutes() {
 
   app.post("/requests", async (c) => {
     const portal = publicPortalService(c.get("db"));
-    const parsed = publicRequestCreateSchema.safeParse(await c.req.json());
+    const parsed = publicRequestCreateSchema.safeParse(await readJson(c));
     if (!parsed.success) {
       return c.json({ error: parsed.error.issues[0]?.message ?? "Invalid request" }, 400);
     }
@@ -232,10 +241,14 @@ export function publicPortalRoutes() {
 
   app.post("/requests/:publicId/comments", async (c) => {
     const portal = publicPortalService(c.get("db"));
-    const parsed = publicRequestCommentSchema.safeParse(await c.req.json());
+    const parsed = publicRequestCommentSchema.safeParse(await readJson(c));
     if (!parsed.success) {
       return c.json({ error: parsed.error.issues[0]?.message ?? "Invalid request" }, 400);
     }
+
+    // Like a new request, a follow-up wakes an agent, so it is counted the same way.
+    const limited = await overLimit(c, [[LIMITS.publicCommentByConnection, connectionOf(c)]]);
+    if (limited) return limited;
 
     const actor = c.get("actor");
     const created = await portal.addPublicComment(c.req.param("publicId"), parsed.data, {

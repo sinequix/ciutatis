@@ -259,3 +259,58 @@ describe("how many requests a connection may send", () => {
     expect((await send({ submissionMode: "account" }, { cookie: account.cookie })).status).toBe(429);
   });
 });
+
+describe("how many follow-ups a connection may send", () => {
+  const COMMENT_MAX = LIMITS.publicCommentByConnection.max;
+  // Only the author may follow up: here, through the account the request was sent from.
+  let cookie: string | undefined;
+  const signUp = async () => {
+    cookie = (await call("POST", "/auth/sign-up", { body: { name: "Ana", email: "ana@example.com", password: "correct horse" } })).cookie;
+  };
+  const mine = () => send({ submissionMode: "account" }, { cookie });
+  const comment = (publicId: string, options: { ip?: string } = {}) =>
+    call("POST", `/requests/${publicId}/comments`, { body: { body: "Sigue igual esta semana." }, cookie, ...options });
+
+  it(`the follow-up after the ${COMMENT_MAX}th in an hour is refused with the time to wait, and wakes no agent`, async () => {
+    await signUp();
+    const sent = await mine();
+    expect(sent.status).toBe(201);
+    vi.mocked(enqueueHostedHeartbeatRun).mockClear();
+
+    for (let index = 0; index < COMMENT_MAX; index += 1) {
+      expect((await comment(sent.json.publicId)).status, `follow-up ${index + 1}`).toBe(201);
+    }
+    const over = await comment(sent.json.publicId);
+    expect(over.status).toBe(429);
+    expect(over.json.code).toBe("rate_limited");
+    expect(Number(over.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect(enqueueHostedHeartbeatRun).toHaveBeenCalledTimes(COMMENT_MAX);
+
+    // Another connection is not held back, and the first one may write again after the hour.
+    expect((await comment(sent.json.publicId, { ip: "198.51.100.7" })).status).toBe(201);
+    vi.setSystemTime(new Date(START.getTime() + (LIMITS.publicCommentByConnection.windowSeconds + 1) * 1_000));
+    expect((await comment(sent.json.publicId)).status).toBe(201);
+  });
+
+  it("a follow-up that is refused for its form does not use up an attempt", async () => {
+    await signUp();
+    const sent = await mine();
+    for (let index = 0; index < COMMENT_MAX + 3; index += 1) {
+      expect((await call("POST", `/requests/${sent.json.publicId}/comments`, { body: { body: "" }, cookie })).status).toBe(400);
+    }
+    expect((await comment(sent.json.publicId)).status).toBe(201);
+  });
+
+  it("a body that is not JSON is a 400 on both routes, not a 500", async () => {
+    const raw = (route: string) =>
+      app.request(
+        `https://ciutatis.com/api/public${route}`,
+        { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.1" }, body: "{not json" },
+        env,
+        { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext,
+      );
+    const sent = await send();
+    expect((await raw("/requests")).status).toBe(400);
+    expect((await raw(`/requests/${sent.json.publicId}/comments`)).status).toBe(400);
+  });
+});
