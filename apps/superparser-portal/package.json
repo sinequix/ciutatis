@@ -8,5 +8,8 @@
     "build": "node scripts/build.mjs",
     "typecheck": "node scripts/check.mjs",
     "test": "node scripts/check.mjs"
+  },
+  "engines": {
+    "node": ">=24.11.0"
   }
 }

@@ -50,10 +50,13 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250109.0",
-    "@types/node": "^24.6.0",
+    "@types/node": "^24.0.0",
     "drizzle-kit": "^0.31.9",
     "tsx": "^4.19.2",
     "typescript": "^5.7.3",
     "wrangler": "^3.99.0"
+  },
+  "engines": {
+    "node": ">=24.11.0"
   }
 }
