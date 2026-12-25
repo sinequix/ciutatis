@@ -1,7 +1,7 @@
 // Sending a public request: what it creates, what it publishes, who may send it and how many times.
 // Run: cd workers/api && pnpm exec vitest run src/routes/public-portal.test.ts
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { redactPublicText } from "@ciutatis/civic-shared";
+import { redactPublicPlace, redactPublicText } from "@ciutatis/civic-shared";
 import { agents, companies, createDb, governments, issueComments, issues, publicRequests, type Db } from "@ciutatis/db-cloudflare";
 import { createApp } from "../app.js";
 import { LIMITS } from "../auth/rate-limit.js";
@@ -163,6 +163,36 @@ describe("sending a public request", () => {
     // Number first in Spanish is "al 450 de la calle Mitre".
     expect(published("Vivo al 450 de la calle Mitre.")).toBe("Vivo al [address removed].");
     expect(published("Soy vecino de la plaza desde hace años.")).toBe("Soy vecino de la plaza desde hace años.");
+  });
+
+  it("the place that is published keeps a street address and loses an email, a phone number and a link", async () => {
+    const sent = await send({ locationLabel: "Calle Mitre 450, llamar al 2494 555 123 o a vecina@example.com" });
+    expect(sent.status).toBe(201);
+
+    // The place is where the problem is: an address there is the point of it. Contact data is not.
+    const listed = await call("GET", `/requests?institutionSlug=${SLUG}`);
+    expect(listed.json[0].locationLabel).toBe("Calle Mitre 450, llamar al [phone removed] o a [email removed]");
+    const detail = await call("GET", `/requests/${sent.json.publicId}`);
+    expect(detail.json.locationLabel).toBe("Calle Mitre 450, llamar al [phone removed] o a [email removed]");
+    expect(detail.json.piiDetected).toBe(true);
+
+    // The institution reads the place as it was written.
+    const [issue] = await db.select().from(issues);
+    expect(issue.description).toContain("Calle Mitre 450, llamar al 2494 555 123 o a vecina@example.com");
+
+    const place = (text: string) => redactPublicPlace(text);
+    expect(place("Av. 9 de Julio 1234, esquina Belgrano")).toEqual({ text: "Av. 9 de Julio 1234, esquina Belgrano", piiDetected: false });
+    expect(place("Plaza central, barrio Centro")).toEqual({ text: "Plaza central, barrio Centro", piiDetected: false });
+    expect(place("Ruta 226 km 162")).toEqual({ text: "Ruta 226 km 162", piiDetected: false });
+    expect(place("Ver https://example.com/mapa")).toEqual({ text: "Ver [link removed]", piiDetected: true });
+    expect(place("  ")).toEqual({ text: "", piiDetected: false });
+  });
+
+  it("a request without a place has none", async () => {
+    const sent = await send();
+    const detail = await call("GET", `/requests/${sent.json.publicId}`);
+    expect(detail.json.locationLabel).toBeNull();
+    expect(detail.json.piiDetected).toBe(false);
   });
 
   it("a follow-up on a request also hands the wake of the agent to the worker", async () => {

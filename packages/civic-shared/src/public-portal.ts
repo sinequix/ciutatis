@@ -85,22 +85,42 @@ export function buildInstitutionPortalSlug(name: string, issuePrefix?: string | 
   return prefix ? `${prefix}-${base}` : base;
 }
 
+type Replacement = [RegExp, string];
+
+/** Ways to reach a person. No field of a public request has a use for them. */
+const CONTACT_REPLACEMENTS: Replacement[] = [
+  [EMAIL_RE, "[email removed]"],
+  [PHONE_RE, "[phone removed]"],
+  [URL_RE, "[link removed]"],
+];
+
+const TEXT_REPLACEMENTS: Replacement[] = [
+  ...CONTACT_REPLACEMENTS,
+  [ADDRESS_RE, "[address removed]"],
+  [ADDRESS_NUMBER_FIRST_ES_RE, "[address removed]"],
+  [ADDRESS_STREET_FIRST_RE, "[address removed]"],
+  [ADDRESS_STREET_FIRST_LOWERCASE_RE, "[address removed]"],
+  [SELF_IDENTIFICATION_RE, "[identity removed]"],
+  [LONG_NUMBER_RE, "[number removed]"],
+];
+
+/** The copy of a title, a description or a follow-up that the portal shows. */
 export function redactPublicText(input: string): { text: string; piiDetected: boolean } {
+  return redact(input, TEXT_REPLACEMENTS);
+}
+
+/**
+ * The copy of the place of a request that the portal shows. The place says where the problem is,
+ * so a street address stays. An email, a phone number and a link go.
+ */
+export function redactPublicPlace(input: string): { text: string; piiDetected: boolean } {
+  return redact(input, CONTACT_REPLACEMENTS);
+}
+
+function redact(input: string, replacements: Replacement[]): { text: string; piiDetected: boolean } {
   if (!input.trim()) {
     return { text: "", piiDetected: false };
   }
-
-  const replacements: Array<[RegExp, string]> = [
-    [EMAIL_RE, "[email removed]"],
-    [PHONE_RE, "[phone removed]"],
-    [URL_RE, "[link removed]"],
-    [ADDRESS_RE, "[address removed]"],
-    [ADDRESS_NUMBER_FIRST_ES_RE, "[address removed]"],
-    [ADDRESS_STREET_FIRST_RE, "[address removed]"],
-    [ADDRESS_STREET_FIRST_LOWERCASE_RE, "[address removed]"],
-    [SELF_IDENTIFICATION_RE, "[identity removed]"],
-    [LONG_NUMBER_RE, "[number removed]"],
-  ];
 
   let result = input;
   let piiDetected = false;

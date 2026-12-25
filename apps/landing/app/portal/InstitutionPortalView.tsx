@@ -37,7 +37,7 @@ const copy = {
     reference: "Referencia",
     privacyTitle: "Qué se publica",
     privacyBody:
-      "Antes de publicar el texto de un pedido, un filtro automático le quita correos, teléfonos, enlaces, direcciones de calle, números largos y frases como «me llamo…». El filtro puede no encontrar todo, y el lugar se publica como se escribió. El nombre y el contacto de quien lo envía no se muestran.",
+      "Antes de publicar el texto de un pedido, un filtro automático le quita correos, teléfonos, enlaces, direcciones de calle, números largos y frases como «me llamo…». Del lugar quita solo correos, teléfonos y enlaces: una dirección escrita ahí se publica. El filtro puede no encontrar todo. El nombre y el contacto de quien lo envía no se muestran.",
     send: "Enviar un pedido",
   },
   en: {
@@ -60,7 +60,7 @@ const copy = {
     reference: "Reference",
     privacyTitle: "What is published",
     privacyBody:
-      "Before the text of a request is published, an automatic filter removes emails, phone numbers, links, street addresses, long numbers and phrases like “my name is…”. The filter may not find everything, and the place is published as it was written. The name and the contact of the person who sent it are not shown.",
+      "Before the text of a request is published, an automatic filter removes emails, phone numbers, links, street addresses, long numbers and phrases like “my name is…”. From the place it removes only emails, phone numbers and links: an address written there is published. The filter may not find everything. The name and the contact of the person who sent it are not shown.",
     send: "Send a request",
   },
 } as const;

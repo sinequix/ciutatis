@@ -22,7 +22,7 @@ const copy = {
       title: { label: "Título", hint: "En pocas palabras, qué pasa." },
       description: { label: "Descripción", hint: "Qué pasa, dónde y desde cuándo." },
       category: { label: "Categoría", hint: "", placeholder: "Elegí una categoría" },
-      locationLabel: { label: "Lugar (opcional)", hint: "Un barrio, una esquina o una referencia. Se publica tal como lo escribís." },
+      locationLabel: { label: "Lugar (opcional)", hint: "Un barrio, una esquina o una referencia. Una dirección que escribas acá se publica." },
     },
     errors: {
       title: { tooShort: `Escribí al menos ${REQUEST_LIMITS.title.min} caracteres.`, tooLong: `Hasta ${REQUEST_LIMITS.title.max} caracteres.`, required: "Escribí un título." },
@@ -48,7 +48,7 @@ const copy = {
       signIn: "Iniciar sesión",
     },
     notice:
-      "La institución recibe el texto tal como lo escribís. En esta página se publica una copia: del título y la descripción, un filtro automático quita correos, teléfonos, enlaces y direcciones de calle; el lugar se publica sin filtrar. El filtro puede no encontrar todo: no escribas datos personales que no quieras ver publicados.",
+      "La institución recibe el texto tal como lo escribís. En esta página se publica una copia: del título y la descripción, un filtro automático quita correos, teléfonos, enlaces y direcciones de calle; del lugar quita correos, teléfonos y enlaces, pero no una dirección. El filtro puede no encontrar todo: no escribas datos personales que no quieras ver publicados.",
     submit: "Enviar pedido",
     sending: "Enviando…",
     failures: {
@@ -77,7 +77,7 @@ const copy = {
       title: { label: "Title", hint: "In a few words, what is happening." },
       description: { label: "Description", hint: "What is happening, where and since when." },
       category: { label: "Category", hint: "", placeholder: "Choose a category" },
-      locationLabel: { label: "Place (optional)", hint: "A neighbourhood, a corner or a landmark. It is published as you write it." },
+      locationLabel: { label: "Place (optional)", hint: "A neighbourhood, a corner or a landmark. An address that you write here is published." },
     },
     errors: {
       title: { tooShort: `Write at least ${REQUEST_LIMITS.title.min} characters.`, tooLong: `Up to ${REQUEST_LIMITS.title.max} characters.`, required: "Write a title." },
@@ -103,7 +103,7 @@ const copy = {
       signIn: "Sign in",
     },
     notice:
-      "The institution receives the text as you write it. This page publishes a copy: from the title and the description, an automatic filter removes emails, phone numbers, links and street addresses; the place is published unfiltered. The filter may not find everything: do not write personal data you do not want to see published.",
+      "The institution receives the text as you write it. This page publishes a copy: from the title and the description, an automatic filter removes emails, phone numbers, links and street addresses; from the place it removes emails, phone numbers and links, but not an address. The filter may not find everything: do not write personal data you do not want to see published.",
     submit: "Send request",
     sending: "Sending…",
     failures: {

@@ -63,13 +63,16 @@ test("before sending, the form says that the institution gets the text as writte
   assert.ok(html.includes("se publica una copia"));
   assert.ok(html.includes("El filtro puede no encontrar todo"));
   assert.ok(html.includes("El pedido queda publicado en esta página."));
-  // The place is not filtered: the form says so in the notice and next to the field.
-  assert.ok(html.includes("el lugar se publica sin filtrar"));
-  assert.ok(html.includes("Se publica tal como lo escribís."));
+  // The place keeps an address: the form says so in the notice and next to the field.
+  assert.ok(html.includes("del lugar quita correos, teléfonos y enlaces, pero no una dirección"));
+  assert.ok(html.includes("Una dirección que escribas acá se publica."));
+  assert.ok(!html.includes("sin filtrar"));
   assert.ok(tag(html, "portal-send-locationLabel").includes("portal-send-locationLabel-hint"));
   const english = draw({ locale: "en" });
   assert.ok(english.includes("The institution receives the text as you write it."));
   assert.ok(english.includes("The filter may not find everything"));
+  assert.ok(english.includes("from the place it removes emails, phone numbers and links, but not an address"));
+  assert.ok(english.includes("An address that you write here is published."));
 });
 
 test("nobody signed in: the request goes without a name, and the form offers to sign in and come back", () => {
