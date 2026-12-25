@@ -52,6 +52,24 @@
       "port": 3210
     },
     {
+      "name": "landing-local-api",
+      "runtimeExecutable": "/bin/sh",
+      "runtimeArgs": [
+        "-c",
+        "cd apps/landing && LANDING_PORT=3210 API_INTERNAL_BASE=http://127.0.0.1:8792 pnpm dev"
+      ],
+      "port": 3210
+    },
+    {
+      "name": "api-worker-local",
+      "runtimeExecutable": "/bin/sh",
+      "runtimeArgs": [
+        "-c",
+        "cd workers/api && pnpm exec wrangler dev --local --port 8792 --persist-to ../../workfiles/portal-local/state --var BETTER_AUTH_SECRET:local-preview-only-not-a-secret --var PUBLIC_SITE_URL:http://localhost:3210"
+      ],
+      "port": 8792
+    },
+    {
       "name": "economy-worker",
       "runtimeExecutable": "/bin/sh",
       "runtimeArgs": [
