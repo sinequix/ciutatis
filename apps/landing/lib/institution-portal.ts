@@ -173,11 +173,12 @@ export function requestBody(
  * - unavailable: the institution has nobody to take requests.
  * - signIn: it was sent as an account and there is no session.
  * - rateLimited: too many from this connection; `waitMinutes` says how long.
- * - failed: no answer, or one that is not the API's. The request may have been created all the same.
+ * - refused: any other refusal (a 4xx). Nothing was created.
+ * - failed: no answer, a server error, or an answer that is not the API's. The request may have been created all the same.
  */
 export type SubmitOutcome =
   | { ok: true; publicId: string; identifier: string | null }
-  | { ok: false; reason: "invalid" | "missing" | "unavailable" | "signIn" | "rateLimited" | "failed"; waitMinutes: number };
+  | { ok: false; reason: "invalid" | "missing" | "unavailable" | "signIn" | "rateLimited" | "refused" | "failed"; waitMinutes: number };
 
 /** Never throws. */
 export async function submitRequest(body: PublicRequestCreateInput): Promise<SubmitOutcome> {
@@ -197,6 +198,7 @@ export async function submitRequest(body: PublicRequestCreateInput): Promise<Sub
     if (response.status === 404) return failed("missing");
     if (response.status === 409) return failed("unavailable");
     if (response.status === 403 && body.submissionMode === "account") return failed("signIn");
+    if (response.status >= 400 && response.status < 500) return failed("refused");
     if (!response.ok) return failed("failed");
     const data = (await response.json().catch(() => null)) as { publicId?: unknown; identifier?: unknown } | null;
     if (!data || typeof data.publicId !== "string" || !data.publicId) return failed("failed");

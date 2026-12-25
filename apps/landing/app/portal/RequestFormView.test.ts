@@ -132,7 +132,12 @@ test("each thing that can stop a request has its own words", () => {
   const failed = said("failed");
   assert.ok(failed.includes("No pudimos confirmar el envío."));
   assert.ok(failed.includes("fijate si ya aparece en la lista"));
-  for (const reason of ["unavailable", "missing", "signIn", "invalid", "rateLimited", "failed"] as const) {
+  // A refusal is an answer: the form says that nothing was created.
+  const refused = said("refused");
+  assert.ok(refused.includes("No se pudo enviar el pedido y no se creó nada."));
+  assert.ok(!refused.includes("fijate si ya aparece"));
+  assert.ok(said("refused", 0, "en").includes("The request could not be sent, and nothing was created."));
+  for (const reason of ["unavailable", "missing", "signIn", "invalid", "rateLimited", "refused", "failed"] as const) {
     const html = said(reason, 3);
     assert.ok(html.includes('role="alert"'), reason);
     // What was written is still there to send again.

@@ -2,7 +2,7 @@
 // Run: cd workers/api && pnpm exec vitest run src/routes/public-portal.test.ts
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { redactPublicText } from "@ciutatis/civic-shared";
-import { agents, companies, createDb, governments, issues, publicRequests, type Db } from "@ciutatis/db-cloudflare";
+import { agents, companies, createDb, governments, issueComments, issues, publicRequests, type Db } from "@ciutatis/db-cloudflare";
 import { createApp } from "../app.js";
 import { LIMITS } from "../auth/rate-limit.js";
 import { enqueueHostedHeartbeatRun } from "../lib/hosted-heartbeats.js";
@@ -64,7 +64,8 @@ beforeEach(() => {
   keptAlive = [];
 });
 
-async function call(method: "GET" | "POST", route: string, options: { body?: unknown; cookie?: string; ip?: string } = {}) {
+/** `raw` is a body sent as it is, for one that is not JSON. */
+async function call(method: "GET" | "POST", route: string, options: { body?: unknown; raw?: string; cookie?: string; ip?: string } = {}) {
   const response = await app.request(
     `https://ciutatis.com/api/public${route}`,
     {
@@ -74,7 +75,7 @@ async function call(method: "GET" | "POST", route: string, options: { body?: unk
         "cf-connecting-ip": options.ip ?? "203.0.113.1",
         ...(options.cookie ? { cookie: options.cookie } : {}),
       },
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      body: options.raw ?? (options.body === undefined ? undefined : JSON.stringify(options.body)),
     },
     env,
     { waitUntil: (work: Promise<unknown>) => void keptAlive.push(work), passThroughOnException() {} } as unknown as ExecutionContext,
@@ -191,6 +192,19 @@ describe("sending a public request", () => {
     expect(enqueueHostedHeartbeatRun).not.toHaveBeenCalled();
   });
 
+  it("a body that is not JSON is refused as one that is not well formed, for a request and for a follow-up", async () => {
+    for (const raw of ["{not json", ""]) {
+      expect((await call("POST", "/requests", { raw })).status, JSON.stringify(raw)).toBe(400);
+    }
+    expect(await countIssues()).toBe(0);
+
+    const sent = await send();
+    for (const raw of ["{not json", ""]) {
+      expect((await call("POST", `/requests/${sent.json.publicId}/comments`, { raw })).status, JSON.stringify(raw)).toBe(400);
+    }
+    expect(await db.select().from(issueComments)).toHaveLength(0);
+  });
+
   it("a request for an institution that is not there is a 404", async () => {
     const sent = await send({ institutionSlug: "no-such-institution" });
     expect(sent.status).toBe(404);
@@ -257,5 +271,65 @@ describe("how many requests a connection may send", () => {
       expect((await send({ submissionMode: "account" }, { cookie: account.cookie })).status).toBe(201);
     }
     expect((await send({ submissionMode: "account" }, { cookie: account.cookie })).status).toBe(429);
+  });
+});
+
+describe("how many follow-ups a connection may send", () => {
+  const limit = () => LIMITS.publicCommentByConnection;
+  const followUp = (publicId: string, options: { body?: unknown; cookie?: string; ip?: string } = {}) =>
+    call("POST", `/requests/${publicId}/comments`, { body: { body: "Sigue igual esta semana." }, ...options });
+
+  /** A request sent as an account: the only kind this page sends that takes a follow-up. */
+  async function requestOfAnAccount() {
+    const account = await call("POST", "/auth/sign-up", { body: { name: "Ana", email: "ana@example.com", password: "correct horse" } });
+    const sent = await send({ submissionMode: "account" }, { cookie: account.cookie });
+    expect(sent.status).toBe(201);
+    return { publicId: sent.json.publicId as string, cookie: account.cookie };
+  }
+
+  it("the follow-up after the last one allowed in an hour is refused with the time to wait, writes nothing and wakes nobody", async () => {
+    const { publicId, cookie } = await requestOfAnAccount();
+    for (let index = 0; index < limit().max; index += 1) {
+      expect((await followUp(publicId, { cookie })).status, `follow-up ${index + 1}`).toBe(201);
+    }
+
+    const over = await followUp(publicId, { cookie });
+    expect(over.status).toBe(429);
+    expect(over.json.code).toBe("rate_limited");
+    expect(Number(over.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect(Number(over.headers.get("retry-after"))).toBeLessThanOrEqual(limit().windowSeconds);
+    expect(await db.select().from(issueComments)).toHaveLength(limit().max);
+    // One wake for the request and one for each follow-up that was taken.
+    expect(enqueueHostedHeartbeatRun).toHaveBeenCalledTimes(1 + limit().max);
+
+    // Another connection is not held back, and this one may write again after the hour.
+    expect((await followUp(publicId, { cookie, ip: "198.51.100.7" })).status).toBe(201);
+    vi.setSystemTime(new Date(START.getTime() + (limit().windowSeconds + 1) * 1_000));
+    expect((await followUp(publicId, { cookie })).status).toBe(201);
+  });
+
+  it("a follow-up from somebody the request is not of counts too, and is never written", async () => {
+    const { publicId } = await requestOfAnAccount();
+    for (let index = 0; index < limit().max; index += 1) {
+      expect((await followUp(publicId)).status, `try ${index + 1}`).toBe(403);
+    }
+    expect((await followUp(publicId)).status).toBe(429);
+    expect(await db.select().from(issueComments)).toHaveLength(0);
+  });
+
+  it("a follow-up that is refused for its form does not use up an attempt", async () => {
+    const { publicId, cookie } = await requestOfAnAccount();
+    for (let index = 0; index < limit().max + 3; index += 1) {
+      expect((await followUp(publicId, { cookie, body: { body: "" } })).status).toBe(400);
+    }
+    expect((await followUp(publicId, { cookie })).status).toBe(201);
+  });
+
+  it("follow-ups do not use up the requests of the connection", async () => {
+    const { publicId, cookie } = await requestOfAnAccount();
+    for (let index = 0; index < MAX; index += 1) expect((await followUp(publicId, { cookie })).status).toBe(201);
+    // One request was sent already.
+    for (let index = 1; index < MAX; index += 1) expect((await send()).status).toBe(201);
+    expect((await send()).status).toBe(429);
   });
 });

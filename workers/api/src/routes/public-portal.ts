@@ -3,13 +3,16 @@ import {
   publicRequestCommentSchema,
   publicRequestCreateSchema,
 } from "@ciutatis/civic-shared";
-import type { AppEnv } from "../lib/types.js";
+import type { AppContext, AppEnv } from "../lib/types.js";
 import { LIMITS, connectionOf, overLimit } from "../auth/rate-limit.js";
 import { getActorInfo } from "../lib/authz.js";
 import { logActivity } from "../lib/activity.js";
 import { enqueueHostedHeartbeatRun } from "../lib/hosted-heartbeats.js";
 import { publicPortalService, searchNominatim, lookupNominatim } from "../lib/public-portal.js";
 import { publicGeoService } from "../lib/public-geo.js";
+
+/** The body as JSON, or null if it is not JSON: the schema then refuses it as any body that is not well formed. */
+const jsonBody = (c: AppContext): Promise<unknown> => c.req.json().catch(() => null);
 
 export function publicPortalRoutes() {
   const app = new Hono<AppEnv>();
@@ -144,7 +147,7 @@ export function publicPortalRoutes() {
 
   app.post("/requests", async (c) => {
     const portal = publicPortalService(c.get("db"));
-    const parsed = publicRequestCreateSchema.safeParse(await c.req.json());
+    const parsed = publicRequestCreateSchema.safeParse(await jsonBody(c));
     if (!parsed.success) {
       return c.json({ error: parsed.error.issues[0]?.message ?? "Invalid request" }, 400);
     }
@@ -232,10 +235,14 @@ export function publicPortalRoutes() {
 
   app.post("/requests/:publicId/comments", async (c) => {
     const portal = publicPortalService(c.get("db"));
-    const parsed = publicRequestCommentSchema.safeParse(await c.req.json());
+    const parsed = publicRequestCommentSchema.safeParse(await jsonBody(c));
     if (!parsed.success) {
       return c.json({ error: parsed.error.issues[0]?.message ?? "Invalid request" }, 400);
     }
+
+    // Counted before the request is looked up: a follow-up that is refused is an attempt too.
+    const limited = await overLimit(c, [[LIMITS.publicCommentByConnection, connectionOf(c)]]);
+    if (limited) return limited;
 
     const actor = c.get("actor");
     const created = await portal.addPublicComment(c.req.param("publicId"), parsed.data, {

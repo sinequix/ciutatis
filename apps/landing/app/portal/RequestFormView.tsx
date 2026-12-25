@@ -58,6 +58,7 @@ const copy = {
       signIn: () => "Tu sesión venció. Iniciá sesión de nuevo o envialo sin identificarte.",
       rateLimited: (minutes: number) =>
         `Se enviaron muchos pedidos desde esta conexión. Probá de nuevo en ${minutes} ${minutes === 1 ? "minuto" : "minutos"}.`,
+      refused: () => "No se pudo enviar el pedido y no se creó nada. Probá de nuevo más tarde.",
       failed: () => "No pudimos confirmar el envío. Antes de enviarlo de nuevo, fijate si ya aparece en la lista de pedidos.",
     },
     sent: {
@@ -111,6 +112,7 @@ const copy = {
       unavailable: () => "This institution cannot take requests right now.",
       signIn: () => "Your session expired. Sign in again or send it without identifying yourself.",
       rateLimited: (minutes: number) => `Many requests were sent from this connection. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`,
+      refused: () => "The request could not be sent, and nothing was created. Try again later.",
       failed: () => "We could not confirm that it was sent. Before sending it again, check whether it is already in the list of requests.",
     },
     sent: {

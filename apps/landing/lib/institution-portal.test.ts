@@ -205,7 +205,10 @@ test("a request that was sent is answered with its reference, or with what stopp
   // No session: only a request sent as an account is asked to sign in.
   const forbidden = () => Response.json({ error: "Signed-in account required" }, { status: 403 });
   assert.deepEqual(await stopped(forbidden, { ...body, submissionMode: "account" }), { ok: false, reason: "signIn", waitMinutes: 0 });
-  assert.deepEqual(await stopped(forbidden), { ok: false, reason: "failed", waitMinutes: 0 });
+  // Any other refusal is an answer: nothing was created, and the form does not say that it may have been.
+  assert.deepEqual(await stopped(forbidden), { ok: false, reason: "refused", waitMinutes: 0 });
+  assert.deepEqual(await stopped(() => new Response("blocked", { status: 403 })), { ok: false, reason: "refused", waitMinutes: 0 });
+  assert.deepEqual(await stopped(() => Response.json({ error: "Too large" }, { status: 413 })), { ok: false, reason: "refused", waitMinutes: 0 });
 
   // An answer that is not the API's does not say the request was sent.
   assert.deepEqual(await stopped(() => new Response("upstream", { status: 502 })), { ok: false, reason: "failed", waitMinutes: 0 });
