@@ -2,6 +2,8 @@
 // truth for /api/public/search result shapes and the Nominatim merge logic,
 // consumed by both the scrutiny search (PublicApp) and the region pages.
 
+import { geoPath, type Locale } from "./routes";
+
 export interface InstitutionResult {
   kind: "institution";
   id: string;
@@ -35,6 +37,16 @@ export interface PlaceResult {
 }
 
 export type PublicSearchResult = InstitutionResult | PlaceResult;
+
+/**
+ * Where a place opens. The API sends an absolute address. A place of this site is one of its map pages, and
+ * the link stays on this origin and in the language being read; one with a site of its own keeps its address.
+ */
+export function placeHref(locale: Locale, place: Pick<PlaceResult, "url" | "pathPrefix">): string {
+  const ownSite = /^https?:\/\/(www\.)?ciutatis\.com(?=[/?#]|$)/.test(place.url) || place.url.startsWith("/");
+  const path = place.url.replace(/^https?:\/\/[^/]+/, "").replace(/[?#].*$/, "").replace(/\/+$/, "");
+  return ownSite && path === place.pathPrefix ? geoPath(locale, place.pathPrefix) : place.url;
+}
 
 export type NominatimResult = {
   place_id: number;

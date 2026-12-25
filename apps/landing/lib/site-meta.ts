@@ -1,8 +1,12 @@
 import type { Metadata } from "next";
-import { CONTENT_ROUTES, ROUTE_PATHS, isIndexableRoute, routePath, type Locale, type PublicRoute } from "./routes";
+import { CONTENT_ROUTES, ROUTE_PATHS, isIndexableRoute, portalPath, routePath, type Locale, type PublicRoute } from "./routes";
 
 export const SITE_URL = "https://ciutatis.com";
 export const SITE_NAME = "Ciutatis";
+export const SITE_REPOSITORY = "https://github.com/sinequix/ciutatis";
+
+/** The locale a network is told. The Spanish of the site is the one of Argentina. */
+export const OG_LOCALE: Record<Locale, string> = { es: "es_AR", en: "en_US" };
 
 type Meta = { title: string; description: string };
 
@@ -11,14 +15,14 @@ type Meta = { title: string; description: string };
 export const ROUTE_META: Record<Exclude<PublicRoute, "region">, Record<Locale, Meta>> = {
   home: {
     en: {
-      title: "Open source GovOps platform for public institutions",
+      title: "Open source GovOps platform and public data for Argentina",
       description:
-        "Ciutatis is the open source, AI-powered GovOps platform: run institutional operations, govern AI execution with approvals and budgets, and keep a public layer for citizens to explore data, contribute documents, and work with their government.",
+        "Ciutatis is the open source, AI-powered GovOps platform for public institutions, with a public layer for citizens: a panel of the Argentine economy built from published series, municipal finances, a civic map, and a portal to work with your government.",
     },
     es: {
-      title: "Plataforma GovOps de código abierto para instituciones públicas",
+      title: "Plataforma GovOps de código abierto y datos públicos de Argentina",
       description:
-        "Ciutatis es la plataforma GovOps de código abierto impulsada por IA: operá instituciones, goberná la ejecución con aprobaciones y presupuestos, y ofrecé una capa pública para explorar datos, aportar documentos y trabajar con el gobierno.",
+        "Ciutatis es la plataforma GovOps de código abierto impulsada por IA para instituciones públicas, con una capa pública para la ciudadanía: un panel de la economía argentina armado con series publicadas, las finanzas de los municipios, el mapa cívico y un portal para trabajar con tu gobierno.",
     },
   },
   govops: {
@@ -97,12 +101,12 @@ export const ROUTE_META: Record<Exclude<PublicRoute, "region">, Record<Locale, M
     en: {
       title: "Economy — published Argentine series, with the definition beside the number",
       description:
-        "A public panel of BCRA, datos.gob.ar, IMF, World Bank, and SSPM series. Alternative definitions sit side by side. Missing series stay blank.",
+        "A public panel of BCRA, datos.gob.ar, IMF, World Bank, and SSPM series, in views that go from reserves to debt. Alternative definitions sit side by side, a guide answers questions about them, and you can build, save, and share your own panel. Missing series stay blank.",
     },
     es: {
       title: "Economía — series argentinas publicadas, con la definición al lado del número",
       description:
-        "Un panel público de series del BCRA, datos.gob.ar, el FMI, el Banco Mundial y la SSPM. Las definiciones alternativas quedan lado a lado. Lo que no está publicado queda en blanco.",
+        "Un panel público de series del BCRA, datos.gob.ar, el FMI, el Banco Mundial y la SSPM, en vistas que van de las reservas a la deuda. Las definiciones alternativas quedan lado a lado, una guía responde preguntas sobre ellas, y podés armar, guardar y compartir tu propio panel. Lo que no está publicado queda en blanco.",
     },
   },
   account: {
@@ -140,7 +144,8 @@ export function buildMetadata(locale: Locale, route: Exclude<PublicRoute, "regio
       languages: {
         en: enPath,
         es: esPath,
-        "x-default": enPath,
+        // Spanish is the language of the site for whoever asks for neither.
+        "x-default": esPath,
       },
     },
     openGraph: {
@@ -149,13 +154,59 @@ export function buildMetadata(locale: Locale, route: Exclude<PublicRoute, "regio
       url: `${SITE_URL}${canonical}`,
       title: meta.title,
       description: meta.description,
-      locale: locale === "es" ? "es_ES" : "en_US",
+      locale: OG_LOCALE[locale],
     },
     twitter: {
       card: "summary_large_image",
       title: meta.title,
       description: meta.description,
     },
+  };
+}
+
+/**
+ * The portal of one institution, from what the API said of it. One that does not exist is not for an index.
+ * One that could not be read may well exist: its page has a generic title and says nothing to an index.
+ * Each language is canonical at its own address.
+ */
+export function institutionMetadata(
+  locale: Locale,
+  slug: string,
+  lookup: { status: "found"; institution: { name: string; description: string | null } } | { status: "missing" } | { status: "failed" },
+): Metadata {
+  const canonical = portalPath(locale, slug);
+  const alternates = {
+    canonical,
+    languages: { en: portalPath("en", slug), es: portalPath("es", slug), "x-default": portalPath("es", slug) },
+  };
+  if (lookup.status !== "found") {
+    return {
+      ...(lookup.status === "missing" ? { robots: { index: false, follow: false } } : {}),
+      title: locale === "es" ? "Portal público de una institución" : "Public portal of an institution",
+      alternates,
+    };
+  }
+  const institution = lookup.institution;
+  const title = locale === "es" ? `${institution.name} — portal público` : `${institution.name} — public portal`;
+  const about = institution.description?.replace(/\s+/g, " ").trim();
+  const lead =
+    locale === "es"
+      ? `Portal público de ${institution.name} en Ciutatis: los pedidos públicos que recibió y en qué estado está cada uno.`
+      : `Public portal of ${institution.name} on Ciutatis: the public requests it has received and the status of each one.`;
+  const description = about ? `${lead} ${about.length > 160 ? `${about.slice(0, 159).trimEnd()}…` : about}` : lead;
+  return {
+    title,
+    description,
+    alternates,
+    openGraph: {
+      type: "website",
+      siteName: SITE_NAME,
+      url: `${SITE_URL}${canonical}`,
+      title,
+      description,
+      locale: OG_LOCALE[locale],
+    },
+    twitter: { card: "summary_large_image", title, description },
   };
 }
 
@@ -171,11 +222,10 @@ export function allRouteUrls(): SitemapEntry[] {
     const languages = {
       en: SITE_URL + en,
       es: SITE_URL + es,
-      "x-default": SITE_URL + (route === "home" ? "/" : en),
+      "x-default": SITE_URL + es,
     };
-    entries.push({ url: SITE_URL + (route === "home" ? "/" : en), languages });
     entries.push({ url: SITE_URL + es, languages });
-    if (route === "home") entries.push({ url: SITE_URL + en, languages });
+    entries.push({ url: SITE_URL + en, languages });
   }
   return entries;
 }

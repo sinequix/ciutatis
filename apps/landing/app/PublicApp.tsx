@@ -8,12 +8,14 @@ import {
   BarChart3,
   Building2,
   CheckCircle2,
+  Check,
   ChevronDown,
   ChevronRight,
   FileSignature,
   FileText,
   Globe2,
   Landmark,
+  LineChart,
   Lock,
   MapPin,
   Scale,
@@ -24,14 +26,17 @@ import {
   UserCircle,
 } from "lucide-react";
 import GeoRegionRouter from "./geo/GeoEntityPage";
+import { requestStatusLabel } from "../lib/institution-portal";
 import {
   NAV_GROUPS,
   NAV_TOP_LINKS,
   alternatePath,
+  geoPath,
   isNavGroupActive,
   isNavItemActive,
   navItemHref,
   resolveRoute,
+  portalPath,
   routePath,
   sectionHref,
   type Locale,
@@ -42,6 +47,7 @@ import {
 import {
   createPlaceFromOsm,
   fetchGeoByPath,
+  placeHref,
   searchExplorer,
   searchPublic,
   type ExplorerResults,
@@ -67,10 +73,15 @@ import { ConfirmEmail, NewPassword, VerifyEmailNotice } from "./account/AccountL
 import { accountCopy } from "./account/copy";
 import { Message } from "./account/fields";
 import CivicMap from "./components/CivicMap";
+import { COUNTRIES, DEFAULT_COUNTRY } from "../lib/countries";
+import { jurisdictionLabel } from "../lib/geo-labels";
+import { SITE_REPOSITORY } from "../lib/site-meta";
+import { HOME_VIEWS, homeViewHref } from "./economy/home-views";
 import { ECONOMY_SHELL } from "./economy/shell";
 
 const EconomyDashboard = dynamic(() => import("./economy/EconomyDashboard"));
 const AccountPanels = dynamic(() => import("./economy/AccountPanels"));
+const InstitutionPortal = dynamic(() => import("./portal/InstitutionPortal"));
 
 /** The site's container. The economy panel has a wider one, and the header and the footer take it there. */
 const SITE_SHELL = "mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-12";
@@ -104,16 +115,61 @@ const copy = {
       signIn: "Sign in",
       operatorSignIn: "Operator sign in",
       langSwitch: "ES",
+      langSwitchLabel: "Ver esta página en español",
       menu: "Menu",
       close: "Close",
+      country: "Country",
+      countryCurrent: (name: string) => `Country: ${name}`,
+      countryOpen: "Provinces and municipios",
+      comingSoon: "Coming soon",
     },
     home: {
       eyebrow: "Open source GovOps",
       title: "The open source GovOps platform, fully powered by AI.",
       subtitle:
-        "Ciutatis combines institution operations, AI-assisted execution, budget controls, and public accountability in one civic coordination platform.",
+        "Ciutatis combines institution operations, AI-assisted execution, budget controls, and public accountability in one civic coordination platform — and opens public data, starting with the Argentine economy.",
       ctaPrimary: "Explore GovOps",
-      ctaSecondary: "How it works",
+      ctaSecondary: "See the Argentine economy",
+    },
+    economy: {
+      eyebrow: "Argentine economy",
+      title: "The published series, with the definition beside the number.",
+      subtitle:
+        "A public panel with more than 300 series and over half a million observations from the BCRA, INDEC, the Ministry of Economy, the IMF, and the World Bank. Every number carries its formula, its source, and its date. Where there is more than one definition, they sit side by side.",
+      cta: "Open the economy panel",
+      viewsLabel: "Go straight to a view",
+      features: [
+        {
+          title: "Definitions side by side",
+          body: "Gross and net reserves, the official dollar and the parallel ones, the primary and the financial balance. The panel does not pick one: it shows how you get from one to the other.",
+        },
+        {
+          title: "Timeline and comparison",
+          body: "Choose the period on a timeline that marks each presidency, and compare up to four dates across the whole panel.",
+        },
+        {
+          title: "Debt and auctions",
+          body: "The stock of debt, the maturity profile, and the results of the Treasury's auctions since 2017.",
+        },
+        {
+          title: "Crosses and forecasts",
+          body: "Correlations, regressions, and event studies between two series, and a forecast drawn on the chart with its interval.",
+        },
+        {
+          title: "A guide that answers",
+          body: "Ask in your own words why two definitions differ or where a number comes from, or ask it to change a chart.",
+        },
+        {
+          title: "Your own panel",
+          body: "Add, remove, and arrange widgets. The draft stays in your browser, a link shares it, and an account saves it.",
+        },
+      ],
+      municipal: {
+        tag: "Municipal finances",
+        title: "The accounts of each municipio, too.",
+        body: "For the 135 municipios of the Province of Buenos Aires: population, transfers from the Province, and decentralized taxes, with a comparison between municipios. Each figure names its dataset and its license.",
+        cta: "Browse provinces and municipios",
+      },
     },
     distinction: {
       eyebrow: "Three public surfaces, one platform",
@@ -205,6 +261,21 @@ const copy = {
         title: "Institution & place search",
         body: "Query the public index of institutions and places in real time and jump straight to their public surface.",
       },
+      liveDataTag: "Public data you can read today",
+      liveData: [
+        {
+          title: "Argentine economy",
+          body: "More than 300 published series on reserves, the dollar, prices, the fiscal accounts, and debt, each with its definition, its source, and its date.",
+          cta: "Open the economy panel",
+          to: "economy" as const,
+        },
+        {
+          title: "Municipal finances",
+          body: "Population, provincial transfers, and decentralized taxes of the 135 municipios of the Province of Buenos Aires, with a comparison between them.",
+          cta: "Browse provinces and municipios",
+          to: "argentina" as const,
+        },
+      ],
       roadmap: [
         {
           title: "Public request feeds",
@@ -416,16 +487,61 @@ const copy = {
       signIn: "Ingresar",
       operatorSignIn: "Ingreso de operadores",
       langSwitch: "EN",
+      langSwitchLabel: "View this page in English",
       menu: "Menú",
       close: "Cerrar",
+      country: "País",
+      countryCurrent: (name: string) => `País: ${name}`,
+      countryOpen: "Provincias y municipios",
+      comingSoon: "Próximamente",
     },
     home: {
       eyebrow: "GovOps de código abierto",
       title: "La plataforma GovOps de código abierto, completamente impulsada por IA.",
       subtitle:
-        "Ciutatis combina operaciones institucionales, ejecución asistida por IA, control presupuestario y rendición pública de cuentas en una plataforma de coordinación cívica.",
+        "Ciutatis combina operaciones institucionales, ejecución asistida por IA, control presupuestario y rendición pública de cuentas en una plataforma de coordinación cívica, y abre datos públicos, empezando por la economía argentina.",
       ctaPrimary: "Explorar GovOps",
-      ctaSecondary: "Cómo funciona",
+      ctaSecondary: "Ver la economía argentina",
+    },
+    economy: {
+      eyebrow: "Economía argentina",
+      title: "Las series que se publican, con la definición al lado del número.",
+      subtitle:
+        "Un panel público con más de 300 series y más de medio millón de observaciones del BCRA, el INDEC, el Ministerio de Economía, el FMI y el Banco Mundial. Cada número lleva su fórmula, su fuente y su fecha. Cuando hay más de una definición, quedan una al lado de la otra.",
+      cta: "Abrir el panel de economía",
+      viewsLabel: "Entrá directo a una vista",
+      features: [
+        {
+          title: "Definiciones lado a lado",
+          body: "Reservas brutas y netas, el dólar oficial y los paralelos, el resultado primario y el financiero. El panel no elige una: muestra cómo se llega de una a otra.",
+        },
+        {
+          title: "Línea de tiempo y comparación",
+          body: "Elegí el período sobre una línea de tiempo que marca cada presidencia, y compará hasta cuatro fechas en todo el panel.",
+        },
+        {
+          title: "Deuda y licitaciones",
+          body: "El stock de deuda, el perfil de vencimientos y los resultados de las licitaciones del Tesoro desde 2017.",
+        },
+        {
+          title: "Cruces y pronósticos",
+          body: "Correlaciones, regresiones y estudios de eventos entre dos series, y un pronóstico dibujado sobre el gráfico con su intervalo.",
+        },
+        {
+          title: "Una guía que responde",
+          body: "Preguntale con tus palabras por qué dos definiciones dan distinto o de dónde sale un dato, o pedile que cambie un gráfico.",
+        },
+        {
+          title: "Tu propio panel",
+          body: "Agregá, quitá y ordená widgets. El borrador queda en tu navegador, un enlace lo comparte y una cuenta lo guarda.",
+        },
+      ],
+      municipal: {
+        tag: "Finanzas municipales",
+        title: "También las cuentas de cada municipio.",
+        body: "Para los 135 municipios de la provincia de Buenos Aires: población, transferencias de la Provincia y tributos descentralizados, con la comparación entre municipios. Cada cifra nombra su conjunto de datos y su licencia.",
+        cta: "Recorrer provincias y municipios",
+      },
     },
     distinction: {
       eyebrow: "Tres superficies públicas, una plataforma",
@@ -517,6 +633,21 @@ const copy = {
         title: "Búsqueda de instituciones y lugares",
         body: "Consultá el índice público de instituciones y lugares en tiempo real y entrá directo a su superficie pública.",
       },
+      liveDataTag: "Datos públicos que ya podés leer",
+      liveData: [
+        {
+          title: "Economía argentina",
+          body: "Más de 300 series publicadas sobre reservas, dólar, precios, cuentas fiscales y deuda, cada una con su definición, su fuente y su fecha.",
+          cta: "Abrir el panel de economía",
+          to: "economy" as const,
+        },
+        {
+          title: "Finanzas municipales",
+          body: "Población, transferencias de la Provincia y tributos descentralizados de los 135 municipios de la provincia de Buenos Aires, con la comparación entre ellos.",
+          cta: "Recorrer provincias y municipios",
+          to: "argentina" as const,
+        },
+      ],
       roadmap: [
         {
           title: "Flujos de pedidos públicos",
@@ -709,7 +840,7 @@ const copy = {
 } as const;
 
 export default function PublicApp({ initialRouteState }: { initialRouteState: RouteState }) {
-  const [{ locale, route, regionPath }, setRouteState] = useState<RouteState>(initialRouteState);
+  const [{ locale, route, regionPath, portalSlug }, setRouteState] = useState<RouteState>(initialRouteState);
 
   useEffect(() => {
     setRouteState(resolveRoute(window.location.pathname));
@@ -725,7 +856,7 @@ export default function PublicApp({ initialRouteState }: { initialRouteState: Ro
     return () => window.cancelAnimationFrame(frame);
   }, [route]);
 
-  const altPath = alternatePath(locale, route);
+  const altPath = alternatePath(locale, route, regionPath, portalSlug);
 
   return (
     <div className="min-h-screen bg-[var(--page)] text-[var(--ink)] font-sans selection:bg-[var(--accent-soft)] selection:text-slate-900">
@@ -744,7 +875,8 @@ export default function PublicApp({ initialRouteState }: { initialRouteState: Ro
         {route === "govops" ? <GovOpsPage locale={locale} /> : null}
         {route === "scrutiny" ? <ScrutinyPage locale={locale} /> : null}
         {route === "explore" ? <ExplorePage locale={locale} /> : null}
-        {route === "portal" ? <PortalPage locale={locale} /> : null}
+        {route === "portal" && !portalSlug ? <PortalPage locale={locale} /> : null}
+        {route === "portal" && portalSlug ? <InstitutionPortal locale={locale} slug={portalSlug} /> : null}
         {route === "collaborate" ? <CollaboratePage locale={locale} /> : null}
         {route === "account" ? <AccountPage locale={locale} /> : null}
         {route === "region" && regionPath ? <GeoRegionRouter locale={locale} pathPrefix={regionPath} /> : null}
@@ -819,10 +951,18 @@ function Header({ locale, route, alternatePath }: { locale: Locale; route: Publi
         </nav>
 
         <div className="flex items-center gap-3 sm:gap-4">
-          <a href={alternatePath} className="text-xs font-semibold uppercase tracking-widest text-[var(--muted-strong)] transition-colors hover:text-[var(--ink)]">
+          <CountrySelector locale={locale} />
+          <a
+            href={alternatePath}
+            hrefLang={locale === "es" ? "en" : "es"}
+            lang={locale === "es" ? "en" : "es"}
+            aria-label={t.nav.langSwitchLabel}
+            title={t.nav.langSwitchLabel}
+            className="text-xs font-semibold uppercase tracking-widest text-[var(--muted-strong)] transition-colors hover:text-[var(--ink)]"
+          >
             {t.nav.langSwitch}
           </a>
-          <a className="hidden text-sm font-medium text-[var(--muted-strong)] transition-colors hover:text-[var(--ink)] lg:block" href="https://github.com/tebayoso/ciutatis" target="_blank" rel="noreferrer">
+          <a className="hidden text-sm font-medium text-[var(--muted-strong)] transition-colors hover:text-[var(--ink)] lg:block" href={SITE_REPOSITORY} target="_blank" rel="noreferrer">
             {t.nav.github}
           </a>
           <a className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--ink)] transition-colors hover:text-[var(--accent)]" href={routePath(locale, "account")} onClick={rememberPage}>
@@ -943,6 +1083,95 @@ function NavDropdown({
   );
 }
 
+/**
+ * The country whose data the site shows. Argentina is the only one with data: it is the one chosen, and its
+ * row opens its map of provinces and municipios. The others are listed as coming and cannot be chosen.
+ */
+function CountrySelector({ locale }: { locale: Locale }) {
+  const t = copy[locale].nav;
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const current = DEFAULT_COUNTRY;
+
+  useEffect(() => {
+    if (!open) return;
+    function onPointerDown(event: MouseEvent) {
+      if (!ref.current?.contains(event.target as Node)) setOpen(false);
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setOpen(false);
+    }
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  return (
+    // On a phone the button sits mid-row, so a panel hung from it would run off
+    // the screen: there the panel hangs from the header and spans its width.
+    <div ref={ref} className="sm:relative">
+      <button
+        type="button"
+        className="inline-flex items-center gap-1.5 rounded border border-[var(--border-strong)] px-2.5 py-1.5 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls="country-menu"
+        aria-label={t.countryCurrent(current.name[locale])}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <Globe2 className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
+        <span className="hidden sm:inline">{current.name[locale]}</span>
+        <span className="uppercase tracking-widest sm:hidden">{current.code}</span>
+        <ChevronDown className={`h-3.5 w-3.5 text-[var(--muted-strong)] transition-transform ${open ? "rotate-180" : ""}`} aria-hidden="true" />
+      </button>
+      <div
+        id="country-menu"
+        role="menu"
+        aria-label={t.country}
+        aria-hidden={!open}
+        className={`absolute left-4 right-4 top-full z-50 mt-1 rounded sm:left-auto sm:right-0 sm:w-64 border border-[var(--border)] bg-white py-1.5 shadow-sm ${open ? "" : "invisible pointer-events-none"}`}
+      >
+        <p className="px-3.5 pb-1.5 pt-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--muted-strong)]">{t.country}</p>
+        {COUNTRIES.map((country) =>
+          country.available ? (
+            <a
+              key={country.code}
+              role="menuitemradio"
+              aria-checked={country.code === current.code}
+              href={geoPath(locale, `/${country.code}`)}
+              tabIndex={open ? 0 : -1}
+              className="flex items-center justify-between gap-3 px-3.5 py-2 text-sm font-semibold text-[var(--ink)] transition-colors hover:bg-[var(--panel-strong)]"
+              onClick={() => setOpen(false)}
+            >
+              <span className="flex items-center gap-2">
+                <Check className={`h-3.5 w-3.5 text-[var(--accent)] ${country.code === current.code ? "" : "invisible"}`} aria-hidden="true" />
+                {country.name[locale]}
+              </span>
+              <span className="text-[11px] font-medium text-[var(--muted-strong)]">{t.countryOpen}</span>
+            </a>
+          ) : (
+            <div
+              key={country.code}
+              role="menuitemradio"
+              aria-checked={false}
+              aria-disabled="true"
+              className="flex cursor-not-allowed items-center justify-between gap-3 px-3.5 py-2 text-sm text-[var(--muted-strong)]"
+            >
+              <span className="pl-[1.375rem]">{country.name[locale]}</span>
+              <span className="rounded-full border border-[var(--border-strong)] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--muted-strong)]">
+                {t.comingSoon}
+              </span>
+            </div>
+          ),
+        )}
+      </div>
+    </div>
+  );
+}
+
 function SiteFooter({ locale, route }: { locale: Locale; route: PublicRoute }) {
   const t = copy[locale];
   const core: Array<Exclude<PublicRoute, "region" | "home" | "account">> = [
@@ -969,7 +1198,7 @@ function SiteFooter({ locale, route }: { locale: Locale; route: PublicRoute }) {
           <a href={sectionHref(locale, { route: "govops", hash: "how-it-works" })} className="transition-colors hover:text-[var(--ink)]">
             {t.nav["how-it-works"]}
           </a>
-          <a href="https://github.com/tebayoso/ciutatis" target="_blank" rel="noreferrer" className="transition-colors hover:text-[var(--ink)]">
+          <a href={SITE_REPOSITORY} target="_blank" rel="noreferrer" className="transition-colors hover:text-[var(--ink)]">
             {t.nav.github}
           </a>
           <a href={routePath(locale, "account")} onClick={rememberPage} className="transition-colors hover:text-[var(--ink)]">
@@ -995,13 +1224,73 @@ function HomePage({ locale }: { locale: Locale }) {
         subtitle={t.home.subtitle}
         icon={<Scale className="h-3.5 w-3.5 text-[var(--accent)]" />}
         primary={{ href: routePath(locale, "govops"), label: t.home.ctaPrimary }}
-        secondary={{ href: sectionHref(locale, { route: "govops", hash: "how-it-works" }), label: t.home.ctaSecondary }}
+        secondary={{ href: routePath(locale, "economy"), label: t.home.ctaSecondary }}
       />
+      <Divider />
+      <EconomyHighlight locale={locale} />
       <Divider />
       <PublicSurfaces locale={locale} />
       <Divider />
       <GovOpsPage locale={locale} compact />
     </>
+  );
+}
+
+/** What the economy panel is, on the home page: what it holds, its views as links, and the municipal finances beside it. */
+function EconomyHighlight({ locale }: { locale: Locale }) {
+  const t = copy[locale].economy;
+  return (
+    <section id="economy" className="scroll-mt-24 space-y-10" aria-labelledby="economy-title">
+      <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
+        <SectionIntro eyebrow={t.eyebrow} title={t.title} subtitle={t.subtitle} titleId="economy-title" />
+        <a className="hero-button-solid w-fit shrink-0" href={routePath(locale, "economy")}>
+          {t.cta}
+          <ArrowRight className="h-4 w-4" />
+        </a>
+      </div>
+
+      <nav aria-label={t.viewsLabel} className="space-y-3">
+        <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-[var(--muted-strong)]">
+          <LineChart className="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />
+          {t.viewsLabel}
+        </p>
+        <ul className="flex flex-wrap gap-2">
+          {HOME_VIEWS.map((view) => (
+            <li key={view.id}>
+              <a
+                href={homeViewHref(locale, view)}
+                className="inline-flex rounded-full border border-[var(--border-strong)] bg-white/70 px-3.5 py-1.5 text-sm text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)]/40"
+              >
+                {view.label[locale]}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </nav>
+
+      <div className="grid gap-x-10 gap-y-8 border-t border-[var(--border)] pt-10 sm:grid-cols-2 lg:grid-cols-3">
+        {t.features.map((feature) => (
+          <article key={feature.title} className="principle-card">
+            <h3 className="text-base font-medium text-[var(--ink)] font-serif">{feature.title}</h3>
+            <p className="mt-3 text-sm leading-relaxed text-[var(--muted-strong)]">{feature.body}</p>
+          </article>
+        ))}
+      </div>
+
+      <article className="service-card gap-6 lg:flex-row lg:items-center lg:justify-between">
+        <div className="max-w-3xl">
+          <p className="mb-3 inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-[var(--accent)]">
+            <Building2 className="h-4 w-4" aria-hidden="true" /> {t.municipal.tag}
+          </p>
+          <h3 className="text-2xl font-medium text-[var(--ink)] font-serif">{t.municipal.title}</h3>
+          <p className="mt-3 text-sm leading-relaxed text-[var(--muted-strong)]">{t.municipal.body}</p>
+        </div>
+        <a className="hero-button w-fit shrink-0" href={routePath(locale, "argentina")}>
+          {t.municipal.cta}
+          <ArrowRight className="h-4 w-4" />
+        </a>
+      </article>
+    </section>
   );
 }
 
@@ -1099,6 +1388,21 @@ function ScrutinyPage({ locale }: { locale: Locale }) {
         </div>
         <InstitutionSearch locale={locale} />
         <p className="mx-auto mt-4 max-w-2xl text-center text-sm text-[var(--muted-strong)]">{t.live.body}</p>
+      </div>
+      <div>
+        <p className="mb-6 text-center text-xs font-semibold uppercase tracking-[0.18em] text-[var(--success)]">{t.liveDataTag}</p>
+        <div className="grid gap-8 lg:grid-cols-2">
+          {t.liveData.map((card) => (
+            <article key={card.title} className="service-card">
+              <h3 className="text-xl font-medium text-[var(--ink)] font-serif">{card.title}</h3>
+              <p className="mt-4 flex-1 text-sm leading-relaxed text-[var(--muted-strong)]">{card.body}</p>
+              <a className="hero-button mt-6 w-fit" href={routePath(locale, card.to)}>
+                {card.cta}
+                <ArrowRight className="h-4 w-4" />
+              </a>
+            </article>
+          ))}
+        </div>
       </div>
       <div>
         <p className="mb-6 text-center text-xs font-semibold uppercase tracking-[0.18em] text-[var(--accent)]">{t.roadmapTag}</p>
@@ -1281,8 +1585,8 @@ function ExplorePage({ locale }: { locale: Locale }) {
       void selectPlaceResult(results.places[nextIndex]);
     } else if (event.key === "Enter") {
       const selected = results.places.find((r) => regionResultMarkerId(r) === selectedId);
-      if (selected?.kind === "place") window.location.href = selected.place.url;
-      else if (selected?.kind === "geo") window.location.href = selected.entity.pathPrefix;
+      if (selected?.kind === "place") window.location.href = placeHref(locale, selected.place);
+      else if (selected?.kind === "geo") window.location.href = geoPath(locale, selected.entity.pathPrefix);
     }
   }
 
@@ -1293,7 +1597,7 @@ function ExplorePage({ locale }: { locale: Locale }) {
     const outcome = await createPlaceFromOsm(result);
     setCreatingKey(null);
     if (outcome.ok) {
-      window.location.href = outcome.place.url;
+      window.location.href = placeHref(locale, outcome.place);
       return;
     }
     setClaimError(outcome.error);
@@ -1346,7 +1650,7 @@ function ExplorePage({ locale }: { locale: Locale }) {
               </span>
             </nav>
           ) : null}
-          <CivicMap className="h-[45vh] min-h-[340px] lg:h-[640px]" markers={markers} boundary={boundary} selectedId={selectedId} onSelect={selectByMarkerId} />
+          <CivicMap locale={locale} className="h-[45vh] min-h-[340px] lg:h-[640px]" markers={markers} boundary={boundary} selectedId={selectedId} onSelect={selectByMarkerId} />
           <p className="mt-3 text-center text-xs text-[var(--muted-strong)]">{t.mapHint}</p>
         </div>
 
@@ -1380,12 +1684,12 @@ function ExplorePage({ locale }: { locale: Locale }) {
                         : result.result.display_name;
                   const badge =
                     result.kind === "geo" && !result.entity.claimed
-                      ? result.entity.jurisdictionType
+                      ? jurisdictionLabel(locale, result.entity.jurisdictionType)
                       : inCiutatis
                         ? t.inCiutatis
                         : t.notInCiutatis;
                   const openHref =
-                    result.kind === "place" ? result.place.url : result.kind === "geo" ? result.entity.pathPrefix : null;
+                    result.kind === "place" ? placeHref(locale, result.place) : result.kind === "geo" ? geoPath(locale, result.entity.pathPrefix) : null;
                   const creating = result.kind === "nominatim" && creatingKey === `${result.result.osm_type}-${result.result.osm_id}`;
                   return (
                     <div
@@ -1441,7 +1745,7 @@ function ExplorePage({ locale }: { locale: Locale }) {
                 {results.institutions.map((institution) => (
                   <a
                     key={institution.id}
-                    href={`/portal/${institution.slug}`}
+                    href={portalPath(locale, institution.slug)}
                     className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-3 transition hover:-translate-y-0.5 hover:shadow-sm"
                   >
                     <span className="flex items-center gap-2">
@@ -1953,7 +2257,7 @@ function AccountPage({ locale }: { locale: Locale }) {
         ) : null}
         {user.emailVerified === false ? (
           <VerifyEmailNotice
-            key={user.id}
+            key={`verify-${user.id}`}
             locale={locale}
             emailAvailable={config.emailAvailable}
             signUpOutcome={signUpEmail}
@@ -2070,7 +2374,7 @@ function AccountDashboard({ locale, user, onSignedOut, onOtherPerson }: { locale
                 </span>
                 <span className="flex shrink-0 items-center gap-2">
                   <span className="hidden text-xs text-[var(--muted)] sm:inline">{formatDate(req.createdAt, locale)}</span>
-                  <span className="rounded-full border border-[var(--border-strong)] px-3 py-0.5 text-xs text-[var(--muted-strong)]">{req.status}</span>
+                  <span className="rounded-full border border-[var(--border-strong)] px-3 py-0.5 text-xs text-[var(--muted-strong)]">{requestStatusLabel(locale, req.status)}</span>
                 </span>
               </li>
             ))}
@@ -2167,7 +2471,7 @@ function InstitutionSearch({ locale }: { locale: Locale }) {
       {status ? <p className="mt-4 text-sm text-[var(--muted-strong)]">{status}</p> : null}
       <div className="mt-6 grid grid-cols-1 gap-4">
         {results.map((result) => (
-          <a key={`${result.kind}:${result.id}`} href={result.kind === "institution" ? `/portal/${result.slug}` : result.url} className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5 transition hover:-translate-y-0.5 hover:shadow-md">
+          <a key={`${result.kind}:${result.id}`} href={result.kind === "institution" ? portalPath(locale, result.slug) : placeHref(locale, result)} className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5 transition hover:-translate-y-0.5 hover:shadow-md">
             <div className="flex items-start justify-between gap-4">
               <div className="min-w-0">
                 <p className="flex flex-wrap items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-[var(--muted)]">

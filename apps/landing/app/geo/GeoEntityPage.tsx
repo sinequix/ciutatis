@@ -9,7 +9,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, ArrowRight, ChevronRight, Globe2, MapPin } from "lucide-react";
 
-import { routePath, type Locale } from "../../lib/routes";
+import { geoPath, routePath, type Locale } from "../../lib/routes";
+import { jurisdictionLabel } from "../../lib/geo-labels";
 import { fetchGeoByPath, type GeoEntityDetail } from "../../lib/public-search";
 import { lookupOsmBoundary } from "../../lib/geo";
 import CivicMap from "../components/CivicMap";
@@ -64,7 +65,7 @@ export default function GeoRegionRouter({ locale, pathPrefix }: { locale: Locale
       // entities live at their tenant path) — redirect instead of rendering
       // a duplicate.
       if (d && d.pathPrefix !== pathPrefix) {
-        window.location.replace(d.pathPrefix);
+        window.location.replace(geoPath(locale, d.pathPrefix));
         return;
       }
       if (d && !d.claimed) {
@@ -86,7 +87,7 @@ export default function GeoRegionRouter({ locale, pathPrefix }: { locale: Locale
     return () => {
       cancelled = true;
     };
-  }, [pathPrefix, reloadKey]);
+  }, [pathPrefix, reloadKey, locale]);
 
   if (state === "loading") {
     return (
@@ -169,14 +170,14 @@ function GeoEntityPage({ locale, detail }: { locale: Locale; detail: GeoEntityDe
     <div className="space-y-16">
       {/* Breadcrumb: every parent links to its canonical entity page. */}
       <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-2 text-sm">
-        <a href={locale === "es" ? "/es" : "/en"} className="flex items-center gap-1 text-[var(--muted-strong)] transition-colors hover:text-[var(--ink)]">
+        <a href={routePath(locale, "home")} className="flex items-center gap-1 text-[var(--muted-strong)] transition-colors hover:text-[var(--ink)]">
           <ArrowLeft className="h-3.5 w-3.5" />
           {t.home}
         </a>
         {detail.parents.map((parent) => (
           <div key={parent.id} className="flex items-center gap-2">
             <ChevronRight className="h-3.5 w-3.5 text-[var(--muted)]" />
-            <a href={parent.pathPrefix} className="text-[var(--muted-strong)] transition-colors hover:text-[var(--ink)] hover:underline">
+            <a href={geoPath(locale, parent.pathPrefix)} className="text-[var(--muted-strong)] transition-colors hover:text-[var(--ink)] hover:underline">
               {parent.name}
             </a>
           </div>
@@ -192,7 +193,7 @@ function GeoEntityPage({ locale, detail }: { locale: Locale; detail: GeoEntityDe
           <div>
             <div className="inline-flex items-center gap-2 rounded-full border border-[var(--border-strong)] bg-white/50 px-4 py-1.5 text-xs font-semibold uppercase tracking-[0.2em] text-[var(--muted-strong)] backdrop-blur-md">
               <MapPin className="h-3.5 w-3.5 text-[var(--accent)]" />
-              {detail.jurisdictionType}
+              {jurisdictionLabel(locale, detail.jurisdictionType)}
             </div>
             <h1 className="mt-6 text-4xl font-normal leading-tight text-[var(--ink)] sm:text-5xl md:text-6xl font-serif">
               {detail.name}
@@ -224,7 +225,7 @@ function GeoEntityPage({ locale, detail }: { locale: Locale; detail: GeoEntityDe
           )}
         </div>
 
-        <CivicMap className="h-[400px]" center={center} zoom={detail.level === "pais" ? 4 : detail.level === "provincia" ? 6 : 10} markers={markers} boundary={boundary} />
+        <CivicMap locale={locale} className="h-[400px]" center={center} zoom={detail.level === "pais" ? 4 : detail.level === "provincia" ? 6 : 10} markers={markers} boundary={boundary} />
       </section>
 
       {detail.level === "municipio" ? <MunicipalFinanceSection locale={locale} geoId={detail.id} /> : null}

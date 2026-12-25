@@ -15,11 +15,17 @@ export type PublicRoute =
   | "account"
   | "region";
 
-export type RouteState = { locale: Locale; route: PublicRoute; regionPath?: string };
+/** `regionPath` is the map page of a "region" route; `portalSlug` is the institution whose portal a "portal" route shows. */
+export type RouteState = { locale: Locale; route: PublicRoute; regionPath?: string; portalSlug?: string };
+
+/** The language of an address that names none: the root, the map pages and whatever the site does not know. */
+export const DEFAULT_LOCALE: Locale = "es";
 
 type RouteDef = {
   // Canonical localized paths. English canonical paths omit the /en prefix
-  // (with /en/* kept as aliases), Spanish paths carry /es.
+  // (with /en/* kept as aliases), Spanish paths carry /es. The two exceptions
+  // are the pages whose address names no language: the home page ("/") and the
+  // map of Argentina ("/ar"). They are Spanish, and their English page is under /en.
   en: string;
   es: string;
   // Marketing/content page: in the sitemap and indexable. App/utility pages
@@ -28,14 +34,14 @@ type RouteDef = {
 };
 
 const ROUTES: Record<Exclude<PublicRoute, "region">, RouteDef> = {
-  home: { en: "/en", es: "/es", indexable: true },
+  home: { en: "/en", es: "/", indexable: true },
   govops: { en: "/govops", es: "/es/govops", indexable: true },
   scrutiny: { en: "/scrutiny", es: "/es/escrutinio", indexable: true },
   explore: { en: "/explore", es: "/es/explorar", indexable: true },
   portal: { en: "/portal", es: "/es/portal", indexable: true },
   collaborate: { en: "/collaborate", es: "/es/colaborar", indexable: true },
-  // Country hub for the Argentine geo index; one canonical URL for both locales.
-  argentina: { en: "/ar", es: "/ar", indexable: true },
+  // Country hub for the Argentine geo index. Like every map page, it is Spanish at its own address and English under /en.
+  argentina: { en: "/en/ar", es: "/ar", indexable: true },
   economy: { en: "/economy", es: "/es/economia", indexable: true },
   account: { en: "/account", es: "/es/cuenta", indexable: false },
 };
@@ -93,7 +99,7 @@ export type NavGroup = {
   items: NavItem[];
 };
 
-/** Concise topbar: two dropdowns + Argentina. Order is intentional. */
+/** Concise topbar: two dropdowns + the economy panel. The country is the selector beside them. Order is intentional. */
 export const NAV_GROUPS: NavGroup[] = [
   {
     id: "product",
@@ -113,13 +119,13 @@ export const NAV_GROUPS: NavGroup[] = [
       { kind: "link", route: "explore", labelKey: "explore" },
       { kind: "link", route: "portal", labelKey: "portal" },
       { kind: "link", route: "collaborate", labelKey: "collaborate" },
-      { kind: "link", route: "economy", labelKey: "economy" },
+      { kind: "link", route: "argentina", labelKey: "argentina" },
       { kind: "section", section: { route: "home", hash: "for-citizens" }, labelKey: "for-citizens" },
     ],
   },
 ];
 
-export const NAV_TOP_LINKS: Array<Exclude<PublicRoute, "region" | "home" | "account">> = ["argentina"];
+export const NAV_TOP_LINKS: Array<Exclude<PublicRoute, "region" | "home" | "account">> = ["economy"];
 
 /**
  * Former marketing URLs permanently redirected into core pages.
@@ -156,26 +162,41 @@ export const LEGACY_REDIRECTS: Array<{
   },
   {
     sources: ["/for-citizens", "/en/for-citizens"],
-    destination: "/",
+    destination: "/en",
   },
   {
     sources: ["/es/para-ciudadanos"],
-    destination: "/es",
+    destination: "/",
   },
   {
-    sources: ["/economia", "/en/economia"],
+    // A Spanish word with no prefix: the Spanish page.
+    sources: ["/economia"],
+    destination: "/es/economia",
+  },
+  {
+    sources: ["/en/economia"],
     destination: "/economy",
   },
 ];
 
-// Every localized path plus /en/* aliases — used by page.tsx to prerender all
+/** The other address of the Spanish home page, from when "/" was the English one. It is not a redirect: links to it keep working. */
+const SPANISH_HOME_ALIAS = "/es";
+
+/** The /en/* alias of an English path that has no prefix (e.g. /en/govops for /govops). */
+function englishAlias(route: Exclude<PublicRoute, "region">): string | null {
+  const path = ROUTES[route].en;
+  return path === "/en" || path.startsWith("/en/") ? null : `/en${path}`;
+}
+
+// Every localized path plus its aliases — used by page.tsx to prerender all
 // content pages without hand-listing slugs.
 export function allLocalizedPaths(): string[] {
-  const paths = new Set<string>(["/"]);
+  const paths = new Set<string>([SPANISH_HOME_ALIAS]);
   for (const route of CONTENT_ROUTES) {
     paths.add(ROUTES[route].en);
     paths.add(ROUTES[route].es);
-    if (route !== "home") paths.add(`/en${ROUTES[route].en}`);
+    const alias = englishAlias(route);
+    if (alias) paths.add(alias);
   }
   return [...paths];
 }
@@ -189,6 +210,31 @@ export function isRegionPath(pathname: string): boolean {
   return /^\/[a-z]{2}\/[a-z-]+\/[a-z0-9-]+$/.test(pathname);
 }
 
+/** A map page (the country hub, a province, a municipio) in a language: its own address in Spanish, under /en in English. */
+export function geoPath(locale: Locale, path: string): string {
+  return locale === "en" ? `/en${path}` : path;
+}
+
+const PORTAL_PREFIXES: Array<[string, Locale]> = [
+  ["/es/portal/", "es"],
+  ["/portal/", "en"],
+  ["/en/portal/", "en"],
+];
+
+// Words that follow /portal/ and are not an institution. The API builds a slug from the issue prefix and the
+// name ("ciu-ciutatis"), so a real one does not collide with them.
+const PORTAL_RESERVED = new Set(["requests", "solicitudes", "pedidos"]);
+
+/** The slug of an institution as the API writes it: lowercase letters, digits and hyphens, in one segment. */
+export function isPortalSlug(value: string): boolean {
+  return /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value) && value.length <= 120 && !PORTAL_RESERVED.has(value);
+}
+
+/** The portal of an institution in a language. */
+export function portalPath(locale: Locale, slug: string): string {
+  return `${ROUTES.portal[locale]}/${slug}`;
+}
+
 // Build an exact path -> {locale, route} lookup from the table.
 const EXACT_LOOKUP: Record<string, { locale: Locale; route: Exclude<PublicRoute, "region"> }> = (() => {
   const map: Record<string, { locale: Locale; route: Exclude<PublicRoute, "region"> }> = {};
@@ -196,36 +242,54 @@ const EXACT_LOOKUP: Record<string, { locale: Locale; route: Exclude<PublicRoute,
     map[ROUTES[route].en] = { locale: "en", route };
     map[ROUTES[route].es] = { locale: "es", route };
     // /en/* alias for English canonical paths (e.g. /en/govops -> govops).
-    if (route !== "home") map[`/en${ROUTES[route].en}`] = { locale: "en", route };
+    const alias = englishAlias(route);
+    if (alias) map[alias] = { locale: "en", route };
   }
-  map["/"] = { locale: "en", route: "home" };
+  map[SPANISH_HOME_ALIAS] = { locale: "es", route: "home" };
   return map;
 })();
 
 export function resolveRoute(pathname: string): RouteState {
   const path = normalize(pathname);
 
-  if (isRegionPath(path)) {
-    return { locale: path.startsWith("/es") ? "es" : "en", route: "region", regionPath: path };
-  }
-
   const exact = EXACT_LOOKUP[path];
   if (exact) return { locale: exact.locale, route: exact.route };
 
-  // Portal sub-paths (e.g. /portal/requests/:publicId, /es/portal/...) keep the portal route.
-  if (path.startsWith("/es/portal")) return { locale: "es", route: "portal" };
-  if (path.startsWith("/portal") || path.startsWith("/en/portal")) return { locale: "en", route: "portal" };
+  // Portal sub-paths keep the portal route. They are read before the map pages: "/es/portal/<slug>" has the
+  // shape of one. One segment is the portal of an institution; anything deeper (/portal/requests/:publicId)
+  // is the portal page itself.
+  for (const [prefix, locale] of PORTAL_PREFIXES) {
+    if (!path.startsWith(prefix)) continue;
+    const rest = path.slice(prefix.length);
+    return isPortalSlug(rest) ? { locale, route: "portal", portalSlug: rest } : { locale, route: "portal" };
+  }
 
-  return { locale: path.startsWith("/es") ? "es" : "en", route: "home" };
+  // A map page names no language: it is Spanish, and English under /en.
+  const english = path.startsWith("/en/");
+  const region = english ? path.slice("/en".length) : path;
+  if (isRegionPath(region)) return { locale: english ? "en" : DEFAULT_LOCALE, route: "region", regionPath: region };
+
+  return { locale: english ? "en" : DEFAULT_LOCALE, route: "home" };
+}
+
+/**
+ * The inline script of the root layout. The server sends `<html lang="es">` for every page of that layout, because
+ * the layout does not know the path; this corrects it to "en" where resolveRoute() reads an English page. It also
+ * covers the admin, which is in the same layout and is written in English. `routes.test.ts` runs it against both.
+ */
+export function langScript(): string {
+  const exact = allLocalizedPaths().filter((path) => resolveRoute(path).locale === "en" && !path.startsWith("/en/") && path !== "/en");
+  const prefixes = ["/en", "/portal", "/admin"];
+  return `(function(){var p=location.pathname.replace(/\\/+$/,"")||"/",e=${JSON.stringify(exact)},x=${JSON.stringify(prefixes)},n=e.indexOf(p)>=0;for(var i=0;i<x.length;i++)if(p===x[i]||p.indexOf(x[i]+"/")===0)n=true;if(n)document.documentElement.lang="en"})()`;
 }
 
 // The alternate-locale path for a given route (used for hreflang + the language switch).
-export function alternatePath(locale: Locale, route: PublicRoute): string {
+export function alternatePath(locale: Locale, route: PublicRoute, regionPath?: string, portalSlug?: string): string {
   const other: Locale = locale === "en" ? "es" : "en";
-  if (route === "region") return "/"; // region pages localize via their own path
+  if (route === "region") return regionPath ? geoPath(other, regionPath) : routePath(other, "home");
+  if (route === "portal" && portalSlug) return portalPath(other, portalSlug);
   return routePath(other, route);
 }
-
 export function navItemHref(locale: Locale, item: NavItem): string {
   if (item.kind === "link") return routePath(locale, item.route);
   return sectionHref(locale, item.section);

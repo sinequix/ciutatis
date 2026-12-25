@@ -27,6 +27,8 @@ export const LIMITS = {
   verifyByConnection: { name: "verify-ip", max: 10, windowSeconds: 60 * 60 },
   verifyByAccount: { name: "verify-account", max: 3, windowSeconds: 60 * 60 },
   confirmByConnection: { name: "confirm-ip", max: 30, windowSeconds: 60 * 60 },
+  /** A public request needs no account, opens an issue and wakes an agent. */
+  publicRequestByConnection: { name: "public-request-ip", max: 5, windowSeconds: 60 * 60 },
 } as const satisfies Record<string, Limit>;
 
 /** An IPv6 customer has a whole /64, so the counter covers it. */

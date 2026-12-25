@@ -4,6 +4,7 @@ import {
   publicRequestCreateSchema,
 } from "@ciutatis/civic-shared";
 import type { AppEnv } from "../lib/types.js";
+import { LIMITS, connectionOf, overLimit } from "../auth/rate-limit.js";
 import { getActorInfo } from "../lib/authz.js";
 import { logActivity } from "../lib/activity.js";
 import { enqueueHostedHeartbeatRun } from "../lib/hosted-heartbeats.js";
@@ -148,6 +149,10 @@ export function publicPortalRoutes() {
       return c.json({ error: parsed.error.issues[0]?.message ?? "Invalid request" }, 400);
     }
 
+    // Counted once the request is well formed: a typo does not use up an attempt.
+    const limited = await overLimit(c, [[LIMITS.publicRequestByConnection, connectionOf(c)]]);
+    if (limited) return limited;
+
     const actor = c.get("actor");
     const ownerUserId =
       parsed.data.submissionMode === "account" && actor.type === "board"
@@ -198,7 +203,8 @@ export function publicPortalRoutes() {
 
     if (created.assigneeAgentId) {
       const actorInfo = actor.type !== "none" ? getActorInfo(c) : null;
-      void enqueueHostedHeartbeatRun({
+      // Handed to the worker to finish: work left running on its own is dropped once the answer is sent.
+      const wake = enqueueHostedHeartbeatRun({
         db: c.get("db"),
         env: c.env,
         executionCtx: c.executionCtx,
@@ -218,6 +224,7 @@ export function publicPortalRoutes() {
           source: "public_portal",
         },
       }).catch(() => undefined);
+      c.executionCtx.waitUntil(wake);
     }
 
     return c.json(created.result, 201);
@@ -270,7 +277,7 @@ export function publicPortalRoutes() {
 
     if (created.assigneeAgentId) {
       const actorInfo = actor.type !== "none" ? getActorInfo(c) : null;
-      void enqueueHostedHeartbeatRun({
+      const wake = enqueueHostedHeartbeatRun({
         db: c.get("db"),
         env: c.env,
         executionCtx: c.executionCtx,
@@ -292,6 +299,7 @@ export function publicPortalRoutes() {
           source: "public_portal",
         },
       }).catch(() => undefined);
+      c.executionCtx.waitUntil(wake);
     }
 
     return c.json({ ok: true }, 201);

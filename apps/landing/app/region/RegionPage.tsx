@@ -21,10 +21,12 @@ import {
   Tag,
 } from "lucide-react";
 
-import { routePath, type Locale } from "../../lib/routes";
+import { geoPath, routePath, type Locale } from "../../lib/routes";
+import { jurisdictionLabel } from "../../lib/geo-labels";
 import {
   createPlaceFromOsm,
   fetchNominatimEnrichment,
+  placeHref,
   searchRegionPlaces,
   type GeoEntityDetail,
   type NominatimResult,
@@ -69,6 +71,12 @@ const copy = {
     data: "Civic Data",
     map: "Boundary Map",
     about: "About",
+    home: "Home",
+    population: "Population",
+    area: "Area",
+    citySlug: "City slug",
+    path: "Path",
+    creating: "Creating...",
   },
   es: {
     back: "Volver",
@@ -102,6 +110,12 @@ const copy = {
     data: "Datos Cívicos",
     map: "Mapa de Límites",
     about: "Acerca de",
+    home: "Inicio",
+    population: "Población",
+    area: "Superficie",
+    citySlug: "Identificador de la ciudad",
+    path: "Dirección",
+    creating: "Creando...",
   },
 };
 
@@ -173,7 +187,7 @@ export default function RegionPage({
     const outcome = await createPlaceFromOsm(nominatimResult);
     setCreatingPlace(null);
     if (outcome.ok) {
-      window.location.href = outcome.place.url;
+      window.location.href = placeHref(locale, outcome.place);
     } else {
       alert(outcome.error);
     }
@@ -225,6 +239,16 @@ export default function RegionPage({
   const pageSubtitle = place
     ? [place.municipalityName, place.parentSubdivisionName, place.countryName ?? place.countryCode.toUpperCase()].filter(Boolean).join(" · ")
     : nominatimData?.display_name ?? pathPrefix;
+  // Where the place is: its own coordinates when it has them. The search by name is only a guess, and for a
+  // name that is also used elsewhere it finds another place.
+  const coordinates =
+    place?.latitude != null && place.longitude != null
+      ? { lat: place.latitude, lon: place.longitude }
+      : nominatimData
+        ? { lat: Number(nominatimData.lat), lon: Number(nominatimData.lon) }
+        : null;
+  // The place's own site, when it has one that is not this page.
+  const placeSite = place && placeHref(locale, place) !== geoPath(locale, pathPrefix) ? placeHref(locale, place) : null;
 
   return (
     <div className="space-y-16">
@@ -272,21 +296,21 @@ export default function RegionPage({
             <FactCard
               icon={<MapPin className="h-4 w-4" />}
               label={t.coordinates}
-              value={nominatimData ? `${Number(nominatimData.lat).toFixed(4)}, ${Number(nominatimData.lon).toFixed(4)}` : "—"}
+              value={coordinates ? `${coordinates.lat.toFixed(4)}, ${coordinates.lon.toFixed(4)}` : "—"}
             />
           </div>
 
           {/* Actions */}
           <div className="flex flex-wrap gap-3">
-            {place && (
-              <a href={place.url} className="hero-button-solid">
+            {placeSite && (
+              <a href={placeSite} className="hero-button-solid">
                 {t.openPortal}
                 <ArrowRight className="h-4 w-4" />
               </a>
             )}
-            {nominatimData && (
+            {coordinates && (
               <a
-                href={`https://www.openstreetmap.org/?mlat=${nominatimData.lat}&mlon=${nominatimData.lon}#map=14/${nominatimData.lat}/${nominatimData.lon}`}
+                href={`https://www.openstreetmap.org/?mlat=${coordinates.lat}&mlon=${coordinates.lon}#map=14/${coordinates.lat}/${coordinates.lon}`}
                 target="_blank"
                 rel="noreferrer"
                 className="ghost-button"
@@ -328,10 +352,10 @@ export default function RegionPage({
           </div>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {nominatimData.extratags.population && (
-              <InfoCard label="Population" value={new Intl.NumberFormat(locale === "es" ? "es-AR" : "en-US").format(Number(nominatimData.extratags.population))} />
+              <InfoCard label={t.population} value={new Intl.NumberFormat(locale === "es" ? "es-AR" : "en-US").format(Number(nominatimData.extratags.population))} />
             )}
             {nominatimData.extratags.area && (
-              <InfoCard label="Area" value={`${nominatimData.extratags.area} km²`} />
+              <InfoCard label={t.area} value={`${nominatimData.extratags.area} km²`} />
             )}
             {nominatimData.extratags.wikidata && (
               <InfoCard
@@ -422,8 +446,8 @@ export default function RegionPage({
             <DetailRow label={t.country} value={place.countryName ?? place.countryCode.toUpperCase()} />
             <DetailRow label={t.province} value={place.parentSubdivisionName ?? "—"} />
             <DetailRow label={t.postalCode} value={place.postalCode ?? "—"} />
-            <DetailRow label="City Slug" value={place.citySlug} />
-            <DetailRow label="Path" value={place.pathPrefix} />
+            <DetailRow label={t.citySlug} value={place.citySlug} />
+            <DetailRow label={t.path} value={place.pathPrefix} />
           </div>
         </section>
       )}
@@ -453,7 +477,7 @@ function Breadcrumb({
   const crumbs: { label: string; href?: string }[] = [];
   if (geoParents && geoParents.length > 0) {
     // Canonical entity pages from the geo index (country → province → ...).
-    for (const parent of geoParents) crumbs.push({ label: parent.name, href: parent.pathPrefix });
+    for (const parent of geoParents) crumbs.push({ label: parent.name, href: geoPath(locale, parent.pathPrefix) });
   } else {
     // Fallback for paths outside the geo index: parents open the explorer.
     const country = place?.countryName ?? nominatim?.address?.country ?? pathPrefix.split("/").filter(Boolean)[0]?.toUpperCase();
@@ -465,9 +489,9 @@ function Breadcrumb({
 
   return (
     <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-2 text-sm">
-      <a href={locale === "es" ? "/es" : "/en"} className="flex items-center gap-1 text-[var(--muted-strong)] transition-colors hover:text-[var(--ink)]">
+      <a href={routePath(locale, "home")} className="flex items-center gap-1 text-[var(--muted-strong)] transition-colors hover:text-[var(--ink)]">
         <ArrowLeft className="h-3.5 w-3.5" />
-        {locale === "es" ? "Inicio" : "Home"}
+        {copy[locale].home}
       </a>
       {crumbs.map((item, index) => (
         <div key={index} className="flex items-center gap-2">
@@ -559,7 +583,7 @@ function MapPanel({
     );
   }
 
-  return <CivicMap className="h-[400px]" center={center} zoom={11} markers={markers} boundary={boundary} />;
+  return <CivicMap locale={locale} className="h-[400px]" center={center} zoom={11} markers={markers} boundary={boundary} />;
 }
 
 function FactCard({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) {
@@ -679,7 +703,7 @@ function SearchResultCard({
   if (result.kind === "place") {
     return (
       <a
-        href={result.place.url}
+        href={placeHref(locale, result.place)}
         className="flex items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--panel)] p-4 transition hover:-translate-y-0.5 hover:shadow-sm"
       >
         <div className="flex items-center gap-3">
@@ -707,7 +731,7 @@ function SearchResultCard({
     const entity = result.entity;
     return (
       <a
-        href={entity.pathPrefix}
+        href={geoPath(locale, entity.pathPrefix)}
         className="flex items-center justify-between rounded-xl border border-[var(--border)] bg-white/80 p-4 transition hover:-translate-y-0.5 hover:border-[var(--accent)] hover:shadow-sm"
       >
         <div className="flex items-center gap-3">
@@ -721,7 +745,7 @@ function SearchResultCard({
                 <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-xs font-semibold text-[var(--accent)]">{t.inCiutatis}</span>
               ) : (
                 <span className="rounded-full border border-[var(--border-strong)] bg-white px-2 py-0.5 text-xs font-semibold text-[var(--muted-strong)]">
-                  {entity.jurisdictionType}
+                  {jurisdictionLabel(locale, entity.jurisdictionType)}
                 </span>
               )}
             </div>
@@ -764,7 +788,7 @@ function SearchResultCard({
             {isCreating ? (
               <>
                 <div className="h-3 w-3 animate-spin rounded-full border-2 border-white border-t-transparent" />
-                Creating...
+                {t.creating}
               </>
             ) : (
               <>
