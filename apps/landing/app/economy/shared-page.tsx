@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { sharePath, type Locale } from "../../lib/routes";
 import { readSharedOnServer } from "../../lib/shared-server";
-import { SITE_NAME, SITE_URL } from "../../lib/site-meta";
+import { OG_LOCALE, SITE_NAME, SITE_URL } from "../../lib/site-meta";
 import SharedPanel from "./SharedPanel";
 import { SHARED_COPY, sharedDay } from "./shared-copy";
 
@@ -38,7 +38,7 @@ export async function sharedMetadata(locale: Locale, params: SharedParams): Prom
       url: `${SITE_URL}${canonical}`,
       title: shared.title,
       description,
-      locale: shared.locale === "es" ? "es_ES" : "en_US",
+      locale: OG_LOCALE[shared.locale],
       publishedTime: shared.publishedAt,
     },
     twitter: { card: "summary", title: shared.title, description },

@@ -9,6 +9,7 @@ import { useEffect, useRef } from "react";
 import type { Map as LeafletMap, LayerGroup, GeoJSON as LeafletGeoJSON } from "leaflet";
 import "leaflet/dist/leaflet.css";
 import type { CivicMapMarker } from "../../lib/geo";
+import { DEFAULT_LOCALE, type Locale } from "../../lib/routes";
 
 type CivicMapProps = {
   center?: [number, number];
@@ -19,7 +20,11 @@ type CivicMapProps = {
   selectedId?: string | null;
   onSelect?: (id: string) => void;
   className?: string;
+  /** The language of the map's own label. Spanish, as the site, when the page does not say. */
+  locale?: Locale;
 };
+
+const MAP_LABEL: Record<Locale, string> = { es: "Mapa cívico", en: "Civic map" };
 
 const DEFAULT_CENTER: [number, number] = [-37.32, -59.13]; // Tandil — first claimed Ciutatis
 const DEFAULT_ZOOM = 11;
@@ -41,6 +46,7 @@ export default function CivicMap({
   selectedId = null,
   onSelect,
   className,
+  locale = DEFAULT_LOCALE,
 }: CivicMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<LeafletMap | null>(null);
@@ -170,11 +176,11 @@ export default function CivicMap({
       <div className="flex items-center justify-between border-b border-[var(--border)] bg-[var(--panel)] px-4 py-3">
         <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.15em] text-[var(--muted)]">
           <span className="h-2 w-2 rounded-full bg-[var(--accent)]" />
-          Civic map
+          {MAP_LABEL[locale]}
         </div>
         <span className="text-xs font-medium text-[var(--muted-strong)]">OpenStreetMap</span>
       </div>
-      <div ref={containerRef} className="min-h-0 w-full flex-1" role="application" aria-label="Civic map" />
+      <div ref={containerRef} className="min-h-0 w-full flex-1" role="application" aria-label={MAP_LABEL[locale]} />
     </div>
   );
 }

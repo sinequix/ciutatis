@@ -11,6 +11,7 @@ export {
   slugifyPublicText,
   buildInstitutionPortalSlug,
   redactPublicText,
+  redactPublicPlace,
   buildPublicSummary,
   derivePublicRequestStatus,
   createPublicRequestId,

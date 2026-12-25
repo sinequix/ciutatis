@@ -1,25 +1,33 @@
 "use client";
 
 import * as Sentry from "@sentry/nextjs";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import { resolveRoute, type Locale } from "../../lib/routes";
 
-export default function Error({
-  error,
-  reset,
-}: {
-  error: Error & { digest?: string };
-  reset: () => void;
-}) {
+const copy: Record<Locale, { title: string; body: string; retry: string }> = {
+  es: { title: "Algo salió mal", body: "Ya nos llegó el aviso del error.", retry: "Probar de nuevo" },
+  en: { title: "Something went wrong", body: "The error was reported to us.", retry: "Try again" },
+};
+
+export default function Error({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
+  // The pages of this layout are in the language of their address. Spanish until the address is read.
+  const [locale, setLocale] = useState<Locale>("es");
+
+  useEffect(() => {
+    setLocale(resolveRoute(window.location.pathname).locale);
+  }, []);
+
   useEffect(() => {
     Sentry.captureException(error);
   }, [error]);
 
+  const t = copy[locale];
   return (
     <main className="mx-auto flex min-h-[50vh] max-w-lg flex-col items-center justify-center gap-4 px-6 text-center">
-      <h1 className="font-serif text-2xl text-[var(--ink)]">Something went wrong</h1>
-      <p className="text-sm text-[var(--muted-strong)]">The error was reported to Sentry.</p>
+      <h1 className="font-serif text-2xl text-[var(--ink)]">{t.title}</h1>
+      <p className="text-sm text-[var(--muted-strong)]">{t.body}</p>
       <button type="button" className="hero-button-solid" onClick={reset}>
-        Try again
+        {t.retry}
       </button>
     </main>
   );

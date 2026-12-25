@@ -7,7 +7,8 @@
 import { useEffect, useState } from "react";
 import { ChevronRight, Layers } from "lucide-react";
 
-import type { Locale } from "../../lib/routes";
+import { geoPath, type Locale } from "../../lib/routes";
+import { jurisdictionLabel } from "../../lib/geo-labels";
 import { fetchGeoChildren, type GeoEntity } from "../../lib/public-search";
 
 const copy = {
@@ -65,12 +66,12 @@ export default function GeoChildrenSection({
         {children.map((child) => (
           <a
             key={child.id}
-            href={child.pathPrefix}
+            href={geoPath(locale, child.pathPrefix)}
             className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-3 transition hover:-translate-y-0.5 hover:border-[var(--accent)] hover:shadow-sm"
           >
             <span className="min-w-0">
               <span className="block truncate text-sm font-medium text-[var(--ink)]">{child.name}</span>
-              <span className="block truncate text-xs text-[var(--muted-strong)]">{child.jurisdictionType}</span>
+              <span className="block truncate text-xs text-[var(--muted-strong)]">{jurisdictionLabel(locale, child.jurisdictionType)}</span>
             </span>
             {child.claimed ? (
               <span className="shrink-0 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--accent)]">

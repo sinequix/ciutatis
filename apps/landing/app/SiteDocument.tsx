@@ -1,22 +1,25 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import "./globals.css";
-import { SITE_NAME, SITE_URL } from "../lib/site-meta";
+import { OG_LOCALE, SITE_NAME, SITE_REPOSITORY, SITE_URL, getRouteMeta } from "../lib/site-meta";
 
 /**
  * The document of every page, and its default metadata. There are two root layouts, because the
- * language of `<html>` can only be told by one: `(site)` for the whole site, and `(es)` for the pages
- * that are only in Spanish and are made on each request. Both are this document, so they cannot drift.
+ * language of `<html>` can only be told by one: `(site)` for the whole site, which is Spanish, and `(en)`
+ * for the pages that are only in English and are made on each request. Both are this document, so they
+ * cannot drift.
  */
+
+// The defaults are the Spanish home page's: Spanish is the language of the site. A page with metadata of its own replaces them.
+const home = getRouteMeta("es", "home");
 
 export const siteMetadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
-    default: "Ciutatis — open source GovOps platform for public institutions",
+    default: `${SITE_NAME} — ${home.title}`,
     template: `%s · ${SITE_NAME}`,
   },
-  description:
-    "Ciutatis is the open source, AI-powered GovOps platform for public institutions — with a public layer for citizens to explore government data and work with their government.",
+  description: home.description,
   applicationName: SITE_NAME,
   manifest: "/site.webmanifest",
   alternates: { canonical: "/" },
@@ -24,9 +27,9 @@ export const siteMetadata: Metadata = {
     type: "website",
     siteName: SITE_NAME,
     url: SITE_URL,
-    title: "Ciutatis — open source GovOps platform",
-    description:
-      "Run public institutions with governed AI execution, budgets and approvals — plus a public scrutiny + portal layer for citizens.",
+    title: `${SITE_NAME} — ${home.title}`,
+    description: home.description,
+    locale: OG_LOCALE.es,
   },
   twitter: { card: "summary_large_image" },
   robots: { index: true, follow: true },
@@ -47,15 +50,15 @@ const jsonLd = {
       "@id": `${SITE_URL}/#organization`,
       name: SITE_NAME,
       url: SITE_URL,
-      description: "Open source, AI-powered GovOps platform for public institutions and public scrutiny.",
-      sameAs: ["https://github.com/tebayoso/ciutatis"],
+      description: "Plataforma GovOps de código abierto impulsada por IA para instituciones públicas, con datos públicos de Argentina.",
+      sameAs: [SITE_REPOSITORY],
     },
     {
       "@type": "WebSite",
       "@id": `${SITE_URL}/#website`,
       url: SITE_URL,
       name: SITE_NAME,
-      inLanguage: ["en", "es"],
+      inLanguage: ["es", "en"],
       publisher: { "@id": `${SITE_URL}/#organization` },
     },
     {
@@ -66,7 +69,7 @@ const jsonLd = {
       url: SITE_URL,
       offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
       description:
-        "Open source GovOps platform: institutional operations, governed AI execution, public scrutiny and portal.",
+        "Plataforma GovOps de código abierto: operación institucional, ejecución de IA gobernada, escrutinio público, portal ciudadano y un panel público de la economía argentina.",
     },
   ],
 };

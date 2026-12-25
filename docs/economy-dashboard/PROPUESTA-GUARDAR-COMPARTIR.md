@@ -51,7 +51,7 @@ Tres consecuencias:
 ### 1.2 Etiquetas e imagen
 
 - `buildMetadata` arma título, descripción, `og:*` y pide la tarjeta grande de X, pero **no pone ninguna imagen** (`apps/landing/lib/site-meta.ts:129-160`). El layout tampoco (`apps/landing/app/layout.tsx:16-24`). Hoy todo `ciutatis.com` se comparte sin imagen propia.
-- En español sale `og:locale` `es_ES` (`site-meta.ts:152`). Para este sitio corresponde `es_AR`.
+- En español sale `og:locale` `es_ES` (`site-meta.ts:152`). Para este sitio corresponde `es_AR`. (Corregido el 2026-12-23: `OG_LOCALE` en `site-meta.ts`.)
 - El `<html>` dice siempre `lang="en"` (`layout.tsx:69`), también en las páginas en español. Un lector de pantalla las lee con pronunciación inglesa.
 - `/es/economia/p/abc` **hoy muestra la portada**: `resolveRoute` manda ahí todo lo que no reconoce (`apps/landing/lib/routes.ts:197-212`). Una URL más corta, como `/es/p/abc`, se tomaría por una página de región (`routes.ts:180-182`). La ruta nueva necesita su propia carpeta en Next.
 - Ya hay un precedente de metadatos leídos del servidor: `geoMetadata`, con 4 segundos de espera máxima (`apps/landing/app/[[...slug]]/page.tsx:24-50`).

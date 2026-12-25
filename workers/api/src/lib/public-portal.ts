@@ -22,6 +22,7 @@ import {
   derivePublicRequestStatus,
   deriveTenantRoute,
   getTenantRoutingCountryConfig,
+  redactPublicPlace,
   redactPublicText,
 } from "@ciutatis/civic-shared";
 import { conflict, forbidden, notFound } from "./errors.js";
@@ -409,7 +410,9 @@ export function publicPortalService(db: any) {
     const sanitizedDescription = redactPublicText(input.description.trim());
     const publicTitle = sanitizedTitle.text || "Citizen request";
     const publicDescription = sanitizedDescription.text || "No public description available.";
-    const piiDetected = sanitizedTitle.piiDetected || sanitizedDescription.piiDetected;
+    // The place keeps an address: it says where the problem is. The institution reads it as written, in the issue.
+    const sanitizedPlace = redactPublicPlace(input.locationLabel?.trim() ?? "");
+    const piiDetected = sanitizedTitle.piiDetected || sanitizedDescription.piiDetected || sanitizedPlace.piiDetected;
     const recoveryToken = input.submissionMode === "guest" ? createRecoveryToken() : null;
 
     const issueCount = await db
@@ -456,7 +459,7 @@ export function publicPortalService(db: any) {
       contactEmail: input.contactEmail?.trim().toLowerCase() || null,
       recoveryTokenHash: recoveryToken ? await hashToken(recoveryToken) : null,
       category: input.category,
-      locationLabel: input.locationLabel?.trim() || null,
+      locationLabel: sanitizedPlace.text || null,
       publicTitle,
       publicSummary: buildPublicSummary(publicDescription),
       publicDescription,
