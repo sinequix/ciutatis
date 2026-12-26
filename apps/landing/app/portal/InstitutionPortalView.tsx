@@ -152,10 +152,12 @@ export function InstitutionPortalView({
                 {requests && requests.length > 0 ? (
                   <span>{t.requestsCount(requests.length, requests.filter((request) => !isRequestFinished(request.publicStatus)).length)}</span>
                 ) : null}
-                <a className="flex items-center gap-1 font-medium text-[var(--ink)] underline hover:text-[var(--accent)]" href="#portal-send">
-                  <ScrollText className="h-3.5 w-3.5" aria-hidden="true" />
-                  {t.send}
-                </a>
+                {institution.acceptingRequests === false ? null : (
+                  <a className="flex items-center gap-1 font-medium text-[var(--ink)] underline hover:text-[var(--accent)]" href="#portal-send">
+                    <ScrollText className="h-3.5 w-3.5" aria-hidden="true" />
+                    {t.send}
+                  </a>
+                )}
               </p>
             </div>
 
