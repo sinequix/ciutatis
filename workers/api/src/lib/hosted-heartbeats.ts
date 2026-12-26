@@ -462,6 +462,26 @@ async function updateRuntimeState(
   });
 }
 
+/**
+ * Whether this worker can run the agent now. `enqueueHostedHeartbeatRun` skips the wake-up when it
+ * cannot, so code that promises an answer from an agent asks here first.
+ */
+export function canWakeHostedAgent(input: {
+  companyStatus: string | null | undefined;
+  agentStatus: string | null | undefined;
+  adapterType: string | null | undefined;
+  workersAiEnabled: boolean;
+}) {
+  return (
+    input.companyStatus !== "paused" &&
+    input.agentStatus !== "paused" &&
+    input.agentStatus !== "terminated" &&
+    input.agentStatus !== "pending_approval" &&
+    input.adapterType === "cloudflare_workers_ai" &&
+    input.workersAiEnabled
+  );
+}
+
 export async function enqueueHostedHeartbeatRun(
   input: QueueHostedHeartbeatInput,
 ) {
@@ -487,13 +507,12 @@ export async function enqueueHostedHeartbeatRun(
     .from(companies)
     .where(eq(companies.id, agent.companyId))
     .then((rows) => rows[0] ?? null);
-  const unsupported =
-    company?.status === "paused" ||
-    agent.status === "paused" ||
-    agent.status === "terminated" ||
-    agent.status === "pending_approval" ||
-    agent.adapterType !== "cloudflare_workers_ai" ||
-    env.CLOUDFLARE_WORKERS_AI_ENABLED !== "true";
+  const unsupported = !canWakeHostedAgent({
+    companyStatus: company?.status,
+    agentStatus: agent.status,
+    adapterType: agent.adapterType,
+    workersAiEnabled: env.CLOUDFLARE_WORKERS_AI_ENABLED === "true",
+  });
   if (unsupported) {
     await db.insert(agentWakeupRequests).values({
       id: crypto.randomUUID(),
