@@ -112,6 +112,8 @@ function workerAdapterEnv(c: AppContext): Record<string, string> {
   if (typeof c.env.CLOUDFLARE_API_TOKEN === "string" && c.env.CLOUDFLARE_API_TOKEN.trim()) {
     env.CLOUDFLARE_API_TOKEN = c.env.CLOUDFLARE_API_TOKEN.trim();
   }
+  // The worker flag wins over adapter config. A request cannot turn Workers AI back on.
+  env.CLOUDFLARE_WORKERS_AI_ENABLED = c.env.CLOUDFLARE_WORKERS_AI_ENABLED === "true" ? "true" : "false";
   return env;
 }
 
@@ -252,8 +254,8 @@ export function agentRoutes() {
       config: {
         ...adapterConfig,
         env: {
-          ...workerAdapterEnv(c),
           ...requestEnv,
+          ...workerAdapterEnv(c),
         },
       },
     });

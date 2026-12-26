@@ -12,6 +12,7 @@ import {
   resolveCloudflareWorkersAiEnv,
   resolveCredentials,
   summarizeError,
+  workersAiCallsEnabled,
 } from "./shared.js";
 
 function summarizeStatus(checks: AdapterEnvironmentCheck[]): AdapterEnvironmentTestResult["status"] {
@@ -32,6 +33,21 @@ export async function testEnvironment(
   );
   const credentials = resolveCredentials(config, runtimeEnv);
   const checks: AdapterEnvironmentCheck[] = [];
+
+  if (!workersAiCallsEnabled(runtimeEnv)) {
+    checks.push({
+      code: "cloudflare_workers_ai_disabled",
+      level: "error",
+      message: "Cloudflare Workers AI is disabled.",
+      hint: "Set CLOUDFLARE_WORKERS_AI_ENABLED=true to allow the ai/run probe.",
+    });
+    return {
+      adapterType: ctx.adapterType,
+      status: summarizeStatus(checks),
+      checks,
+      testedAt: new Date().toISOString(),
+    };
+  }
 
   if (!credentials.accountId) {
     checks.push({

@@ -13,8 +13,8 @@ import type { DecisionModel } from "./decide.js";
  * (`meterModel`), so what is refused as invalid or answered from the cache costs nothing.
  */
 
-/** Model runs a day when `ECONOMY_DECIDE_DAILY_CAP` is missing or not a whole number from 1 to 100,000. */
-export const DEFAULT_DAILY_CAP = 500;
+/** Model runs a day when `ECONOMY_DECIDE_DAILY_CAP` is missing or not a whole number from 0 to 100,000. Zero means no model run. */
+export const DEFAULT_DAILY_CAP = 0;
 
 /** The name of the one instance every isolate asks. */
 export const BUDGET_INSTANCE = "all";
@@ -43,7 +43,7 @@ export function budgetDay(now: number): string {
 
 export function parseDailyCap(value: string | undefined): number {
   const cap = Number(value);
-  return Number.isInteger(cap) && cap > 0 && cap <= 100_000 ? cap : DEFAULT_DAILY_CAP;
+  return Number.isInteger(cap) && cap >= 0 && cap <= 100_000 ? cap : DEFAULT_DAILY_CAP;
 }
 
 /**

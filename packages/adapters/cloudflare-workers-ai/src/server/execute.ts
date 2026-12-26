@@ -18,6 +18,7 @@ import {
   resolveCloudflareWorkersAiEnv,
   resolveCredentials,
   summarizeError,
+  workersAiCallsEnabled,
 } from "./shared.js";
 
 function buildInstructionsPrefix(
@@ -51,6 +52,20 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       (entry): entry is [string, string] => typeof entry[1] === "string",
     ),
   );
+  if (!workersAiCallsEnabled(runtimeEnv)) {
+    const message = "Cloudflare Workers AI is disabled. Set CLOUDFLARE_WORKERS_AI_ENABLED=true to allow ai/run.";
+    await onLog(
+      "stderr",
+      JSON.stringify({ type: "system", subtype: "error", error: message }) + "\n",
+    );
+    return {
+      exitCode: 1,
+      signal: null,
+      timedOut: false,
+      errorCode: "cloudflare_workers_ai_disabled",
+      errorMessage: message,
+    };
+  }
   const credentials = resolveCredentials(config, runtimeEnv);
   if (!credentials.accountId || !credentials.apiToken) {
     const missing = [

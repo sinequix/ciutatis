@@ -61,6 +61,15 @@ export function resolveCloudflareWorkersAiEnv(input: unknown): Record<string, st
   return env;
 }
 
+/**
+ * Workers AI stays off unless `CLOUDFLARE_WORKERS_AI_ENABLED` is exactly `"true"`.
+ * A missing value, `"false"`, or any other string must not call `ai/run`.
+ * Set the variable to `"true"` to turn the adapter back on.
+ */
+export function workersAiCallsEnabled(runtimeEnv: Record<string, string>): boolean {
+  return runtimeEnv.CLOUDFLARE_WORKERS_AI_ENABLED === "true";
+}
+
 export function resolveCredentials(
   config: Record<string, unknown>,
   runtimeEnv: Record<string, string>,

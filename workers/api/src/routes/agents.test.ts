@@ -77,6 +77,40 @@ describe("workers agent adapter routes", () => {
     expect(await res.json()).toEqual(cloudflareWorkersAiModels);
   });
 
+  it("does not call Workers AI while the worker flag is off", async () => {
+    const app = createApp();
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await app.fetch(
+      new Request("https://example.com/companies/company_1/adapters/cloudflare_workers_ai/test-environment", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          adapterConfig: { env: { CLOUDFLARE_WORKERS_AI_ENABLED: "true" } },
+        }),
+      }),
+      {
+        CLOUDFLARE_ACCOUNT_ID: "acct_123",
+        CLOUDFLARE_API_TOKEN: "token_123",
+      } as never,
+      {} as never,
+    );
+
+    expect(res.status).toBe(200);
+    const payload = await res.json() as {
+      status: string;
+      checks: Array<{ code: string }>;
+    };
+    expect(payload.status).toBe("fail");
+    expect(payload.checks).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: "cloudflare_workers_ai_disabled" }),
+      ]),
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("runs a hosted Workers AI environment probe", async () => {
     const app = createApp();
     const fetchMock = vi.fn().mockResolvedValue(
@@ -103,6 +137,7 @@ describe("workers agent adapter routes", () => {
       {
         CLOUDFLARE_ACCOUNT_ID: "acct_123",
         CLOUDFLARE_API_TOKEN: "token_123",
+        CLOUDFLARE_WORKERS_AI_ENABLED: "true",
       } as never,
       {} as never,
     );

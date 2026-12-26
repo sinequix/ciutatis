@@ -96,6 +96,8 @@ function workerAdapterEnv(env: Env): Record<string, string> {
   if (typeof env.CLOUDFLARE_API_TOKEN === "string" && env.CLOUDFLARE_API_TOKEN.trim()) {
     result.CLOUDFLARE_API_TOKEN = env.CLOUDFLARE_API_TOKEN.trim();
   }
+  // The worker flag wins over adapter config. A stored agent env cannot turn Workers AI back on.
+  result.CLOUDFLARE_WORKERS_AI_ENABLED = env.CLOUDFLARE_WORKERS_AI_ENABLED === "true" ? "true" : "false";
   return result;
 }
 
@@ -490,7 +492,8 @@ export async function enqueueHostedHeartbeatRun(
     agent.status === "paused" ||
     agent.status === "terminated" ||
     agent.status === "pending_approval" ||
-    agent.adapterType !== "cloudflare_workers_ai";
+    agent.adapterType !== "cloudflare_workers_ai" ||
+    env.CLOUDFLARE_WORKERS_AI_ENABLED !== "true";
   if (unsupported) {
     await db.insert(agentWakeupRequests).values({
       id: crypto.randomUUID(),
@@ -568,6 +571,19 @@ export async function executeHostedHeartbeatRun(env: Env, runId: string) {
   if (!run || run.status !== "queued") return run;
 
   const agent = await getAgent(db, run.agentId);
+  if (env.CLOUDFLARE_WORKERS_AI_ENABLED !== "true") {
+    await db
+      .update(heartbeatRuns)
+      .set({
+        status: "failed",
+        finishedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        error: "Cloudflare Workers AI is disabled",
+        errorCode: "cloudflare_workers_ai_disabled",
+      })
+      .where(eq(heartbeatRuns.id, runId));
+    return getRun(db, runId);
+  }
   if (!agent || agent.adapterType !== "cloudflare_workers_ai") {
     await db
       .update(heartbeatRuns)
@@ -678,8 +694,8 @@ export async function executeHostedHeartbeatRun(env: Env, runId: string) {
   const adapterConfig = {
     ...(asRecord(agent.adapterConfig) ?? {}),
     env: {
-      ...workerAdapterEnv(env),
       ...sanitizeAdapterEnv(asRecord(agent.adapterConfig)?.env),
+      ...workerAdapterEnv(env),
     },
   };
 

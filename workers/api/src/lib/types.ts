@@ -19,6 +19,8 @@ export interface Env {
   PAPERCLIP_AGENT_JWT_AUDIENCE?: string;
   CLOUDFLARE_ACCOUNT_ID?: string;
   CLOUDFLARE_API_TOKEN?: string;
+  /** `"true"` allows Workers AI `ai/run`. Any other value, including unset, keeps the calls off. */
+  CLOUDFLARE_WORKERS_AI_ENABLED?: string;
   R2_ACCESS_KEY_ID?: string;
   R2_SECRET_ACCESS_KEY?: string;
   // Superparser document-parsing service (Collaborate feature)
