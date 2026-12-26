@@ -153,12 +153,17 @@ test("a page without an institution has no form", () => {
   }
 });
 
-test("an institution that takes no requests now has no form, says why, and the link to send one still lands on that notice", () => {
+test("an institution that takes no requests now has no form and no link to send one, and says why", () => {
   const closed: InstitutionLookup = { status: "found", institution: { ...institution, acceptingRequests: false } };
   const html = draw("es", closed, []);
   assert.ok(!html.includes("<form"));
   assert.ok(html.includes("Por ahora no toma pedidos nuevos"));
-  assert.ok(html.includes('id="portal-send"'));
+  // A link that says "send a request" must not lead to a notice that says it takes none.
+  assert.ok(!html.includes('href="#portal-send"'));
+  assert.ok(!html.includes("Enviar un pedido"));
+  assert.ok(!draw("en", closed, []).includes("Send a request"));
+  // With requests listed, their count stays where the link was.
+  assert.ok(draw("es", closed, [request({})]).includes("1 pedido"));
   assert.ok(draw("en", closed, []).includes("Not taking new requests for now"));
   // Without the field, as an older API answers, the form stays.
   assert.equal([...draw("es", found, []).matchAll(/<form/g)].length, 1);
