@@ -389,7 +389,21 @@ export function publicPortalService(db: any) {
     return { id, createdAt: now };
   }
 
-  async function createPublicRequest(input: PublicRequestCreateInput & { ownerUserId?: string | null }) {
+  /** A hosted agent runs on Workers AI, so while it is off nobody would answer a request sent to it. */
+  function agentCanAnswer(agent: { adapterType?: string | null }, workersAiEnabled: boolean) {
+    return agent.adapterType !== "cloudflare_workers_ai" || workersAiEnabled;
+  }
+
+  /** Whether a request sent now to this institution would reach an agent able to answer it. */
+  async function isAcceptingRequests(institutionId: string, workersAiEnabled: boolean) {
+    const assignee = await pickAssigneeAgent(institutionId);
+    return !!assignee && agentCanAnswer(assignee, workersAiEnabled);
+  }
+
+  async function createPublicRequest(
+    input: PublicRequestCreateInput & { ownerUserId?: string | null },
+    options: { workersAiEnabled?: boolean } = {},
+  ) {
     if (input.submissionMode === "account" && !input.ownerUserId) {
       throw forbidden("Signed-in account required for account-mode submissions");
     }
@@ -405,6 +419,10 @@ export function publicPortalService(db: any) {
 
     const assignee = await pickAssigneeAgent(institution.id);
     if (!assignee) throw conflict("No active agents are available for this institution");
+    // Refused before anything is written: a request that nobody answers is worse than one not sent.
+    if (!agentCanAnswer(assignee, options.workersAiEnabled === true)) {
+      throw conflict("No agent of this institution can answer requests right now");
+    }
 
     const sanitizedTitle = redactPublicText(input.title.trim());
     const sanitizedDescription = redactPublicText(input.description.trim());
@@ -762,6 +780,7 @@ export function publicPortalService(db: any) {
     getPlaceByPathPrefix,
     createPlaceFromNominatim,
     createPublicRequest,
+    isAcceptingRequests,
     listPublicRequests,
     getPublicRequest,
     addPublicComment,

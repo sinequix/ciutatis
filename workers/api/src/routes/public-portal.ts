@@ -72,7 +72,8 @@ export function publicPortalRoutes() {
     if (!institution) {
       return c.json({ error: "Institution not found" }, 404);
     }
-    return c.json(institution);
+    const acceptingRequests = await portal.isAcceptingRequests(institution.id, c.env.CLOUDFLARE_WORKERS_AI_ENABLED === "true");
+    return c.json({ ...institution, acceptingRequests });
   });
 
   app.get("/places/:pathPrefix", async (c) => {
@@ -162,10 +163,10 @@ export function publicPortalRoutes() {
         ? actor.userId ?? null
         : null;
 
-    const created = await portal.createPublicRequest({
-      ...parsed.data,
-      ownerUserId,
-    });
+    const created = await portal.createPublicRequest(
+      { ...parsed.data, ownerUserId },
+      { workersAiEnabled: c.env.CLOUDFLARE_WORKERS_AI_ENABLED === "true" },
+    );
 
     if (actor.type !== "none") {
       const actorInfo = getActorInfo(c);

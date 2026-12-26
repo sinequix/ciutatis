@@ -39,6 +39,8 @@ const copy = {
     privacyBody:
       "Antes de publicar el texto de un pedido, un filtro automático le quita correos, teléfonos, enlaces, direcciones de calle, números largos y frases como «me llamo…». Del lugar quita solo correos, teléfonos y enlaces: una dirección escrita ahí se publica. El filtro puede no encontrar todo. El nombre y el contacto de quien lo envía no se muestran.",
     send: "Enviar un pedido",
+    closedTitle: "Por ahora no toma pedidos nuevos",
+    closedBody: "Esta institución no tiene en este momento quien responda los pedidos, así que el formulario está cerrado. Los pedidos que ya recibió siguen publicados arriba.",
   },
   en: {
     portal: "Public portal",
@@ -62,6 +64,8 @@ const copy = {
     privacyBody:
       "Before the text of a request is published, an automatic filter removes emails, phone numbers, links, street addresses, long numbers and phrases like “my name is…”. From the place it removes only emails, phone numbers and links: an address written there is published. The filter may not find everything. The name and the contact of the person who sent it are not shown.",
     send: "Send a request",
+    closedTitle: "Not taking new requests for now",
+    closedBody: "This institution has nobody to answer requests right now, so the form is closed. The requests it already received are still listed above.",
   },
 } as const;
 
@@ -179,7 +183,14 @@ export function InstitutionPortalView({
           )}
           </section>
 
-          <RequestForm locale={locale} slug={institution.slug} institutionName={institution.name} onChanged={requestsChanged} />
+          {institution.acceptingRequests === false ? (
+            <section id="portal-send" className="scroll-mt-24 rounded-xl border border-dashed border-[var(--border-strong)] bg-white/30 p-5">
+              <h2 className="text-sm font-semibold text-[var(--ink)]">{t.closedTitle}</h2>
+              <p className="mt-2 text-sm leading-relaxed text-[var(--muted-strong)]">{t.closedBody}</p>
+            </section>
+          ) : (
+            <RequestForm locale={locale} slug={institution.slug} institutionName={institution.name} onChanged={requestsChanged} />
+          )}
         </div>
 
         <aside className="space-y-4">

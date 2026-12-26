@@ -152,3 +152,14 @@ test("a page without an institution has no form", () => {
     assert.ok(!draw("es", lookup).includes("<form"), JSON.stringify(lookup));
   }
 });
+
+test("an institution that takes no requests now has no form, says why, and the link to send one still lands on that notice", () => {
+  const closed: InstitutionLookup = { status: "found", institution: { ...institution, acceptingRequests: false } };
+  const html = draw("es", closed, []);
+  assert.ok(!html.includes("<form"));
+  assert.ok(html.includes("Por ahora no toma pedidos nuevos"));
+  assert.ok(html.includes('id="portal-send"'));
+  assert.ok(draw("en", closed, []).includes("Not taking new requests for now"));
+  // Without the field, as an older API answers, the form stays.
+  assert.equal([...draw("es", found, []).matchAll(/<form/g)].length, 1);
+});
