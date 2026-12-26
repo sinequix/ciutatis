@@ -27,6 +27,7 @@ import {
 } from "@ciutatis/civic-shared";
 import { conflict, forbidden, notFound } from "./errors.js";
 import { hashToken } from "./crypto.js";
+import { canWakeHostedAgent } from "./hosted-heartbeats.js";
 
 export interface NominatimResult {
   place_id: number;
@@ -341,9 +342,21 @@ export function publicPortalService(db: any) {
     return toPublicPlaceSummary(row);
   }
 
-  async function pickAssigneeAgent(companyId: string) {
+  /**
+   * The agent a new request goes to: the first, by role and then by name, that the worker can wake now.
+   * Null when it can wake none, because a request that no agent takes up is worse than one not sent.
+   */
+  async function pickAssigneeAgent(companyId: string, workersAiEnabled: boolean) {
+    const [company] = await db.select({ status: companies.status }).from(companies).where(eq(companies.id, companyId));
     const rows = await db.select().from(agents).where(eq(agents.companyId, companyId));
-    const eligible = rows.filter((agent: any) => agent.status !== "terminated" && agent.status !== "pending_approval");
+    const eligible = rows.filter((agent: any) =>
+      canWakeHostedAgent({
+        companyStatus: company?.status,
+        agentStatus: agent.status,
+        adapterType: agent.adapterType,
+        workersAiEnabled,
+      }),
+    );
     const roleRank = new Map([
       ["general", 0],
       ["pm", 1],
@@ -389,15 +402,9 @@ export function publicPortalService(db: any) {
     return { id, createdAt: now };
   }
 
-  /** A hosted agent runs on Workers AI, so while it is off nobody would answer a request sent to it. */
-  function agentCanAnswer(agent: { adapterType?: string | null }, workersAiEnabled: boolean) {
-    return agent.adapterType !== "cloudflare_workers_ai" || workersAiEnabled;
-  }
-
-  /** Whether a request sent now to this institution would reach an agent able to answer it. */
+  /** Whether a request sent now to this institution would go to an agent the worker can wake. */
   async function isAcceptingRequests(institutionId: string, workersAiEnabled: boolean) {
-    const assignee = await pickAssigneeAgent(institutionId);
-    return !!assignee && agentCanAnswer(assignee, workersAiEnabled);
+    return !!(await pickAssigneeAgent(institutionId, workersAiEnabled));
   }
 
   async function createPublicRequest(
@@ -417,12 +424,9 @@ export function publicPortalService(db: any) {
 
     if (!institution) throw notFound("Institution not found");
 
-    const assignee = await pickAssigneeAgent(institution.id);
-    if (!assignee) throw conflict("No active agents are available for this institution");
-    // Refused before anything is written: a request that nobody answers is worse than one not sent.
-    if (!agentCanAnswer(assignee, options.workersAiEnabled === true)) {
-      throw conflict("No agent of this institution can answer requests right now");
-    }
+    // Refused before anything is written.
+    const assignee = await pickAssigneeAgent(institution.id, options.workersAiEnabled === true);
+    if (!assignee) throw conflict("No agent of this institution can take requests right now");
 
     const sanitizedTitle = redactPublicText(input.title.trim());
     const sanitizedDescription = redactPublicText(input.description.trim());

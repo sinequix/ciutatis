@@ -35,6 +35,8 @@ beforeEach(async () => {
     BETTER_AUTH_SECRET: "test-secret",
     DEPLOYMENT_MODE: "authenticated",
     PUBLIC_SITE_URL: "https://ciutatis.com",
+    // The worker only wakes an agent that runs on Workers AI, and only while Workers AI is on.
+    CLOUDFLARE_WORKERS_AI_ENABLED: "true",
   } as unknown as Env;
   db = createDb(env.DB);
   // As the route that creates an institution leaves it: with the government its activity is logged under.
@@ -50,7 +52,7 @@ beforeEach(async () => {
     primaryInstitutionId: companyId,
   } as any);
   await db.insert(companies).values({ id: companyId, name: "Municipalidad de Tandil", issuePrefix: "TAN", governmentId } as any);
-  await db.insert(agents).values({ companyId, name: "Mesa de entradas" } as any);
+  await db.insert(agents).values({ companyId, name: "Mesa de entradas", adapterType: "cloudflare_workers_ai" } as any);
 });
 
 afterEach(() => {
@@ -364,40 +366,61 @@ describe("how many follow-ups a connection may send", () => {
   });
 });
 
-describe("whether an institution takes requests while its agent cannot answer", () => {
-  // The institution's only agent runs on Workers AI, which this test environment leaves off.
-  const useWorkersAiAgent = async () => {
-    await db.delete(agents);
-    await db.insert(agents).values({ companyId, name: "Mesa de entradas", adapterType: "cloudflare_workers_ai" } as any);
-  };
-
-  it("with Workers AI off, the portal says it takes no requests and a request is refused before anything is written", async () => {
-    await useWorkersAiAgent();
+describe("an institution takes requests only while the worker can wake the agent a request goes to", () => {
+  const accepting = async () => {
     const detail = await call("GET", `/institutions/${SLUG}`);
     expect(detail.status).toBe(200);
-    expect(detail.json.acceptingRequests).toBe(false);
+    return detail.json.acceptingRequests;
+  };
 
+  /** The portal says it takes no requests, and one sent anyway is refused before anything is written. */
+  const expectClosed = async () => {
+    expect(await accepting()).toBe(false);
     const sent = await send();
     expect(sent.status).toBe(409);
     expect(await countIssues()).toBe(0);
     expect(await db.select().from(publicRequests)).toHaveLength(0);
     expect(enqueueHostedHeartbeatRun).not.toHaveBeenCalled();
-  });
+  };
 
-  it("with Workers AI on, the same institution takes requests", async () => {
-    await useWorkersAiAgent();
-    env.CLOUDFLARE_WORKERS_AI_ENABLED = "true";
-    expect((await call("GET", `/institutions/${SLUG}`)).json.acceptingRequests).toBe(true);
+  it("an agent on Workers AI, with Workers AI on, takes requests", async () => {
+    expect(await accepting()).toBe(true);
     expect((await send()).status).toBe(201);
   });
 
-  it("an agent that does not run on Workers AI takes requests whatever the flag says", async () => {
-    expect((await call("GET", `/institutions/${SLUG}`)).json.acceptingRequests).toBe(true);
-    expect((await send()).status).toBe(201);
+  it("with Workers AI off it takes none", async () => {
+    env.CLOUDFLARE_WORKERS_AI_ENABLED = "false";
+    await expectClosed();
   });
 
-  it("an institution without an agent says it takes no requests", async () => {
+  it("an agent on another adapter is never woken by this worker, so it takes none, whatever the flag says", async () => {
+    await db.update(agents).set({ adapterType: "process" } as any);
+    await expectClosed();
+  });
+
+  it("a paused agent takes none", async () => {
+    await db.update(agents).set({ status: "paused" } as any);
+    await expectClosed();
+  });
+
+  it("a paused institution takes none", async () => {
+    await db.update(companies).set({ status: "paused" } as any);
+    await expectClosed();
+  });
+
+  it("an institution without an agent takes none", async () => {
     await db.delete(agents);
-    expect((await call("GET", `/institutions/${SLUG}`)).json.acceptingRequests).toBe(false);
+    await expectClosed();
+  });
+
+  it("a request goes to the agent that can be woken, not to one that comes first but cannot", async () => {
+    const [wakeable] = await db.select().from(agents);
+    // Same role, and first by name: the one a request went to before.
+    await db.insert(agents).values({ companyId, name: "Archivo", adapterType: "process" } as any);
+
+    expect(await accepting()).toBe(true);
+    expect((await send()).status).toBe(201);
+    const [issue] = await db.select().from(issues);
+    expect(issue.assigneeAgentId).toBe(wakeable.id);
   });
 });
