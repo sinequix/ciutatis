@@ -363,3 +363,41 @@ describe("how many follow-ups a connection may send", () => {
     expect((await send()).status).toBe(429);
   });
 });
+
+describe("whether an institution takes requests while its agent cannot answer", () => {
+  // The institution's only agent runs on Workers AI, which this test environment leaves off.
+  const useWorkersAiAgent = async () => {
+    await db.delete(agents);
+    await db.insert(agents).values({ companyId, name: "Mesa de entradas", adapterType: "cloudflare_workers_ai" } as any);
+  };
+
+  it("with Workers AI off, the portal says it takes no requests and a request is refused before anything is written", async () => {
+    await useWorkersAiAgent();
+    const detail = await call("GET", `/institutions/${SLUG}`);
+    expect(detail.status).toBe(200);
+    expect(detail.json.acceptingRequests).toBe(false);
+
+    const sent = await send();
+    expect(sent.status).toBe(409);
+    expect(await countIssues()).toBe(0);
+    expect(await db.select().from(publicRequests)).toHaveLength(0);
+    expect(enqueueHostedHeartbeatRun).not.toHaveBeenCalled();
+  });
+
+  it("with Workers AI on, the same institution takes requests", async () => {
+    await useWorkersAiAgent();
+    env.CLOUDFLARE_WORKERS_AI_ENABLED = "true";
+    expect((await call("GET", `/institutions/${SLUG}`)).json.acceptingRequests).toBe(true);
+    expect((await send()).status).toBe(201);
+  });
+
+  it("an agent that does not run on Workers AI takes requests whatever the flag says", async () => {
+    expect((await call("GET", `/institutions/${SLUG}`)).json.acceptingRequests).toBe(true);
+    expect((await send()).status).toBe(201);
+  });
+
+  it("an institution without an agent says it takes no requests", async () => {
+    await db.delete(agents);
+    expect((await call("GET", `/institutions/${SLUG}`)).json.acceptingRequests).toBe(false);
+  });
+});

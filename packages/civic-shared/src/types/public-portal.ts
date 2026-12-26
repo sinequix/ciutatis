@@ -14,6 +14,11 @@ export interface PublicInstitutionSummary {
   brandColor: string | null;
   logoUrl: string | null;
   issuePrefix: string;
+  /**
+   * False when a request sent now would find no agent able to answer it, for example while
+   * Workers AI is off. Only the detail of one institution carries it.
+   */
+  acceptingRequests?: boolean;
 }
 
 export interface PublicPlaceSummary {
