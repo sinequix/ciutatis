@@ -683,6 +683,13 @@ describeEmbeddedPostgres("chat channels: github webhook recovery", () => {
         await db.insert(chatEndpoints).values(copies.map(copy => ({ ...endpoint, id: copy.id, connectionId: copy.connectionId,
           publicId: copy.id, botExternalId: copy.appId, botUsername: "recovery-" + copy.id })));
         ids.push(...copies.map(copy => copy.id));
+        // The fixture saved its own scan for one minute after its creation. The
+        // clock of a slow runner passes that minute before the last batch, and
+        // the scan then sends provider requests. This test is about the new
+        // endpoints, so move the fixture's own scan out of its reach.
+        const state = await f.checkpoint();
+        await db.update(chatSdkState).set({ value: { ...(state.value as Record<string, unknown>),
+          nextScanAt: new Date(Date.now() + 24 * 60 * 60_000).toISOString() } }).where(eq(chatSdkState.id, state.id));
       }
       const windows = () => db.select({ companyId: chatSdkState.companyId }).from(chatSdkState).where(and(
         inArray(chatSdkState.endpointId, ids), eq(chatSdkState.stateKey, "paperclip:github-webhook-recovery:v1")));
