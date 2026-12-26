@@ -51,9 +51,11 @@ describe("daily budget", () => {
     assert.deepEqual(takeFromBudget(2, 9, 8), { answer: { ok: false, used: 2, cap: 9 }, next: 2 });
   });
 
-  it("reads the cap only when it is a whole number from 1 to 100,000", () => {
+  it("reads the cap only when it is a whole number from 0 to 100,000", () => {
     assert.equal(parseDailyCap("40"), 40);
-    for (const value of [undefined, "", "0", "-3", "2.5", "100001", "many"]) assert.equal(parseDailyCap(value), DEFAULT_DAILY_CAP);
+    assert.equal(parseDailyCap("0"), 0);
+    for (const value of [undefined, "", "-3", "2.5", "100001", "many"]) assert.equal(parseDailyCap(value), DEFAULT_DAILY_CAP);
+    assert.equal(DEFAULT_DAILY_CAP, 0);
   });
 
   it("starts again at midnight UTC", () => {

@@ -26,16 +26,12 @@ zone_name = "ciutatis.com"
 [vars]
 ECONOMY_INGEST_ENABLED = "false"
 # "true" lets POST /api/economy/decide, /decide/shape and /decide/formula call the
-# models. Each call costs tokens on this account (docs/economy-dashboard/DESIGN.md has
-# the figures). Three limits apply: the zone's rate-limiting rule per address, the
-# per-isolate counter in app.ts, and the daily cap below, shared by the whole worker.
-ECONOMY_DECIDE_ENABLED = "true"
-# Model runs a day for the whole worker (src/budget.ts). A new message of one request is
-# up to 11 runs, about 0.013 USD, so 4000 runs cap a day near 5 USD (about 360 messages).
-# Past it, what is not cached answers 429 until 00:00 UTC and the chat reads with its
-# fixed vocabulary. Raised from 500 on 2026-12-22, at Jorge's request: since that day the
-# cap counts model runs, not requests, and 500 runs were about 45 messages.
-ECONOMY_DECIDE_DAILY_CAP = "4000"
+# models. Each call costs tokens on this account. The default is "false", so a deploy
+# of this file does not call Workers AI. Set it to "true" only to turn the routes back on.
+ECONOMY_DECIDE_ENABLED = "false"
+# Model runs a day for the whole worker (src/budget.ts). "0" refuses every model run.
+# A missing or invalid value also means 0. Raise this only together with ECONOMY_DECIDE_ENABLED.
+ECONOMY_DECIDE_DAILY_CAP = "0"
 # "true" makes /api/economy/panel serve snapshots/panel-private.json, which also holds the series whose
 # terms keep them private (BYMA's indices: see docs/economy-dashboard/DESIGN.md, section 2.8). It stays
 # "false" here so that a deploy of this file cannot give them out. A local `wrangler dev` turns it on
