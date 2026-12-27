@@ -90,13 +90,13 @@ const copy = {
     introNominal:
       "Monthly transfers from the Province of Buenos Aires (revenue sharing and special funds) and provincial taxes collected by the municipio. Figures in current pesos, not adjusted for inflation.",
     introReal: (year: number) =>
-      `The same amounts in constant pesos of ${year}, adjusted with the national CPI (INDEC). Years before the CPI series, or without a full price index, stay blank.`,
+      `The same amounts in constant pesos of ${year}, adjusted with the national CPI (INDEC). A partial year uses the average of the CPI months available for that year. Years before the CPI series, or without a usable price index, stay blank.`,
     introPerCapita:
-      "The same amounts divided by population. The page uses the figure for that year when it exists, otherwise the 2022 census, otherwise the latest available count. A missing or zero population stays blank.",
+      "The same amounts divided by population. The page uses the figure for that year when it exists, otherwise the 2022 census, otherwise the latest available count. A year-to-year change can therefore mix a projection with the census. A missing or zero population stays blank.",
     realUnavailable: "Constant-peso figures need the national CPI file. Nominal amounts are shown instead.",
     perCapitaUnavailable: "This municipio has no usable population figure, so per-inhabitant amounts stay blank.",
     autonomyTitle: "Fiscal autonomy of provincial-origin revenue",
-    autonomyValue: (year: number) => `Share collected by the municipio, ${year}`,
+    autonomyValue: (year: number) => `Decentralized taxes as a share of transfers, ${year}`,
     autonomyFormula:
       "Fiscal autonomy here is Descentralización Tributaria divided by total provincial transfers of the same year. Those decentralized taxes are the closest own-collection figure in this provincial dataset. Municipal fees and other local revenue are not in these files, so this is not the autonomy of the whole municipal budget.",
     autonomyMissing: "The ratio stays blank when total transfers are missing or zero.",
@@ -139,13 +139,13 @@ const copy = {
     modeReal: "Real",
     modePerCapita: "Por habitante",
     introReal: (year: number) =>
-      `Los mismos montos en pesos constantes de ${year}, ajustados con el IPC nacional (INDEC). Los años anteriores a la serie del IPC, o sin un índice completo, quedan en blanco.`,
+      `Los mismos montos en pesos constantes de ${year}, ajustados con el IPC nacional (INDEC). Un año parcial usa el promedio de los meses de IPC disponibles de ese año. Los años anteriores a la serie del IPC, o sin un índice usable, quedan en blanco.`,
     introPerCapita:
-      "Los mismos montos divididos por la población. La página usa el dato de ese año cuando existe; si no, el Censo 2022; si no, el último recuento disponible. Si falta la población o es cero, el valor queda en blanco.",
+      "Los mismos montos divididos por la población. La página usa el dato de ese año cuando existe; si no, el Censo 2022; si no, el último recuento disponible. Por eso un cambio de un año a otro puede mezclar una proyección con el censo. Si falta la población o es cero, el valor queda en blanco.",
     realUnavailable: "Los pesos constantes necesitan el archivo del IPC nacional. Mientras tanto se muestran los montos nominales.",
     perCapitaUnavailable: "Este municipio no tiene un dato de población usable, así que los montos por habitante quedan en blanco.",
     autonomyTitle: "Autonomía fiscal de los recursos de origen provincial",
-    autonomyValue: (year: number) => `Participación cobrada por el municipio, ${year}`,
+    autonomyValue: (year: number) => `Tributos descentralizados sobre las transferencias, ${year}`,
     autonomyFormula:
       "La autonomía fiscal es, acá, la Descentralización Tributaria dividida por el total de transferencias provinciales del mismo año. Esos tributos descentralizados son el dato de cobro propio más cercano en este conjunto provincial. Las tasas municipales y el resto de los recursos locales no están en estos archivos, así que no es la autonomía de todo el presupuesto municipal.",
     autonomyMissing: "El cociente queda en blanco cuando el total de transferencias falta o es cero.",
@@ -313,6 +313,9 @@ export default function MunicipalFinanceSection({ locale, geoId }: { locale: Loc
               locale={locale}
               transfers={data.series.transferencias}
               taxes={data.series.tributos}
+              mode={activeMode}
+              population={data.population}
+              ipc={ipc}
             />
           ) : null}
           <div className="mt-6 space-y-12">
@@ -442,23 +445,31 @@ function AutonomyBlock({
   locale,
   transfers,
   taxes,
+  mode,
+  population,
+  ipc,
 }: {
   locale: Locale;
   transfers: Series;
   taxes?: Series;
+  mode: AmountMode;
+  population?: Population;
+  ipc: IpcIndex | null;
 }) {
   const t = copy[locale];
-  const money = useMemo(
-    () => new Intl.NumberFormat(locale === "es" ? "es-AR" : "en-US", { style: "currency", currency: "ARS", maximumFractionDigits: 0 }),
-    [locale],
-  );
   const fullYears = transfers.years.filter((y) => y.monthsReported === 12);
   const last = fullYears.at(-1) ?? transfers.years.at(-1);
   if (!last) return null;
   const taxYear = taxes?.years.find((y) => y.year === last.year);
   const own = ownResourcesOfYear(last, taxYear);
   const ratio = fiscalAutonomyOfYear(last, taxYear);
-  const pct = ratio == null ? t.unavailable : `${(ratio * 100).toFixed(1)}%`;
+  const pct =
+    ratio == null
+      ? t.unavailable
+      : `${(ratio * 100).toLocaleString(locale === "es" ? "es-AR" : "en-US", { maximumFractionDigits: 1, minimumFractionDigits: 1 })}%`;
+  const scale = (amount: number) =>
+    scaleYearAmount(amount, mode, { year: last.year, monthsReported: last.monthsReported, population, ipc });
+  const show = (value: number | null) => formatAmount(locale, mode, value, t.unavailable);
 
   return (
     <div className="mt-6 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
@@ -470,11 +481,11 @@ function AutonomyBlock({
         </div>
         <div>
           <dt className="text-xs uppercase tracking-[0.15em] text-[var(--muted)]">{t.autonomyOwn}</dt>
-          <dd className="mt-2 text-lg font-semibold text-[var(--ink)]">{own == null ? t.unavailable : money.format(own)}</dd>
+          <dd className="mt-2 text-lg font-semibold text-[var(--ink)]">{own == null ? t.unavailable : show(scale(own))}</dd>
         </div>
         <div>
           <dt className="text-xs uppercase tracking-[0.15em] text-[var(--muted)]">{t.autonomyTotal}</dt>
-          <dd className="mt-2 text-lg font-semibold text-[var(--ink)]">{money.format(last.total)}</dd>
+          <dd className="mt-2 text-lg font-semibold text-[var(--ink)]">{show(scale(last.total))}</dd>
         </div>
       </dl>
       <p className="mt-3 max-w-3xl text-sm leading-relaxed text-[var(--muted-strong)]">{t.autonomyFormula}</p>
@@ -517,7 +528,7 @@ function SeriesBlock({
   // The province lists some concepts with a zero amount; they add nothing to the breakdown.
   const concepts = Object.entries(last.byConcept).filter(([, value]) => value !== 0);
   const scaledConcepts = concepts.map(([concept, amount]) => [concept, scaleYear(last, amount)] as const);
-  const conceptMax = Math.max(...scaledConcepts.map(([, v]) => v ?? 0), 1);
+  const conceptMax = Math.max(...scaledConcepts.map(([, v]) => v ?? 0), Number.MIN_VALUE);
   const barWidth = (amount: number | null) => `${Math.min(100, Math.max(0, ((amount ?? 0) / conceptMax) * 100))}%`;
   const share = (amount: number) => (last.total > 0 ? `${((amount / last.total) * 100).toFixed(1)}%` : "—");
   const { source } = series;

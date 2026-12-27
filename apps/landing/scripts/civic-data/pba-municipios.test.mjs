@@ -13,6 +13,16 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 // The fixtures hold a handful of municipios, not the province's 135.
 const SMALL_FIXTURE = { env: { ...process.env, CIVIC_DATA_MIN_MUNICIPIOS: "1" } };
 
+const IPC_PACKED = {
+  format: "packed-1",
+  series: [{ id: "sspm.148.3_INIVELNAL_DICI_M_26", title: "IPC nacional, nivel general", publisher: "INDEC, vía SSPM", license: "CC BY 4.0", datasetUrl: "https://example.test/ipc", unit: "índice dic-2016=100" }],
+  data: [{
+    id: "sspm.148.3_INIVELNAL_DICI_M_26",
+    t: [17167, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30],
+    v: [100, 110, 120, 130, 140, 150, 160, 170, 180, 190, 200, 210],
+  }],
+};
+
 // Rows in the published format (BOM, unquoted text, dot decimals).
 const TRANSFERS = `﻿anio,mes,municipio_id,municipio_nombre,concepto,monto
 2010,1,06791,Tandil,Coparticipación Bruta,4816445.00
@@ -128,15 +138,17 @@ test("the command line writes the files and the index", async (t) => {
   await writeFile(taxes, TAXES);
   const pop = path.join(dir, "p.csv");
   await writeFile(pop, POPULATION);
+  const ipcSnapshot = path.join(dir, "ipc-snapshot.json");
+  await writeFile(ipcSnapshot, JSON.stringify(IPC_PACKED));
   const out = path.join(dir, "out");
   await promisify(execFile)(process.execPath, [
     path.join(here, "pba-municipios.mjs"),
-    "--out", out, "--transferencias", csv, "--tributos", taxes, "--poblacion", pop,
+    "--out", out, "--transferencias", csv, "--tributos", taxes, "--poblacion", pop, "--ipc-snapshot", ipcSnapshot,
   ], SMALL_FIXTURE);
   assert.deepEqual((await readdir(out)).sort(), ["ar-060007.json", "ar-060466.json", "ar-060791.json", "index.json", "ipc.json"]);
   const ipc = JSON.parse(await readFile(path.join(out, "ipc.json"), "utf8"));
   assert.equal(ipc.schema, "ciutatis.ipc-nacional/1");
-  assert.equal(ipc.baseYear >= 2017, true);
+  assert.equal(ipc.baseYear, 2017);
   const index = JSON.parse(await readFile(path.join(out, "index.json"), "utf8"));
   assert.equal(index.municipios.length, 3);
   const tandil = JSON.parse(await readFile(path.join(out, "ar-060791.json"), "utf8"));
@@ -308,16 +320,7 @@ test("real and per-inhabitant scaling never returns NaN or Infinity", () => {
 });
 
 test("builds a compact IPC index from the packed economy snapshot", () => {
-  const packed = {
-    format: "packed-1",
-    series: [{ id: "sspm.148.3_INIVELNAL_DICI_M_26", title: "IPC nacional, nivel general", publisher: "INDEC, vía SSPM", license: "CC BY 4.0", datasetUrl: "https://example.test/ipc", unit: "índice dic-2016=100" }],
-    data: [{
-      id: "sspm.148.3_INIVELNAL_DICI_M_26",
-      t: [17167, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30],
-      v: [100, 110, 120, 130, 140, 150, 160, 170, 180, 190, 200, 210],
-    }],
-  };
-  const ipc = buildIpcIndex(packed);
+  const ipc = buildIpcIndex(IPC_PACKED);
   assert.equal(ipc.schema, "ciutatis.ipc-nacional/1");
   assert.equal(ipc.months["2017-01"], 100);
   assert.equal(ipc.years["2017"].months, 12);
