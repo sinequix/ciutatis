@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import PublicApp from "./PublicApp";
-import { geoPath, isPublicPath, resolveRoute, type Locale } from "../lib/routes";
+import { isPublicPath, resolveRoute, type Locale } from "../lib/routes";
 import { jurisdictionLabel } from "../lib/geo-labels";
 import { fetchInstitution } from "../lib/institution-portal";
-import { buildMetadata, institutionMetadata, SITE_NAME } from "../lib/site-meta";
+import { buildMetadata, fallbackGeoMetadata, geoMetadata, institutionMetadata } from "../lib/site-meta";
 
 export function pathFromSlug(slug?: string[]): string {
   return `/${(slug ?? []).join("/")}`;
@@ -16,7 +16,7 @@ export function pathFromPrefixedSlug(prefix: string, slug?: string[]): string {
 
 // Entity metadata from the geo reference layer, fetched server-side (region
 // pages render dynamically on the worker; the two SSG samples fetch at build).
-async function geoMetadata(path: string, locale: Locale): Promise<Metadata | null> {
+async function loadGeoMetadata(path: string, locale: Locale): Promise<Metadata | null> {
   try {
     const base = process.env.API_INTERNAL_BASE || "https://admin.ciutatis.com";
     const response = await fetch(`${base}/api/public/geo/by-path?path=${encodeURIComponent(path)}`, {
@@ -30,45 +30,21 @@ async function geoMetadata(path: string, locale: Locale): Promise<Metadata | nul
       parents: { name: string }[];
       childCount: number;
     };
-    const chain = [...entity.parents.map((p) => p.name)].reverse().join(", ");
     const kind = jurisdictionLabel(locale, entity.jurisdictionType).toLowerCase();
-    return {
-      title: `${entity.name} — ${kind}${chain ? ` (${chain})` : ""}`,
-      description:
-        locale === "es"
-          ? `${entity.name} en el mapa cívico de Ciutatis: límites administrativos, jerarquía${
-              entity.childCount > 0 ? `, ${entity.childCount} territorios contenidos` : ""
-            }, pedidos públicos y datos cívicos abiertos.`
-          : `${entity.name} on the Ciutatis civic map: administrative boundaries, hierarchy${
-              entity.childCount > 0 ? `, ${entity.childCount} contained territories` : ""
-            }, public requests and open civic data.`,
-      // Id-based aliases canonicalize to the entity's real path.
-      alternates: geoAlternates(locale, entity.pathPrefix || path),
-    };
+    // Id-based aliases canonicalize to the entity's real path.
+    return geoMetadata(locale, path, entity, kind);
   } catch {
     return null;
   }
-}
-
-/** A map page is Spanish at its own address and English under /en: each is canonical in its language. */
-function geoAlternates(locale: Locale, path: string): Metadata["alternates"] {
-  return { canonical: geoPath(locale, path), languages: { es: path, en: geoPath("en", path), "x-default": path } };
 }
 
 export async function publicPageMetadata(path: string): Promise<Metadata> {
   if (!isPublicPath(path)) notFound();
   const state = resolveRoute(path);
   if (state.route === "region") {
-    const geo = state.regionPath ? await geoMetadata(state.regionPath, state.locale) : null;
+    const geo = state.regionPath ? await loadGeoMetadata(state.regionPath, state.locale) : null;
     if (geo) return geo;
-    return {
-      title: state.locale === "es" ? `Institución pública y lugar — ${SITE_NAME}` : `Public institution & place — ${SITE_NAME}`,
-      description:
-        state.locale === "es"
-          ? "Explorá una institución pública o un lugar en Ciutatis: reclamo, pedidos públicos y datos cívicos."
-          : "Explore a public institution or place on Ciutatis: claim, public requests, and civic data.",
-      alternates: state.regionPath ? geoAlternates(state.locale, state.regionPath) : undefined,
-    };
+    return fallbackGeoMetadata(state.locale, state.regionPath);
   }
   if (state.route === "portal" && state.portalSlug) {
     // The portal of an institution is read on the server for its name. One that is missing is still a page,
