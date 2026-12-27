@@ -32,6 +32,7 @@ import {
   contactRoutes,
   authRoutes,
   publicPortalRoutes,
+  publicOpenApiRoutes,
   collaborateRoutes,
   publicAuthRoutes,
   meRoutes,
@@ -53,6 +54,8 @@ export function createApp() {
 
   app.use("*", cors());
   app.onError(errorHandler);
+
+  app.route("/api/public", publicOpenApiRoutes());
 
   app.use("*", dbMiddleware);
   app.use("*", actorMiddleware);

@@ -20,6 +20,7 @@ export { accessRoutes } from "./access.js";
 export { contactRoutes } from "./contact.js";
 export { authRoutes } from "./auth.js";
 export { publicPortalRoutes } from "./public-portal.js";
+export { publicOpenApiRoutes } from "./public-openapi.js";
 export { collaborateRoutes } from "./collaborate.js";
 export { publicAuthRoutes } from "./public-auth.js";
 export { meRoutes } from "./me.js";
