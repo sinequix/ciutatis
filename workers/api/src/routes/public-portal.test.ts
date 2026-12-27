@@ -373,6 +373,19 @@ describe("how many follow-ups a connection may send", () => {
     for (let index = 1; index < MAX; index += 1) expect((await send()).status).toBe(201);
     expect((await send()).status).toBe(429);
   });
+
+  it("falls back to D1 when KV refuses to write, and still answers 429 with Retry-After", async () => {
+    const kv = env.CIUTATIS_SESSIONS as KVNamespace & { put: KVNamespace["put"] };
+    kv.put = async () => {
+      throw new Error("KV daily limit");
+    };
+    for (let index = 0; index < MAX; index += 1) expect((await send()).status, `request ${index + 1}`).toBe(201);
+    const over = await send();
+    expect(over.status).toBe(429);
+    expect(over.json.code).toBe("rate_limited");
+    expect(Number(over.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect(await countIssues()).toBe(MAX);
+  });
 });
 
 describe("an institution takes requests while the worker can wake an agent, or for a person while Workers AI is off", () => {

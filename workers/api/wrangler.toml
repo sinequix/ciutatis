@@ -34,8 +34,9 @@ PUBLIC_SITE_URL = "https://ciutatis.com"
 # Sender of the account emails. Its domain has to be onboarded to Email Sending.
 # It does nothing until the [[send_email]] binding below is on.
 AUTH_EMAIL_FROM = "cuentas@ciutatis.com"
-# Public key of the sign-up Turnstile widget. Empty = sign-up has no anti-bot
-# check, and each sign-up logs an error. Needs TURNSTILE_SECRET_KEY as well.
+# Public key of the sign-up Turnstile widget. The worker requires a token when
+# TURNSTILE_SECRET_KEY is set. Empty secret = sign-up has no anti-bot check, the
+# rate limit stays on, and each sign-up logs an error. The page needs both keys.
 TURNSTILE_SITE_KEY = ""
 
 # Off until the account is on Workers Paid and ciutatis.com is onboarded to Email

@@ -508,7 +508,9 @@ export const PUBLIC_OPENAPI_DOCUMENT = {
             content: { "application/json": { schema: { $ref: "#/components/schemas/PublicAuthSession" } } },
           },
           "400": { description: "Datos inválidos / Invalid data", content: json },
+          "403": { description: "Turnstile rechazado / Turnstile rejected", content: json },
           "409": { description: "El email ya existe / Email already exists", content: json },
+          "429": { description: "Límite de intentos / Rate limited", content: json },
         },
       },
     },
@@ -532,6 +534,7 @@ export const PUBLIC_OPENAPI_DOCUMENT = {
             content: { "application/json": { schema: { $ref: "#/components/schemas/PublicAuthSession" } } },
           },
           "400": { description: "Credenciales inválidas / Invalid credentials", content: json },
+          "429": { description: "Límite de intentos / Rate limited", content: json },
         },
       },
     },
@@ -550,6 +553,7 @@ export const PUBLIC_OPENAPI_DOCUMENT = {
             description: "Sesión cerrada / Session closed",
             content: { "application/json": { schema: { type: "object", properties: { success: { type: "boolean" } } } } },
           },
+          "429": { description: "Límite de intentos / Rate limited", content: json },
         },
       },
     },
@@ -566,6 +570,7 @@ export const PUBLIC_OPENAPI_DOCUMENT = {
         responses: {
           "200": { description: "Resultado del envío / Send outcome", content: { "application/json": { schema: { type: "object" } } } },
           "401": { description: "No hay sesión / Not signed in", content: json },
+          "429": { description: "Límite de intentos / Rate limited", content: json },
         },
       },
     },
@@ -586,6 +591,7 @@ export const PUBLIC_OPENAPI_DOCUMENT = {
         responses: {
           "200": { description: "Email verificado / Email verified", content: { "application/json": { schema: { type: "object", properties: { verified: { type: "boolean" } } } } } },
           "400": { description: "Enlace inválido / Invalid link", content: json },
+          "429": { description: "Límite de intentos / Rate limited", content: json },
         },
       },
     },
@@ -606,6 +612,7 @@ export const PUBLIC_OPENAPI_DOCUMENT = {
         responses: {
           "200": { description: "Pedido aceptado / Request accepted", content: { "application/json": { schema: { type: "object", properties: { requested: { type: "boolean" } } } } } },
           "400": { description: "Email inválido / Invalid email", content: json },
+          "429": { description: "Límite de intentos / Rate limited", content: json },
           "503": { description: "El sitio no puede enviar email / Site cannot send email", content: json },
         },
       },
@@ -631,6 +638,7 @@ export const PUBLIC_OPENAPI_DOCUMENT = {
         responses: {
           "200": { description: "Contraseña cambiada / Password changed", content: { "application/json": { schema: { type: "object", properties: { changed: { type: "boolean" } } } } } },
           "400": { description: "Enlace o contraseña inválidos / Invalid link or password", content: json },
+          "429": { description: "Límite de intentos / Rate limited", content: json },
         },
       },
     },

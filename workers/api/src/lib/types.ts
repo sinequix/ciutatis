@@ -31,7 +31,7 @@ export interface Env {
   DEPLOYMENT_EXPOSURE?: string;
   // Auth configuration
   AUTH_DISABLE_SIGNUP?: string;
-  // Public accounts. Without EMAIL and AUTH_EMAIL_FROM no email is sent, and without both Turnstile keys sign-up has no anti-bot check.
+  // Public accounts. Without EMAIL and AUTH_EMAIL_FROM no email is sent. Without TURNSTILE_SECRET_KEY sign-up has no anti-bot check.
   PUBLIC_SITE_URL?: string;
   EMAIL?: SendEmail;
   AUTH_EMAIL_FROM?: string;

@@ -9,17 +9,22 @@ type TurnstileEnv = Pick<Env, "TURNSTILE_SITE_KEY" | "TURNSTILE_SECRET_KEY" | "P
 
 export type TurnstileResult = "ok" | "rejected" | "unreachable";
 
+/** The secret is what lets the worker ask Cloudflare. Empty means sign-up degrades without the check. */
+export function turnstileRequired(env: TurnstileEnv): boolean {
+  return Boolean(env.TURNSTILE_SECRET_KEY?.trim());
+}
+
 /**
  * The key the page needs to draw the widget, or null when Turnstile is off.
- * It is on only with both keys: with one, either nobody could sign up or nothing would be checked.
+ * The page needs both keys. The worker still requires a token when only the secret is set.
  */
 export function turnstileSiteKey(env: TurnstileEnv): string | null {
-  return env.TURNSTILE_SITE_KEY && env.TURNSTILE_SECRET_KEY ? env.TURNSTILE_SITE_KEY : null;
+  return env.TURNSTILE_SITE_KEY && turnstileRequired(env) ? env.TURNSTILE_SITE_KEY : null;
 }
 
 /** Off is normal on a developer's machine. On the public site it has to show in the logs. */
 export function reportTurnstileOff(env: TurnstileEnv): void {
-  if (turnstileSiteKey(env) || isLocalSite(publicSite(env))) return;
+  if (turnstileRequired(env) || isLocalSite(publicSite(env))) return;
   console.error(
     "[public-auth] Turnstile is off: a sign-up was accepted without it. Set TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY.",
   );

@@ -233,7 +233,7 @@ describe("sessions", () => {
     const { cookie } = await signUp();
     expect((await call("POST", "/sign-out", { cookie })).maxAge).toBe(0);
     expect(await sessionOf(cookie)).toBeNull();
-    expect(kv.entries.size).toBe(0);
+    expect([...kv.entries.keys()].filter((key) => !key.startsWith("rate-limit:"))).toEqual([]);
   });
 
   it("asks caches not to keep any answer", async () => {
@@ -379,7 +379,7 @@ describe("password recovery", () => {
     expect(answer.json).toEqual({ changed: true });
     expect(await sessionOf(first.cookie)).toBeNull();
     expect(await sessionOf(second.cookie)).toBeNull();
-    expect(kv.entries.size).toBe(0);
+    expect([...kv.entries.keys()].filter((key) => !key.startsWith("rate-limit:"))).toEqual([]);
 
     expect((await signIn()).status).toBe(400);
     expect((await signIn("ana@example.com", "another password")).json.user.emailVerified).toBe(true);
@@ -576,20 +576,45 @@ describe("attempt limits", () => {
     expect(statuses).toEqual([...Array(10).fill(200), 429, 429]);
   });
 
-  it("deletes expired counters on sign-up, also when sending is off", async () => {
+  it("lets a connection try again after the window, also when sending is off", async () => {
     env.EMAIL = undefined;
-    for (let i = 0; i < 5; i++) await signIn(`p${i}@example.com`, "wrong", `198.51.100.${i}`);
-    expect(await db.select().from(authVerifications)).toHaveLength(10);
+    for (let i = 0; i < 10; i++) expect((await signUp(`p${i}@example.com`)).status).toBe(200);
+    expect((await signUp("overflow@example.com")).status).toBe(429);
     vi.setSystemTime(START.getTime() + HOUR);
-    await signUp();
-    expect(await db.select().from(authVerifications)).toHaveLength(1);
+    expect((await signUp("later@example.com")).status).toBe(200);
   });
 
   it("stores neither the connection nor the email", async () => {
     await signIn("nobody@example.com", "wrong", "198.51.100.7");
+    const storedKv = JSON.stringify([...kv.entries.entries()]);
+    expect(storedKv).toContain("rate-limit");
+    expect(storedKv).not.toMatch(/198\.51|nobody/);
+    const storedDb = JSON.stringify(await db.select().from(authVerifications));
+    expect(storedDb).not.toMatch(/198\.51|nobody/);
+  });
+
+  it("answers 429 with Retry-After when sign-up goes over the limit", async () => {
+    for (let i = 0; i < 10; i++) expect((await signUp(`p${i}@example.com`)).status).toBe(200);
+    const blocked = await signUp("overflow@example.com");
+    expect(blocked.status).toBe(429);
+    expect(blocked.json.code).toBe("rate_limited");
+    expect(blocked.json.error).toMatch(/Too many attempts/);
+    expect(Number(blocked.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect(Number(blocked.headers.get("retry-after"))).toBeLessThanOrEqual(60 * 60);
+  });
+
+  it("falls back to D1 when KV refuses to write, and still answers 429", async () => {
+    kv.put = async () => {
+      throw new Error("KV daily limit");
+    };
+    for (let i = 0; i < 10; i++) expect((await signUp(`p${i}@example.com`)).status).toBe(200);
+    const blocked = await signUp("overflow@example.com");
+    expect(blocked.status).toBe(429);
+    expect(blocked.json.code).toBe("rate_limited");
+    expect(Number(blocked.headers.get("retry-after"))).toBeGreaterThan(0);
     const stored = JSON.stringify(await db.select().from(authVerifications));
     expect(stored).toContain("rate-limit");
-    expect(stored).not.toMatch(/198\.51|nobody/);
+    expect(console.error).toHaveBeenCalledWith("[rate-limit] KV unavailable, falling back to D1", expect.anything());
   });
 
   it.each([
@@ -627,10 +652,26 @@ describe("Turnstile", () => {
     expect(console.error).not.toHaveBeenCalled();
   });
 
-  it("stays off with only one key", async () => {
-    env.TURNSTILE_SECRET_KEY = "secret-key";
+  it("stays off the page with only the site key, and still lets a sign-up through", async () => {
+    env.TURNSTILE_SITE_KEY = "site-key";
     expect((await call("GET", "/config")).json.turnstileSiteKey).toBeNull();
     expect((await signUp()).status).toBe(200);
+  });
+
+  it("requires a token when only the secret is set", async () => {
+    env.TURNSTILE_SECRET_KEY = "secret-key";
+    expect((await call("GET", "/config")).json.turnstileSiteKey).toBeNull();
+    expect((await signUp()).status).toBe(403);
+    expect(await db.select().from(authUsers)).toHaveLength(0);
+  });
+
+  it("keeps the sign-up rate limit when Turnstile is off", async () => {
+    expect((await call("GET", "/config")).json.turnstileSiteKey).toBeNull();
+    for (let i = 0; i < 10; i++) expect((await signUp(`p${i}@example.com`)).status).toBe(200);
+    const blocked = await signUp("overflow@example.com");
+    expect(blocked.status).toBe(429);
+    expect(blocked.json.code).toBe("rate_limited");
+    expect(Number(blocked.headers.get("retry-after"))).toBeGreaterThan(0);
   });
 
   it("accepts a good token and never exposes the secret", async () => {

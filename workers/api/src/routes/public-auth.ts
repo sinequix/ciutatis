@@ -11,7 +11,8 @@ import { LIMITS, clearAttempts, connectionOf, overLimit, signInOverLimit } from 
 import { forgetSessionCopies, isOperator, openSession, renewCitizenSession } from "../auth/sessions.js";
 import { emailAvailable, sendEmail, type EmailOutcome } from "../lib/email.js";
 import { publicSite } from "../lib/site-url.js";
-import { checkTurnstile, reportTurnstileOff, turnstileSiteKey } from "../lib/turnstile.js";
+import { publicIpRateLimit } from "../middleware/rate-limit.js";
+import { checkTurnstile, reportTurnstileOff, turnstileRequired, turnstileSiteKey } from "../lib/turnstile.js";
 
 // Public, self-serve citizen accounts. Same auth/user table as the admin, but a
 // distinct, ungated HTTP surface: anyone can register a citizen account here,
@@ -136,7 +137,7 @@ export function publicAuthRoutes() {
     if (limited) return limited;
     await afterResponse(c, purgeExpired(c.get("db")));
 
-    if (turnstileSiteKey(c.env)) {
+    if (turnstileRequired(c.env)) {
       const check = await checkTurnstile(c.env, body.turnstileToken, SIGN_UP_ACTION, c.req.header("cf-connecting-ip"));
       if (check === "unreachable") {
         return c.json({ error: "The anti-bot check is not answering", code: "turnstile_unreachable" }, 503);
@@ -206,7 +207,7 @@ export function publicAuthRoutes() {
     return c.json({ user: publicUser(user) });
   });
 
-  app.post("/sign-out", async (c) => {
+  app.post("/sign-out", publicIpRateLimit(LIMITS.signOutByConnection), async (c) => {
     const token = parseAuthCookie(c);
     if (token) {
       const closed = await c
