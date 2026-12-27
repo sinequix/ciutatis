@@ -22,6 +22,8 @@ All 135 municipalities of the Province of Buenos Aires:
 On each municipality page you can:
 
 - See yearly totals and the breakdown by concept.
+- Read those amounts as published (nominal), in constant pesos of the latest full IPC year, or per inhabitant.
+- See fiscal autonomy of provincial-origin revenue: decentralized taxes divided by total provincial transfers.
 - Compare per-resident figures with the other 134 municipalities: rank and provincial median.
 - Put any two municipalities side by side, starting with the one closest in population.
 - Download the yearly totals as CSV (opens cleanly in Excel).

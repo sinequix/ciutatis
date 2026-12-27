@@ -4,7 +4,8 @@
 // where its norms are published), from the open-data files that
 // scripts/civic-data builds into public/data/municipios/. Renders nothing when
 // no file exists for this entity, so it is safe on every geo page.
-// Amounts are nominal pesos as published; the section says so next to them.
+// Amounts can be shown as published (nominal), in constant pesos of the IPC
+// base year, or per inhabitant. Missing population or IPC never becomes NaN.
 
 import { useEffect, useMemo, useState } from "react";
 import { Download, ExternalLink, Landmark, ScrollText, Users } from "lucide-react";
@@ -12,6 +13,16 @@ import { Download, ExternalLink, Landmark, ScrollText, Users } from "lucide-reac
 import type { Locale } from "../../lib/routes";
 import MunicipioComparison from "./MunicipioComparison";
 import { annualCsv } from "./municipioCompare";
+import {
+  fiscalAutonomyOfYear,
+  ownResourcesOfYear,
+  populationForYear,
+  scaleMonthAmount,
+  scaleYearAmount,
+  type AmountMode,
+  type IpcIndex,
+  type PopulationLike,
+} from "./municipioFinance";
 
 type SeriesKey = "transferencias" | "tributos";
 
@@ -38,11 +49,14 @@ interface Series {
   recentMonths: { month: string; total: number }[];
 }
 
-interface Population {
+interface Population extends PopulationLike {
   source: Omit<SourceMeta, "coverage">;
   census: { year: number; value: number }[];
   latestProjection: { year: number; value: number } | null;
 }
+
+const IPC_PATH = "/data/municipios/ipc.json";
+const AMOUNT_MODES: AmountMode[] = ["nominal", "real", "perCapita"];
 
 export interface MunicipioFinance {
   schema: string;
@@ -69,8 +83,26 @@ const copy = {
     growth: (pct: string, from: number) => `${pct} since ${from}`,
     projection: (year: number) => `Projection ${year}`,
     financeTitle: "Revenue of provincial origin",
-    intro:
+    amountMode: "How to read the amounts",
+    modeNominal: "Nominal",
+    modeReal: "Real",
+    modePerCapita: "Per inhabitant",
+    introNominal:
       "Monthly transfers from the Province of Buenos Aires (revenue sharing and special funds) and provincial taxes collected by the municipio. Figures in current pesos, not adjusted for inflation.",
+    introReal: (year: number) =>
+      `The same amounts in constant pesos of ${year}, adjusted with the national CPI (INDEC). Years before the CPI series, or without a full price index, stay blank.`,
+    introPerCapita:
+      "The same amounts divided by population. The page uses the figure for that year when it exists, otherwise the 2022 census, otherwise the latest available count. A missing or zero population stays blank.",
+    realUnavailable: "Constant-peso figures need the national CPI file. Nominal amounts are shown instead.",
+    perCapitaUnavailable: "This municipio has no usable population figure, so per-inhabitant amounts stay blank.",
+    autonomyTitle: "Fiscal autonomy of provincial-origin revenue",
+    autonomyValue: (year: number) => `Share collected by the municipio, ${year}`,
+    autonomyFormula:
+      "Fiscal autonomy here is Descentralización Tributaria divided by total provincial transfers of the same year. Those decentralized taxes are the closest own-collection figure in this provincial dataset. Municipal fees and other local revenue are not in these files, so this is not the autonomy of the whole municipal budget.",
+    autonomyMissing: "The ratio stays blank when total transfers are missing or zero.",
+    autonomyOwn: "Decentralized taxes",
+    autonomyTotal: "Provincial transfers",
+    unavailable: "—",
     normsTitle: "Norms and official bulletin",
     normsBody:
       "Ordinances, decrees and resolutions of the municipio are published in its official bulletin on SIBOM, the Province's municipal bulletin system.",
@@ -79,7 +111,7 @@ const copy = {
     tributos: "Decentralized provincial taxes",
     lastYear: (year: number) => `Total ${year}`,
     partialYear: (year: number, months: number) => `${year} so far (${months} months)`,
-    previous: (year: number, pct: string) => `${pct} vs ${year} in current pesos`,
+    previous: (year: number, pct: string) => `${pct} vs ${year}`,
     breakdown: (year: number) => `Breakdown ${year}`,
     recent: "Last months",
     month: "Month",
@@ -92,6 +124,7 @@ const copy = {
     downloadCsv: "Download yearly totals (CSV)",
     dataset: "Open the dataset",
     to: "to",
+    ipcSource: "IPC",
   },
   es: {
     eyebrow: "Datos públicos",
@@ -101,17 +134,35 @@ const copy = {
     growth: (pct: string, from: number) => `${pct} desde ${from}`,
     projection: (year: number) => `Proyección ${year}`,
     financeTitle: "Recursos de origen provincial",
+    amountMode: "Cómo leer los montos",
+    modeNominal: "Nominal",
+    modeReal: "Real",
+    modePerCapita: "Por habitante",
+    introReal: (year: number) =>
+      `Los mismos montos en pesos constantes de ${year}, ajustados con el IPC nacional (INDEC). Los años anteriores a la serie del IPC, o sin un índice completo, quedan en blanco.`,
+    introPerCapita:
+      "Los mismos montos divididos por la población. La página usa el dato de ese año cuando existe; si no, el Censo 2022; si no, el último recuento disponible. Si falta la población o es cero, el valor queda en blanco.",
+    realUnavailable: "Los pesos constantes necesitan el archivo del IPC nacional. Mientras tanto se muestran los montos nominales.",
+    perCapitaUnavailable: "Este municipio no tiene un dato de población usable, así que los montos por habitante quedan en blanco.",
+    autonomyTitle: "Autonomía fiscal de los recursos de origen provincial",
+    autonomyValue: (year: number) => `Participación cobrada por el municipio, ${year}`,
+    autonomyFormula:
+      "La autonomía fiscal es, acá, la Descentralización Tributaria dividida por el total de transferencias provinciales del mismo año. Esos tributos descentralizados son el dato de cobro propio más cercano en este conjunto provincial. Las tasas municipales y el resto de los recursos locales no están en estos archivos, así que no es la autonomía de todo el presupuesto municipal.",
+    autonomyMissing: "El cociente queda en blanco cuando el total de transferencias falta o es cero.",
+    autonomyOwn: "Tributos descentralizados",
+    autonomyTotal: "Transferencias provinciales",
+    unavailable: "—",
     normsTitle: "Normas y boletín oficial",
     normsBody:
       "Las ordenanzas, decretos y resoluciones del municipio se publican en su boletín oficial en SIBOM, el sistema de boletines municipales de la Provincia.",
     normsLink: "Abrir el boletín municipal",
-    intro:
+    introNominal:
       "Transferencias mensuales de la Provincia de Buenos Aires (coparticipación y fondos específicos) y tributos provinciales que cobra el municipio. Montos en pesos corrientes, sin ajustar por inflación.",
     transferencias: "Transferencias provinciales",
     tributos: "Tributos provinciales descentralizados",
     lastYear: (year: number) => `Total ${year}`,
     partialYear: (year: number, months: number) => `${year} hasta ahora (${months} meses)`,
-    previous: (year: number, pct: string) => `${pct} frente a ${year}, en pesos corrientes`,
+    previous: (year: number, pct: string) => `${pct} frente a ${year}`,
     breakdown: (year: number) => `Composición ${year}`,
     recent: "Últimos meses",
     month: "Mes",
@@ -124,6 +175,7 @@ const copy = {
     downloadCsv: "Descargar totales anuales (CSV)",
     dataset: "Abrir el conjunto de datos",
     to: "a",
+    ipcSource: "IPC",
   },
 };
 
@@ -131,9 +183,43 @@ export function financeDataPath(geoId: string): string {
   return `/data/municipios/${geoId.replace(":", "-")}.json`;
 }
 
+function introForMode(locale: Locale, mode: AmountMode, ipc: IpcIndex | null): string {
+  const t = copy[locale];
+  switch (mode) {
+    case "nominal":
+      return t.introNominal;
+    case "real":
+      return ipc ? t.introReal(ipc.baseYear) : t.realUnavailable;
+    case "perCapita":
+      return t.introPerCapita;
+    default: {
+      const exhaustive: never = mode;
+      return exhaustive;
+    }
+  }
+}
+
+function modeLabel(locale: Locale, mode: AmountMode): string {
+  const t = copy[locale];
+  switch (mode) {
+    case "nominal":
+      return t.modeNominal;
+    case "real":
+      return t.modeReal;
+    case "perCapita":
+      return t.modePerCapita;
+    default: {
+      const exhaustive: never = mode;
+      return exhaustive;
+    }
+  }
+}
+
 export default function MunicipalFinanceSection({ locale, geoId }: { locale: Locale; geoId: string }) {
   const t = copy[locale];
   const [data, setData] = useState<MunicipioFinance | null>(null);
+  const [ipc, setIpc] = useState<IpcIndex | null>(null);
+  const [mode, setMode] = useState<AmountMode>("nominal");
 
   useEffect(() => {
     let cancelled = false;
@@ -153,10 +239,29 @@ export default function MunicipalFinanceSection({ locale, geoId }: { locale: Loc
     };
   }, [geoId]);
 
+  useEffect(() => {
+    let cancelled = false;
+    fetch(IPC_PATH, { headers: { Accept: "application/json" } })
+      .then(async (response) => {
+        if (!response.ok) return null;
+        if (!(response.headers.get("content-type") ?? "").includes("json")) return null;
+        return (await response.json()) as IpcIndex;
+      })
+      .then((payload) => {
+        if (!cancelled && payload?.schema === "ciutatis.ipc-nacional/1" && payload.years && payload.months) setIpc(payload);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   if (!data) return null;
   const keys = (["transferencias", "tributos"] as const).filter((k) => (data.series[k]?.years.length ?? 0) > 0);
   const sibomId = SIBOM_CITY_IDS[geoId];
   if (keys.length === 0 && !data.population?.census.length) return null;
+  const people = populationForYear(data.population);
+  const activeMode: AmountMode = mode === "real" && !ipc ? "nominal" : mode;
 
   return (
     <section className="rounded-2xl border border-[var(--border)] bg-white/80 p-6 shadow-sm sm:p-8" aria-labelledby="municipal-data-title">
@@ -173,10 +278,54 @@ export default function MunicipalFinanceSection({ locale, geoId }: { locale: Loc
       {keys.length > 0 ? (
         <div className="mt-10">
           <h3 className="text-xl font-semibold text-[var(--ink)]">{t.financeTitle}</h3>
-          <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[var(--muted-strong)]">{t.intro}</p>
+          <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label={t.amountMode}>
+            {AMOUNT_MODES.map((option) => (
+              <button
+                key={option}
+                type="button"
+                aria-pressed={mode === option}
+                onClick={() => setMode(option)}
+                className={`rounded-lg border px-3 py-1.5 text-sm ${
+                  mode === option
+                    ? "border-[var(--ink)] bg-[var(--ink)] text-white"
+                    : "border-[var(--border)] bg-white text-[var(--ink)]"
+                }`}
+              >
+                {modeLabel(locale, option)}
+              </button>
+            ))}
+          </div>
+          <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[var(--muted-strong)]">{introForMode(locale, mode, ipc)}</p>
+          {mode === "real" && ipc ? (
+            <p className="mt-2 text-xs leading-relaxed text-[var(--muted)]">
+              {t.ipcSource}: {ipc.publisher}, «{ipc.title}». {t.license}: {ipc.license}.{" "}
+              <a href={ipc.datasetUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 underline hover:text-[var(--ink)]">
+                {t.dataset}
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            </p>
+          ) : null}
+          {mode === "perCapita" && !people ? (
+            <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[var(--muted-strong)]">{t.perCapitaUnavailable}</p>
+          ) : null}
+          {data.series.transferencias?.years.length ? (
+            <AutonomyBlock
+              locale={locale}
+              transfers={data.series.transferencias}
+              taxes={data.series.tributos}
+            />
+          ) : null}
           <div className="mt-6 space-y-12">
             {keys.map((key) => (
-              <SeriesBlock key={key} locale={locale} label={t[key]} series={data.series[key]!} />
+              <SeriesBlock
+                key={key}
+                locale={locale}
+                label={t[key]}
+                series={data.series[key]!}
+                mode={activeMode}
+                population={data.population}
+                ipc={ipc}
+              />
             ))}
           </div>
         </div>
@@ -278,12 +427,78 @@ function PopulationBlock({ locale, population }: { locale: Locale; population: P
   );
 }
 
-function SeriesBlock({ locale, label, series }: { locale: Locale; label: string; series: Series }) {
+function formatAmount(locale: Locale, mode: AmountMode, value: number | null, unavailable: string): string {
+  if (value == null || !Number.isFinite(value)) return unavailable;
+  const digits = mode === "perCapita" ? 2 : 0;
+  return new Intl.NumberFormat(locale === "es" ? "es-AR" : "en-US", {
+    style: "currency",
+    currency: "ARS",
+    maximumFractionDigits: digits,
+    minimumFractionDigits: mode === "perCapita" ? 2 : 0,
+  }).format(value);
+}
+
+function AutonomyBlock({
+  locale,
+  transfers,
+  taxes,
+}: {
+  locale: Locale;
+  transfers: Series;
+  taxes?: Series;
+}) {
   const t = copy[locale];
   const money = useMemo(
     () => new Intl.NumberFormat(locale === "es" ? "es-AR" : "en-US", { style: "currency", currency: "ARS", maximumFractionDigits: 0 }),
     [locale],
   );
+  const fullYears = transfers.years.filter((y) => y.monthsReported === 12);
+  const last = fullYears.at(-1) ?? transfers.years.at(-1);
+  if (!last) return null;
+  const taxYear = taxes?.years.find((y) => y.year === last.year);
+  const own = ownResourcesOfYear(last, taxYear);
+  const ratio = fiscalAutonomyOfYear(last, taxYear);
+  const pct = ratio == null ? t.unavailable : `${(ratio * 100).toFixed(1)}%`;
+
+  return (
+    <div className="mt-6 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
+      <h4 className="text-lg font-semibold text-[var(--ink)]">{t.autonomyTitle}</h4>
+      <dl className="mt-4 grid gap-4 sm:grid-cols-3">
+        <div>
+          <dt className="text-xs uppercase tracking-[0.15em] text-[var(--muted)]">{t.autonomyValue(last.year)}</dt>
+          <dd className="mt-2 text-2xl font-semibold text-[var(--ink)]">{pct}</dd>
+        </div>
+        <div>
+          <dt className="text-xs uppercase tracking-[0.15em] text-[var(--muted)]">{t.autonomyOwn}</dt>
+          <dd className="mt-2 text-lg font-semibold text-[var(--ink)]">{own == null ? t.unavailable : money.format(own)}</dd>
+        </div>
+        <div>
+          <dt className="text-xs uppercase tracking-[0.15em] text-[var(--muted)]">{t.autonomyTotal}</dt>
+          <dd className="mt-2 text-lg font-semibold text-[var(--ink)]">{money.format(last.total)}</dd>
+        </div>
+      </dl>
+      <p className="mt-3 max-w-3xl text-sm leading-relaxed text-[var(--muted-strong)]">{t.autonomyFormula}</p>
+      {ratio == null ? <p className="mt-2 text-sm leading-relaxed text-[var(--muted-strong)]">{t.autonomyMissing}</p> : null}
+    </div>
+  );
+}
+
+function SeriesBlock({
+  locale,
+  label,
+  series,
+  mode,
+  population,
+  ipc,
+}: {
+  locale: Locale;
+  label: string;
+  series: Series;
+  mode: AmountMode;
+  population?: Population;
+  ipc: IpcIndex | null;
+}) {
+  const t = copy[locale];
   const monthFmt = useMemo(
     () => new Intl.DateTimeFormat(locale === "es" ? "es-AR" : "en-US", { month: "short", year: "numeric", timeZone: "UTC" }),
     [locale],
@@ -294,13 +509,19 @@ function SeriesBlock({ locale, label, series }: { locale: Locale; label: string;
   const before = fullYears.length > 1 ? fullYears.at(-2)! : null;
   const current = series.years.at(-1)!;
   const partial = current.monthsReported < 12 && current.year > last.year ? current : null;
-  const change = before && before.total > 0 ? (last.total / before.total - 1) * 100 : null;
+  const scaleYear = (row: YearRow, amount: number) =>
+    scaleYearAmount(amount, mode, { year: row.year, monthsReported: row.monthsReported, population, ipc });
+  const lastValue = scaleYear(last, last.total);
+  const beforeValue = before ? scaleYear(before, before.total) : null;
+  const change = beforeValue != null && beforeValue > 0 && lastValue != null ? (lastValue / beforeValue - 1) * 100 : null;
   // The province lists some concepts with a zero amount; they add nothing to the breakdown.
   const concepts = Object.entries(last.byConcept).filter(([, value]) => value !== 0);
-  const conceptMax = Math.max(...concepts.map(([, v]) => v), 1);
-  const barWidth = (amount: number) => `${Math.min(100, Math.max(0, (amount / conceptMax) * 100))}%`;
+  const scaledConcepts = concepts.map(([concept, amount]) => [concept, scaleYear(last, amount)] as const);
+  const conceptMax = Math.max(...scaledConcepts.map(([, v]) => v ?? 0), 1);
+  const barWidth = (amount: number | null) => `${Math.min(100, Math.max(0, ((amount ?? 0) / conceptMax) * 100))}%`;
   const share = (amount: number) => (last.total > 0 ? `${((amount / last.total) * 100).toFixed(1)}%` : "—");
   const { source } = series;
+  const show = (value: number | null) => formatAmount(locale, mode, value, t.unavailable);
 
   return (
     <div>
@@ -311,8 +532,8 @@ function SeriesBlock({ locale, label, series }: { locale: Locale; label: string;
           <dt className="text-xs uppercase tracking-[0.15em] text-[var(--muted)]">
             {last.monthsReported === 12 ? t.lastYear(last.year) : t.partialYear(last.year, last.monthsReported)}
           </dt>
-          <dd className="mt-2 text-2xl font-semibold text-[var(--ink)]">{money.format(last.total)}</dd>
-          {change != null && before ? (
+          <dd className="mt-2 text-2xl font-semibold text-[var(--ink)]">{show(lastValue)}</dd>
+          {change != null && before && Number.isFinite(change) ? (
             <dd className="mt-1 text-sm text-[var(--muted-strong)]">
               {t.previous(before.year, `${change >= 0 ? "+" : ""}${change.toFixed(0)}%`)}
             </dd>
@@ -321,7 +542,7 @@ function SeriesBlock({ locale, label, series }: { locale: Locale; label: string;
         {partial ? (
           <div className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-4">
             <dt className="text-xs uppercase tracking-[0.15em] text-[var(--muted)]">{t.partialYear(partial.year, partial.monthsReported)}</dt>
-            <dd className="mt-2 text-2xl font-semibold text-[var(--ink)]">{money.format(partial.total)}</dd>
+            <dd className="mt-2 text-2xl font-semibold text-[var(--ink)]">{show(scaleYear(partial, partial.total))}</dd>
           </div>
         ) : null}
       </dl>
@@ -331,12 +552,12 @@ function SeriesBlock({ locale, label, series }: { locale: Locale; label: string;
           <div>
             <h5 className="text-sm font-semibold text-[var(--muted-strong)]">{t.breakdown(last.year)}</h5>
             <ul className="mt-3 space-y-2">
-              {concepts.map(([concept, amount]) => (
+              {scaledConcepts.map(([concept, amount], index) => (
                 <li key={concept}>
                   <div className="flex justify-between gap-4 text-sm">
                     <span className="text-[var(--ink)]">{concept}</span>
                     <span className="shrink-0 tabular-nums text-[var(--muted-strong)]">
-                      {money.format(amount)} · {share(amount)}
+                      {show(amount)} · {share(concepts[index]![1])}
                     </span>
                   </div>
                   <div className="mt-1 h-1.5 rounded-full bg-[var(--border)]" aria-hidden="true">
@@ -361,7 +582,9 @@ function SeriesBlock({ locale, label, series }: { locale: Locale; label: string;
               {[...series.recentMonths].reverse().map((m) => (
                 <tr key={m.month} className="border-t border-[var(--border)]">
                   <td className="py-1.5 text-[var(--ink)]">{monthFmt.format(new Date(`${m.month}-01T00:00:00Z`))}</td>
-                  <td className="py-1.5 text-right tabular-nums text-[var(--muted-strong)]">{money.format(m.total)}</td>
+                  <td className="py-1.5 text-right tabular-nums text-[var(--muted-strong)]">
+                    {show(scaleMonthAmount(m.total, m.month, mode, { year: Number(m.month.slice(0, 4)), population, ipc }))}
+                  </td>
                 </tr>
               ))}
             </tbody>
