@@ -100,6 +100,9 @@ test("the addresses that existed keep their page and their language", () => {
   for (const [path, locale, route] of same) assert.deepEqual(resolveRoute(path), { locale, route }, path);
   assert.equal(sharePath("es", "x1"), "/es/economia/p/x1");
   assert.equal(sharePath("en", "x1"), "/economy/p/x1");
+  assert.deepEqual(resolveRoute("/economy/p/x1"), { locale: "en", route: "economy" });
+  assert.deepEqual(resolveRoute("/en/economy/p/x1"), { locale: "en", route: "economy" });
+  assert.deepEqual(resolveRoute("/es/economia/p/x1"), { locale: "es", route: "economy" });
 });
 
 test("the Spanish home is the root, and /es stays as another address of it", () => {
@@ -255,6 +258,9 @@ test("the script of the layout says the language that resolveRoute() reads", () 
     "/en/ar/municipio/7000-tandil",
     "/ar/provincia/buenos-aires",
     "/en/ar/provincia/buenos-aires",
+    "/economy/p/x1",
+    "/en/economy/p/x1",
+    "/es/economia/p/x1",
     "/portal/ciutatis",
     "/portal/requests/abc-123",
     "/en/portal/ciutatis",

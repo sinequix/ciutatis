@@ -5,9 +5,8 @@ import { OG_LOCALE, SITE_NAME, SITE_REPOSITORY, SITE_URL, getRouteMeta } from ".
 
 /**
  * The document of every page, and its default metadata. There are two root layouts, because the
- * language of `<html>` can only be told by one: `(site)` for the whole site, which is Spanish, and `(en)`
- * for the pages that are only in English and are made on each request. Both are this document, so they
- * cannot drift.
+ * language of `<html>` can only be told by one: `(site)` for the Spanish pages, and `(en)` for every
+ * English public address. Both are this document, so they cannot drift.
  */
 
 // The defaults are the Spanish home page's: Spanish is the language of the site. A page with metadata of its own replaces them.
