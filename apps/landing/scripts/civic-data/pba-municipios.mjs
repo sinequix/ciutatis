@@ -4,16 +4,30 @@
 // CC BY 4.0). One JSON per municipio goes to public/data/municipios/, named
 // after the Ciutatis geo entity id (ar:060791 -> ar-060791.json), plus an
 // index.json. Amounts are nominal pesos, exactly as published.
+// The site then shows those amounts as nominal, real (IPC) or per inhabitant,
+// and the fiscal-autonomy ratio of the provincial-origin series.
 //
 // Usage:
 //   node scripts/civic-data/pba-municipios.mjs [--out <dir>]
 //     [--transferencias <csv>] [--tributos <csv>] [--poblacion <csv>]
+//     [--ipc-snapshot <packed economy snapshot>]
 //   Each source is a path or a URL. Without one, the script asks the catalog
 //   API for the current file of that series.
 
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+export {
+  fiscalAutonomy,
+  fiscalAutonomyOfYear,
+  ownResourcesOfYear,
+  perCapitaAmount,
+  populationForYear,
+  safeRatio,
+  scaleMonthAmount,
+  scaleYearAmount,
+} from "../../app/geo/municipioFinance.ts";
 
 const DATASET_URL = "https://catalogo.datos.gba.gob.ar/dataset/transferencias-municipios";
 const RESOURCE_BASE =
@@ -348,6 +362,61 @@ export function buildIndex(files, retrievedAt) {
   return { schema: "ciutatis.municipio-finance-index/2", retrievedAt, comparisonYears: years, municipios };
 }
 
+export const IPC_SERIES_ID = "sspm.148.3_INIVELNAL_DICI_M_26";
+const DAY_MS = 86_400_000;
+
+const isoMonthFromDay = (day) => new Date(day * DAY_MS).toISOString().slice(0, 7);
+
+// Compact IPC file for the municipio pages. The packed economy snapshot
+// already carries INDEC's national CPI; this writes the monthly index and
+// the yearly averages the finance section uses to show constant pesos.
+export function buildIpcIndex(packed, seriesId = IPC_SERIES_ID) {
+  if (packed?.format !== "packed-1" || !Array.isArray(packed.series) || !Array.isArray(packed.data)) {
+    throw new Error("IPC snapshot is not a packed-1 economy file");
+  }
+  const meta = packed.series.find((row) => row.id === seriesId);
+  const column = packed.data.find((row) => row.id === seriesId);
+  if (!meta || !column || !Array.isArray(column.t) || !Array.isArray(column.v)) {
+    throw new Error(`IPC series ${seriesId} is missing from the economy snapshot`);
+  }
+  const months = {};
+  const byYear = new Map();
+  let day = 0;
+  const length = Math.min(column.t.length, column.v.length);
+  for (let i = 0; i < length; i++) {
+    day = i === 0 ? Number(column.t[i]) : day + Number(column.t[i]);
+    const value = Number(column.v[i]);
+    if (!Number.isFinite(day) || !Number.isFinite(value) || value <= 0) continue;
+    const month = isoMonthFromDay(day);
+    months[month] = value;
+    const year = Number(month.slice(0, 4));
+    const list = byYear.get(year) ?? [];
+    list.push(value);
+    byYear.set(year, list);
+  }
+  if (Object.keys(months).length === 0) throw new Error(`IPC series ${seriesId} has no usable observations`);
+  const years = {};
+  const fullYears = [];
+  for (const [year, values] of [...byYear.entries()].sort((a, b) => a[0] - b[0])) {
+    const average = Math.round((values.reduce((sum, n) => sum + n, 0) / values.length) * 1e6) / 1e6;
+    years[String(year)] = { average, months: values.length };
+    if (values.length === 12) fullYears.push(year);
+  }
+  if (fullYears.length === 0) throw new Error(`IPC series ${seriesId} has no full year`);
+  return {
+    schema: "ciutatis.ipc-nacional/1",
+    seriesId,
+    title: meta.title,
+    publisher: meta.publisher,
+    license: meta.license,
+    datasetUrl: meta.datasetUrl,
+    unit: meta.unit,
+    baseYear: Math.max(...fullYears),
+    months,
+    years,
+  };
+}
+
 const withoutDates = (value) =>
   JSON.stringify(value, (key, v) => (key === "retrievedAt" ? undefined : v));
 
@@ -372,6 +441,7 @@ async function main() {
   };
   const here = path.dirname(fileURLToPath(import.meta.url));
   const outDir = path.resolve(opt("--out", path.join(here, "..", "..", "public", "data", "municipios")));
+  const ipcSnapshot = path.resolve(opt("--ipc-snapshot", path.join(here, "..", "..", "..", "..", "packages", "economy", "snapshots", "panel.json")));
   const retrievedAt = new Date().toISOString().slice(0, 10);
 
   const given = { transferencias: opt("--transferencias"), tributos: opt("--tributos"), poblacion: opt("--poblacion") };
@@ -396,6 +466,12 @@ async function main() {
     if (await writeIfChanged(path.join(outDir, `${geoId.replace(":", "-")}.json`), file)) changed++;
   }
   await writeIfChanged(path.join(outDir, "index.json"), buildIndex(files, retrievedAt));
+  try {
+    const ipc = buildIpcIndex(JSON.parse(await readFile(ipcSnapshot, "utf8")));
+    if (await writeIfChanged(path.join(outDir, "ipc.json"), ipc)) changed++;
+  } catch (error) {
+    console.warn(`Could not refresh the IPC index (${error.message}); real amounts stay unavailable until ipc.json is present.`);
+  }
   console.log(`${files.size} municipios, ${changed} files changed in ${outDir}`);
 }
 

@@ -7,11 +7,21 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
-import { aggregateSeries, buildIndex, buildMunicipioFiles, comparisonYear, DEFAULT_MIN_MUNICIPIOS, geoIdForPartido, minMunicipios, parseCsv, parsePopulation, pickResourceUrl, writeIfChanged } from "./pba-municipios.mjs";
+import { aggregateSeries, buildIndex, buildIpcIndex, buildMunicipioFiles, comparisonYear, DEFAULT_MIN_MUNICIPIOS, fiscalAutonomy, fiscalAutonomyOfYear, geoIdForPartido, minMunicipios, ownResourcesOfYear, parseCsv, parsePopulation, perCapitaAmount, pickResourceUrl, populationForYear, scaleYearAmount, writeIfChanged } from "./pba-municipios.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // The fixtures hold a handful of municipios, not the province's 135.
 const SMALL_FIXTURE = { env: { ...process.env, CIVIC_DATA_MIN_MUNICIPIOS: "1" } };
+
+const IPC_PACKED = {
+  format: "packed-1",
+  series: [{ id: "sspm.148.3_INIVELNAL_DICI_M_26", title: "IPC nacional, nivel general", publisher: "INDEC, vía SSPM", license: "CC BY 4.0", datasetUrl: "https://example.test/ipc", unit: "índice dic-2016=100" }],
+  data: [{
+    id: "sspm.148.3_INIVELNAL_DICI_M_26",
+    t: [17167, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30],
+    v: [100, 110, 120, 130, 140, 150, 160, 170, 180, 190, 200, 210],
+  }],
+};
 
 // Rows in the published format (BOM, unquoted text, dot decimals).
 const TRANSFERS = `﻿anio,mes,municipio_id,municipio_nombre,concepto,monto
@@ -128,12 +138,17 @@ test("the command line writes the files and the index", async (t) => {
   await writeFile(taxes, TAXES);
   const pop = path.join(dir, "p.csv");
   await writeFile(pop, POPULATION);
+  const ipcSnapshot = path.join(dir, "ipc-snapshot.json");
+  await writeFile(ipcSnapshot, JSON.stringify(IPC_PACKED));
   const out = path.join(dir, "out");
   await promisify(execFile)(process.execPath, [
     path.join(here, "pba-municipios.mjs"),
-    "--out", out, "--transferencias", csv, "--tributos", taxes, "--poblacion", pop,
+    "--out", out, "--transferencias", csv, "--tributos", taxes, "--poblacion", pop, "--ipc-snapshot", ipcSnapshot,
   ], SMALL_FIXTURE);
-  assert.deepEqual((await readdir(out)).sort(), ["ar-060007.json", "ar-060466.json", "ar-060791.json", "index.json"]);
+  assert.deepEqual((await readdir(out)).sort(), ["ar-060007.json", "ar-060466.json", "ar-060791.json", "index.json", "ipc.json"]);
+  const ipc = JSON.parse(await readFile(path.join(out, "ipc.json"), "utf8"));
+  assert.equal(ipc.schema, "ciutatis.ipc-nacional/1");
+  assert.equal(ipc.baseYear, 2017);
   const index = JSON.parse(await readFile(path.join(out, "index.json"), "utf8"));
   assert.equal(index.municipios.length, 3);
   const tandil = JSON.parse(await readFile(path.join(out, "ar-060791.json"), "utf8"));
@@ -234,6 +249,82 @@ test("keeps census counts apart from projections", () => {
     latestProjection: { year: 2025, value: 145893 },
   });
   assert.deepEqual(byMunicipio.get("ar:060466").census, [{ year: 2022, value: 4705 }]);
+});
+
+test("per capita divides by a usable population and stays blank otherwise", () => {
+  assert.equal(perCapitaAmount(1000, 100), 10);
+  assert.equal(perCapitaAmount(1000, 0), null);
+  assert.equal(perCapitaAmount(1000, null), null);
+  assert.equal(perCapitaAmount(1000, undefined), null);
+  assert.equal(perCapitaAmount(null, 100), null);
+  assert.equal(Number.isFinite(perCapitaAmount(1000, 0)), false);
+});
+
+test("picks Censo 2022 when the year has no population of its own", () => {
+  const population = {
+    census: [
+      { year: 2010, value: 123871 },
+      { year: 2022, value: 145575 },
+    ],
+    latestProjection: { year: 2025, value: 145893 },
+  };
+  assert.deepEqual(populationForYear(population, 2022), { year: 2022, value: 145575, census: true });
+  assert.deepEqual(populationForYear(population, 2025), { year: 2025, value: 145893, census: false });
+  assert.deepEqual(populationForYear(population, 2018), { year: 2022, value: 145575, census: true });
+  assert.equal(populationForYear({ census: [{ year: 2022, value: 0 }], latestProjection: null }, 2022), null);
+  assert.equal(populationForYear(null, 2022), null);
+});
+
+test("fiscal autonomy is decentralized taxes over total provincial transfers", () => {
+  const transfers = {
+    year: 2024,
+    monthsReported: 12,
+    total: 200,
+    byConcept: { "Coparticipación Bruta": 180, "Descentralización Tributaria": 20 },
+  };
+  assert.equal(ownResourcesOfYear(transfers), 20);
+  assert.equal(fiscalAutonomy(20, 200), 0.1);
+  assert.equal(fiscalAutonomyOfYear(transfers), 0.1);
+  assert.equal(fiscalAutonomy(20, 0), null);
+  assert.equal(fiscalAutonomy(20, null), null);
+  assert.equal(fiscalAutonomyOfYear({ year: 2024, monthsReported: 12, total: 0, byConcept: { "Descentralización Tributaria": 5 } }), null);
+  assert.equal(
+    fiscalAutonomyOfYear(
+      { year: 2024, monthsReported: 12, total: 200, byConcept: { "Coparticipación Bruta": 200 } },
+      { year: 2024, monthsReported: 12, total: 20, byConcept: {} },
+    ),
+    0.1,
+  );
+});
+
+test("real and per-inhabitant scaling never returns NaN or Infinity", () => {
+  const ipc = {
+    schema: "ciutatis.ipc-nacional/1",
+    seriesId: "x",
+    title: "IPC",
+    publisher: "INDEC",
+    license: "CC BY 4.0",
+    datasetUrl: "https://example.test",
+    unit: "índice",
+    baseYear: 2025,
+    months: { "2024-01": 100, "2025-01": 200 },
+    years: { "2024": { average: 100, months: 12 }, "2025": { average: 200, months: 12 }, "2016": { average: 100, months: 1 } },
+  };
+  const population = { census: [{ year: 2022, value: 50 }], latestProjection: null };
+  assert.equal(scaleYearAmount(400, "nominal", { year: 2024, monthsReported: 12, population, ipc }), 400);
+  assert.equal(scaleYearAmount(400, "real", { year: 2024, monthsReported: 12, population, ipc }), 800);
+  assert.equal(scaleYearAmount(400, "perCapita", { year: 2024, monthsReported: 12, population, ipc }), 8);
+  assert.equal(scaleYearAmount(400, "real", { year: 2016, monthsReported: 12, population, ipc }), null);
+  assert.equal(scaleYearAmount(400, "perCapita", { year: 2024, monthsReported: 12, population: { census: [{ year: 2022, value: 0 }] }, ipc }), null);
+  assert.equal(scaleYearAmount(400, "real", { year: 2024, monthsReported: 12, population, ipc: null }), null);
+});
+
+test("builds a compact IPC index from the packed economy snapshot", () => {
+  const ipc = buildIpcIndex(IPC_PACKED);
+  assert.equal(ipc.schema, "ciutatis.ipc-nacional/1");
+  assert.equal(ipc.months["2017-01"], 100);
+  assert.equal(ipc.years["2017"].months, 12);
+  assert.equal(ipc.baseYear, 2017);
 });
 
 test("leaves a file untouched when only the retrieval date changed", async (t) => {
