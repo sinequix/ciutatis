@@ -15,6 +15,7 @@ const ECONOMY_API_BASE = (process.env.ECONOMY_API_BASE || "").replace(/\/$/, "")
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  experimental: { globalNotFound: true },
   transpilePackages: ["@ciutatis/economy", "@ui-sdk/react", "@ui-sdk/core"],
   // The admin SPA (moved from the former Vite app) was bundled by Vite without
   // type-checking the files its tsconfig excluded, and without lint gating.

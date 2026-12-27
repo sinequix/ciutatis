@@ -12,7 +12,7 @@
 
 - SDK captures + `/monitoring` tunnel posts succeed from the browser.
 - Ingest returns **429** `organization:error_usage_exceeded` for thcargentina — events are dropped until org error quota is raised or the billing period resets.
-- After quota clears, re-test via `/sentry-example-page`.
+- After quota clears, re-test by throwing a client error on a public page. The former `/sentry-example-page` is gone and answers 404.
 
 ## What is instrumented
 
@@ -22,7 +22,7 @@
 - App Router: `app/global-error.tsx`, `app/error.tsx`
 - Tunnel: `/monitoring` (ad-blocker bypass)
 - Source maps: `withSentryConfig` + `SENTRY_AUTH_TOKEN`
-- Verify: `/sentry-example-page` (noindex)
+- Verify: trigger a client error on a public page; `/sentry-example-page` must answer 404
 
 ## Env
 

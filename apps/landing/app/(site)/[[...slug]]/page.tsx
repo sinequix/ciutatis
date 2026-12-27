@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
+import { notFound } from "next/navigation";
 import PublicApp from "../../PublicApp";
-import { allLocalizedPaths, geoPath, resolveRoute, type Locale } from "../../../lib/routes";
+import { allLocalizedPaths, geoPath, isPublicPath, resolveRoute, type Locale } from "../../../lib/routes";
 import { jurisdictionLabel } from "../../../lib/geo-labels";
 import { fetchInstitution } from "../../../lib/institution-portal";
 import { buildMetadata, institutionMetadata, SITE_NAME } from "../../../lib/site-meta";
@@ -64,7 +65,9 @@ function geoAlternates(locale: Locale, path: string): Metadata["alternates"] {
 
 export async function generateMetadata({ params }: { params: Promise<{ slug?: string[] }> }): Promise<Metadata> {
   const { slug } = await params;
-  const state = resolveRoute(`/${(slug ?? []).join("/")}`);
+  const path = `/${(slug ?? []).join("/")}`;
+  if (!isPublicPath(path)) notFound();
+  const state = resolveRoute(path);
   if (state.route === "region") {
     const geo = state.regionPath ? await geoMetadata(state.regionPath, state.locale) : null;
     if (geo) return geo;
@@ -92,5 +95,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug?: st
 
 export default async function PublicCatchAllPage({ params }: { params: Promise<{ slug?: string[] }> }) {
   const { slug } = await params;
-  return <PublicApp initialRouteState={resolveRoute(`/${(slug ?? []).join("/")}`)} />;
+  const path = `/${(slug ?? []).join("/")}`;
+  if (!isPublicPath(path)) notFound();
+  return <PublicApp initialRouteState={resolveRoute(path)} />;
 }
