@@ -4,10 +4,12 @@ import type { AppContext } from "../lib/types.js";
 import { hmacSha256 } from "../lib/crypto.js";
 
 /**
- * Attempt counters for the public account routes and the operators' sign-in.
+ * Attempt counters for the public account routes, the public portal writes, and
+ * the operators' sign-in.
  *
- * They are kept in D1 and not in KV: KV reads can be a minute old, and the free
- * plan's daily KV writes are few enough for an attacker to use up. A counter is a
+ * The first store is the session KV (`CIUTATIS_SESSIONS`). KV reads can be a
+ * minute old, so a burst can slip through, but the counter stays off D1 while
+ * KV answers. If KV is missing or throws, the same counter is kept in D1: a
  * short-lived row of the `verification` table, keyed by a hash, so neither the
  * connection's address nor the email is stored.
  */
@@ -22,6 +24,7 @@ export const LIMITS = {
   signInByConnection: { name: "sign-in-ip", max: 30, windowSeconds: 10 * 60 },
   /** Failed attempts only: signing in clears it. */
   signInByAccount: { name: "sign-in-account", max: 10, windowSeconds: 15 * 60 },
+  signOutByConnection: { name: "sign-out-ip", max: 30, windowSeconds: 10 * 60 },
   resetByConnection: { name: "reset-ip", max: 10, windowSeconds: 60 * 60 },
   resetByAccount: { name: "reset-account", max: 3, windowSeconds: 60 * 60 },
   verifyByConnection: { name: "verify-ip", max: 10, windowSeconds: 60 * 60 },
@@ -49,13 +52,54 @@ export function connectionKey(ip: string | undefined): string {
 /** Only Cloudflare's own header: `x-forwarded-for` can be written by the caller. */
 export const connectionOf = (c: AppContext) => connectionKey(c.req.header("cf-connecting-ip"));
 
-async function rowId(c: AppContext, limit: Limit, subject: string): Promise<string> {
+async function hashedKey(c: AppContext, limit: Limit, subject: string): Promise<string> {
   // The key only hides what was counted. Development may have no secret.
-  return `rate-limit:${await hmacSha256(c.env.BETTER_AUTH_SECRET || "ciutatis", `${limit.name}:${subject}`)}`;
+  return hmacSha256(c.env.BETTER_AUTH_SECRET || "ciutatis", `${limit.name}:${subject}`);
 }
 
-/** Counts one attempt. Returns the seconds to wait if it goes over the limit, or null if it may go on. */
-export async function countAttempt(c: AppContext, limit: Limit, subject: string): Promise<number | null> {
+async function rowId(c: AppContext, limit: Limit, subject: string): Promise<string> {
+  return `rate-limit:${await hashedKey(c, limit, subject)}`;
+}
+
+function kvKey(hash: string): string {
+  return `rate-limit:${hash}`;
+}
+
+type KvState = { count: number; resetAt: number };
+
+function parseKvState(raw: string | null, now: number, windowMs: number): KvState {
+  if (!raw) return { count: 0, resetAt: now + windowMs };
+  try {
+    const parsed = JSON.parse(raw) as KvState;
+    if (typeof parsed.count === "number" && typeof parsed.resetAt === "number" && parsed.resetAt > now) {
+      return parsed;
+    }
+  } catch {
+    // Corrupt entry: start a fresh window.
+  }
+  return { count: 0, resetAt: now + windowMs };
+}
+
+/** Counts one attempt in KV. Returns the seconds to wait if it goes over the limit, or null. */
+async function countAttemptKv(
+  kv: KVNamespace,
+  key: string,
+  limit: Limit,
+): Promise<number | null> {
+  const now = Date.now();
+  const windowMs = limit.windowSeconds * 1_000;
+  const state = parseKvState(await kv.get(key), now, windowMs);
+  const count = state.count + 1;
+  const ttl = Math.max(60, Math.ceil((state.resetAt - now) / 1_000) + 5);
+  await kv.put(key, JSON.stringify({ count, resetAt: state.resetAt } satisfies KvState), {
+    expirationTtl: ttl,
+  });
+  if (count <= limit.max) return null;
+  return Math.max(1, Math.ceil((state.resetAt - now) / 1_000));
+}
+
+/** Counts one attempt in D1. Used when KV is missing or refuses to answer. */
+async function countAttemptD1(c: AppContext, limit: Limit, subject: string): Promise<number | null> {
   const now = Date.now();
   const nowIso = new Date(now).toISOString();
   const resetsAt = new Date(now + limit.windowSeconds * 1_000).toISOString();
@@ -86,6 +130,19 @@ export async function countAttempt(c: AppContext, limit: Limit, subject: string)
   return Math.max(1, Math.ceil((Date.parse(row.resetsAt) - now) / 1_000));
 }
 
+/** Counts one attempt. Returns the seconds to wait if it goes over the limit, or null if it may go on. */
+export async function countAttempt(c: AppContext, limit: Limit, subject: string): Promise<number | null> {
+  const kv = c.env.CIUTATIS_SESSIONS;
+  if (kv) {
+    try {
+      return await countAttemptKv(kv, kvKey(await hashedKey(c, limit, subject)), limit);
+    } catch (error) {
+      console.error("[rate-limit] KV unavailable, falling back to D1", error instanceof Error ? error.message : error);
+    }
+  }
+  return countAttemptD1(c, limit, subject);
+}
+
 /** A 429 if this attempt goes over any of the limits, or null. */
 export async function overLimit(c: AppContext, checks: Array<[Limit, string]>): Promise<Response | null> {
   for (const [limit, subject] of checks) {
@@ -108,5 +165,14 @@ export const signInOverLimit = (c: AppContext, email: string) =>
   ]);
 
 export async function clearAttempts(c: AppContext, limit: Limit, subject: string): Promise<void> {
-  await c.get("db").delete(authVerifications).where(eq(authVerifications.id, await rowId(c, limit, subject)));
+  const hash = await hashedKey(c, limit, subject);
+  const kv = c.env.CIUTATIS_SESSIONS;
+  if (kv) {
+    try {
+      await kv.delete(kvKey(hash));
+    } catch (error) {
+      console.error("[rate-limit] KV delete failed", error instanceof Error ? error.message : error);
+    }
+  }
+  await c.get("db").delete(authVerifications).where(eq(authVerifications.id, `rate-limit:${hash}`));
 }

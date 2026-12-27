@@ -82,10 +82,16 @@ curl -sS https://ciutatis.com/api/public/openapi.json
 - **Email.** Off by default. To turn it on: put the account on Workers Paid (the free plan only delivers to verified
   addresses of the account), onboard `ciutatis.com` to Email Sending, and uncomment `[[send_email]]`. With it off, accounts
   work, nobody can verify an email or recover a password, and the page says so.
-- **Turnstile.** Off until both `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` are set. While it is off on the public site,
-  every sign-up logs `[public-auth] Turnstile is off`. Allow `ciutatis.com` and `www.ciutatis.com` in the widget.
-- **Attempt limits and single-use links** are rows of the `verification` table that expire. The operators' sign-in
+- **Turnstile.** The worker requires a token when `TURNSTILE_SECRET_KEY` is set. The page draws the widget only when
+  `TURNSTILE_SITE_KEY` is set as well. When the secret is empty, sign-up goes on without the check and still keeps the
+  rate limit. While it is off on the public site, every sign-up logs `[public-auth] Turnstile is off`. Allow
+  `ciutatis.com` and `www.ciutatis.com` in the widget.
+- **Attempt limits** count by IP in `CIUTATIS_SESSIONS`. If KV is missing or throws, the same counter falls back to a
+  short-lived row of the `verification` table. A 429 carries `Retry-After` in seconds. The operators' sign-in
   (`/api/auth/sign-in/email`) shares the sign-in limits: failures on either route count for the same account.
+  Public request creates (`POST /api/public/requests`) and follow-ups (`POST /api/public/requests/:publicId/comments`)
+  use the same helper.
+- **Single-use links** are rows of the `verification` table that expire.
 - **Operators** cannot recover a password here: the request gets the same answer as any other and no email goes out.
 
 ### One account per email
