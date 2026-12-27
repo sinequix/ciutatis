@@ -9,6 +9,7 @@ import {
   requestBody,
   submitRequest,
   validateRequestDraft,
+  type PublicIntakeMode,
   type RequestDraft,
   type RequestField,
   type RequestFieldError,
@@ -23,11 +24,13 @@ export default function RequestForm({
   locale,
   slug,
   institutionName,
+  intakeMode,
   onChanged,
 }: {
   locale: Locale;
   slug: string;
   institutionName: string;
+  intakeMode?: PublicIntakeMode | null;
   /** The list of requests may have changed: one was sent, or one may have been. */
   onChanged: () => void;
 }) {
@@ -98,6 +101,7 @@ export default function RequestForm({
     <RequestFormView
       locale={locale}
       institutionName={institutionName}
+      intakeMode={intakeMode ?? null}
       draft={draft}
       errors={errors}
       mode={mode}

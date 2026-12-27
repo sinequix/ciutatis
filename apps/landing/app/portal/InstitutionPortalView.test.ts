@@ -168,3 +168,22 @@ test("an institution that takes no requests now has no form and no link to send 
   // Without the field, as an older API answers, the form stays.
   assert.equal([...draw("es", found, []).matchAll(/<form/g)].length, 1);
 });
+
+test("an institution in human triage still has the form, and says that a person reviews the request", () => {
+  const human: InstitutionLookup = {
+    status: "found",
+    institution: { ...institution, acceptingRequests: true, intakeMode: "human_triage" },
+  };
+  const html = draw("es", human, []);
+  assert.equal([...html.matchAll(/<form/g)].length, 1);
+  assert.ok(html.includes('href="#portal-send"'));
+  assert.ok(html.includes("Triaje humano"));
+  assert.ok(html.includes("Una persona lo revisa"));
+  assert.ok(html.includes("número de seguimiento"));
+  assert.ok(html.includes("Una persona de la institución lo revisa"));
+  const english = draw("en", human, []);
+  assert.ok(english.includes("Human triage"));
+  assert.ok(english.includes("A person reviews it"));
+  assert.ok(english.includes("tracking number"));
+  assert.ok(!html.includes("Por ahora no toma pedidos nuevos"));
+});

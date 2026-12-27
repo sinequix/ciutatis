@@ -41,6 +41,9 @@ const copy = {
     send: "Enviar un pedido",
     closedTitle: "Por ahora no toma pedidos nuevos",
     closedBody: "Esta institución no tiene en este momento quien responda los pedidos, así que el formulario está cerrado. Los pedidos que ya recibió siguen publicados arriba.",
+    humanTriageTitle: "Triaje humano",
+    humanTriageBody:
+      "Esta institución recibe el pedido ahora. Una persona lo revisa; no hay un agente automático. Al enviarlo vas a recibir un número de seguimiento.",
   },
   en: {
     portal: "Public portal",
@@ -66,6 +69,9 @@ const copy = {
     send: "Send a request",
     closedTitle: "Not taking new requests for now",
     closedBody: "This institution has nobody to answer requests right now, so the form is closed. The requests it already received are still listed above.",
+    humanTriageTitle: "Human triage",
+    humanTriageBody:
+      "This institution takes the request now. A person reviews it; there is no automatic agent. When you send it you receive a tracking number.",
   },
 } as const;
 
@@ -191,7 +197,21 @@ export function InstitutionPortalView({
               <p className="mt-2 text-sm leading-relaxed text-[var(--muted-strong)]">{t.closedBody}</p>
             </section>
           ) : (
-            <RequestForm locale={locale} slug={institution.slug} institutionName={institution.name} onChanged={requestsChanged} />
+            <div className="space-y-4">
+              {institution.intakeMode === "human_triage" ? (
+                <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
+                  <h2 className="text-sm font-semibold text-[var(--ink)]">{t.humanTriageTitle}</h2>
+                  <p className="mt-2 text-sm leading-relaxed text-[var(--muted-strong)]">{t.humanTriageBody}</p>
+                </section>
+              ) : null}
+              <RequestForm
+                locale={locale}
+                slug={institution.slug}
+                institutionName={institution.name}
+                intakeMode={institution.intakeMode ?? null}
+                onChanged={requestsChanged}
+              />
+            </div>
           )}
         </div>
 

@@ -4,6 +4,7 @@ import {
   REQUEST_CATEGORIES,
   REQUEST_LIMITS,
   requestCategoryLabel,
+  type PublicIntakeMode,
   type RequestDraft,
   type RequestField,
   type RequestFieldError,
@@ -18,6 +19,8 @@ const copy = {
   es: {
     title: "Enviar un pedido",
     intro: (name: string) => `Contale a ${name} qué pasa. El pedido queda publicado en esta página.`,
+    humanTriageIntro: (name: string) =>
+      `Contale a ${name} qué pasa. Una persona de la institución lo revisa. El pedido queda publicado en esta página, con un número de seguimiento.`,
     fields: {
       title: { label: "Título", hint: "En pocas palabras, qué pasa." },
       description: { label: "Descripción", hint: "Qué pasa, dónde y desde cuándo." },
@@ -65,6 +68,7 @@ const copy = {
       title: "Pedido enviado",
       reference: "Referencia",
       listed: "Ya está en la lista de pedidos de esta institución.",
+      humanTriage: "Una persona de la institución lo va a revisar. Guardá este número de seguimiento.",
       inAccount: "También lo vas a ver en tu cuenta.",
       account: "Ir a mi cuenta",
       another: "Enviar otro pedido",
@@ -73,6 +77,8 @@ const copy = {
   en: {
     title: "Send a request",
     intro: (name: string) => `Tell ${name} what is happening. The request is published on this page.`,
+    humanTriageIntro: (name: string) =>
+      `Tell ${name} what is happening. A person of the institution reviews it. The request is published on this page, with a tracking number.`,
     fields: {
       title: { label: "Title", hint: "In a few words, what is happening." },
       description: { label: "Description", hint: "What is happening, where and since when." },
@@ -119,6 +125,7 @@ const copy = {
       title: "Request sent",
       reference: "Reference",
       listed: "It is now in the list of requests of this institution.",
+      humanTriage: "A person of the institution will review it. Keep this tracking number.",
       inAccount: "You will also see it in your account.",
       account: "Go to my account",
       another: "Send another request",
@@ -133,6 +140,7 @@ const inputClass =
 export interface RequestFormViewProps {
   locale: Locale;
   institutionName: string;
+  intakeMode?: PublicIntakeMode | null;
   draft: RequestDraft;
   /** Shown only for the fields listed: the form says nothing of a field before the person tries to send it. */
   errors: Partial<Record<RequestField, RequestFieldError>>;
@@ -153,6 +161,7 @@ export function RequestFormView(props: RequestFormViewProps) {
   const { locale, draft, errors, mode, account, status, failure, sent } = props;
   const t = copy[locale];
   const busy = status === "sending";
+  const humanTriage = props.intakeMode === "human_triage";
 
   if (sent) {
     return (
@@ -162,6 +171,7 @@ export function RequestFormView(props: RequestFormViewProps) {
         </h2>
         <Message tone="done">
           <strong className="font-semibold">{t.sent.title}.</strong> {t.sent.reference}: <span className="font-mono">{sent.reference}</span>. {t.sent.listed}
+          {humanTriage ? ` ${t.sent.humanTriage}` : ""}
           {sent.mode === "account" ? ` ${t.sent.inAccount}` : ""}
         </Message>
         <div className="flex flex-wrap items-center gap-4">
@@ -204,7 +214,9 @@ export function RequestFormView(props: RequestFormViewProps) {
       <h2 id="portal-send-heading" className="text-2xl font-normal text-[var(--ink)] font-serif">
         {t.title}
       </h2>
-      <p className="mt-2 text-sm leading-relaxed text-[var(--muted-strong)]">{t.intro(props.institutionName)}</p>
+      <p className="mt-2 text-sm leading-relaxed text-[var(--muted-strong)]">
+        {humanTriage ? t.humanTriageIntro(props.institutionName) : t.intro(props.institutionName)}
+      </p>
       {/* Before the fields: the link leaves the page, and what was typed would go with it. */}
       {account ? null : (
         <p className="mt-2 text-sm leading-relaxed text-[var(--muted-strong)]">

@@ -2,6 +2,7 @@
 // Types only from the shared package: its index also brings the validators, which this page does not need.
 import type {
   PublicInstitutionSummary,
+  PublicIntakeMode,
   PublicRequestCategory,
   PublicRequestCreateInput,
   PublicRequestStatus,
@@ -9,7 +10,7 @@ import type {
 } from "@ciutatis/civic-shared";
 import type { Locale } from "./routes";
 
-export type { PublicInstitutionSummary, PublicRequestSummary };
+export type { PublicInstitutionSummary, PublicIntakeMode, PublicRequestSummary };
 
 /** "missing" is the API saying there is no such institution; "failed" is not having been able to ask. */
 export type InstitutionLookup =

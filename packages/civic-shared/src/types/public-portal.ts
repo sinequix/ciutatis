@@ -1,4 +1,5 @@
 import type {
+  PublicIntakeMode,
   PublicPortalLocale,
   PublicRequestCategory,
   PublicRequestStatus,
@@ -15,10 +16,15 @@ export interface PublicInstitutionSummary {
   logoUrl: string | null;
   issuePrefix: string;
   /**
-   * False when a request sent now would find no agent able to answer it, for example while
-   * Workers AI is off. Only the detail of one institution carries it.
+   * False when a request sent now would not be taken. Only the detail of one institution carries it.
+   * While Workers AI is off, an active institution still takes requests: `intakeMode` is then `human_triage`.
    */
   acceptingRequests?: boolean;
+  /**
+   * `agent` when a request goes to an agent the worker can wake. `human_triage` when a person
+   * of the institution reviews it. Null when the institution takes none. Only the detail carries it.
+   */
+  intakeMode?: PublicIntakeMode | null;
 }
 
 export interface PublicPlaceSummary {
