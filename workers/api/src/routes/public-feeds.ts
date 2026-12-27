@@ -25,6 +25,7 @@ type FeedRequest = {
 
 export function escapeXml(value: string) {
   return value
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, "")
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
@@ -38,7 +39,7 @@ function atomDate(value: string) {
 }
 
 function latestUpdated(requests: FeedRequest[], fallback: string) {
-  return requests.reduce((latest, request) => (request.updatedAt > latest ? request.updatedAt : latest), fallback);
+  return requests[0]?.updatedAt ?? fallback;
 }
 
 function requestUrl(site: URL, publicId: string) {
@@ -79,12 +80,10 @@ export function renderAtomFeed(input: {
     `  <updated>${escapeXml(atomDate(input.updated))}</updated>`,
     `  <link rel="self" type="application/atom+xml" href="${escapeXml(input.selfUrl)}" />`,
     `  <link rel="alternate" type="text/html" href="${escapeXml(input.alternateUrl)}" />`,
-    entries,
+    ...(entries ? [entries] : []),
     "</feed>",
     "",
-  ]
-    .filter((line) => line !== "")
-    .join("\n");
+  ].join("\n");
 }
 
 function atomResponse(c: AppContext, xml: string) {

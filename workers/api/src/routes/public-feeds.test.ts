@@ -165,6 +165,22 @@ describe("public Atom feeds", () => {
     expect(feed.text).not.toContain("<roto>");
   });
 
+  it("strips XML 1.0 control characters so the feed stays well formed", async () => {
+    await seedRequest({
+      title: "Bache\u0000roto\u0001",
+      summary: "Linea\u0008con control",
+    });
+
+    const feed = await get("/api/public/feeds/requests.xml");
+    expect(feed.status).toBe(200);
+    assertWellFormedXml(feed.text);
+    expect(feed.text).toContain("<title>Bacheroto</title>");
+    expect(feed.text).toContain("<summary>Lineacon control</summary>");
+    expect(feed.text).not.toContain("\u0000");
+    expect(feed.text).not.toContain("\u0001");
+    expect(feed.text).not.toContain("\u0008");
+  });
+
   it("returns an institution Atom feed and 404 when the institution does not exist", async () => {
     const own = await seedRequest({ title: "Bache de Tandil" });
     await seedRequest({
