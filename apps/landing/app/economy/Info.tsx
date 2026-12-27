@@ -21,7 +21,10 @@ import {
   type SeriesRef,
   type WidgetSpec,
 } from "@ciutatis/economy";
-import { drawnRefs, formatDay, refFrequency, shortName, type PanelContext } from "./lib";
+import { Dialog } from "./Dialog";
+import { groupSourceFreshness, type FreshnessStatus, type PanelFreshness, type SourceFreshnessRow } from "./freshness";
+import { dayNumber, drawnRefs, formatDay, refFrequency, shortName, type Copy, type PanelContext } from "./lib";
+import { FOCUS_RING } from "./shell";
 
 /** The calculation of a combined series, with the names a reader knows in place of the ids. */
 function calculation(context: PanelContext, ref: SeriesRef): string | null {
@@ -219,5 +222,109 @@ function SeriesFacts({ meta, context }: { meta: SeriesMeta; context: PanelContex
         </a>
       ) : null}
     </>
+  );
+}
+
+const STATUS_DOT: Record<FreshnessStatus, string> = {
+  current: "bg-[var(--success)]",
+  pending: "bg-[var(--accent)]",
+  stale: "bg-[#a63d2f]",
+  unknown: "bg-[var(--muted)]",
+};
+
+export function freshnessLabel(status: FreshnessStatus, t: Copy): string {
+  switch (status) {
+    case "current":
+      return t.freshness.current;
+    case "pending":
+      return t.freshness.pending;
+    case "stale":
+      return t.freshness.stale;
+    case "unknown":
+      return t.freshness.unknown;
+    default: {
+      const exhaustive: never = status;
+      return exhaustive;
+    }
+  }
+}
+
+/** The vintage, the lag against today, and the three-state mark. */
+export function FreshnessMark({ freshness, t, locale }: { freshness: PanelFreshness; t: Copy; locale: PanelContext["locale"] }) {
+  const date = freshness.vintage ? formatDay(dayNumber(freshness.vintage), locale) : t.freshness.unknown;
+  const lag = freshness.lagDays == null ? t.freshness.lagUnknown : t.freshness.lag(freshness.lagDays);
+  return (
+    <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
+      <span>{t.freshness.vintage(date)}</span>
+      <span aria-hidden="true">·</span>
+      <span>{lag}</span>
+      <span className={`inline-flex items-center gap-1 rounded-full border border-[var(--border-strong)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ink)]`}>
+        <span className={`h-1.5 w-1.5 rounded-full ${STATUS_DOT[freshness.status]}`} aria-hidden="true" />
+        {freshnessLabel(freshness.status, t)}
+      </span>
+    </span>
+  );
+}
+
+function SourceRow({ row, t, locale }: { row: SourceFreshnessRow; t: Copy; locale: PanelContext["locale"] }) {
+  const last = row.lastObserved ? formatDay(dayNumber(row.lastObserved), locale, row.frequency ?? "D") : t.freshness.noDate;
+  const lag = row.lagDays == null ? t.freshness.lagUnknown : t.freshness.lag(row.lagDays);
+  return (
+    <li className="border-b border-[var(--border)] py-3 last:border-b-0">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <p className="min-w-0 font-medium text-[var(--ink)]">
+          {row.url ? (
+            <a href={row.url} target="_blank" rel="noreferrer" className={`underline decoration-[var(--border-strong)] underline-offset-2 hover:decoration-[var(--ink)] ${FOCUS_RING}`}>
+              {row.name}
+            </a>
+          ) : (
+            row.name
+          )}
+          {row.unofficial ? <span className="ml-1.5 text-[11px] font-normal text-[var(--muted)]">{t.freshness.unofficial}</span> : null}
+        </p>
+        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--ink)]">
+          <span className={`h-1.5 w-1.5 rounded-full ${STATUS_DOT[row.status]}`} aria-hidden="true" />
+          {freshnessLabel(row.status, t)}
+        </span>
+      </div>
+      <p className="mt-1 text-[11px] tabular-nums text-[var(--muted-strong)]">
+        {t.freshness.series(row.seriesCount)}
+        {" · "}
+        {t.freshness.lastObserved}: {last}
+        {" · "}
+        {lag}
+        {row.runOk == null ? null : ` · ${row.runOk ? t.freshness.runOk : t.freshness.runFailed}`}
+      </p>
+      {row.url ? (
+        <a href={row.url} target="_blank" rel="noreferrer" className={`mt-1 inline-flex items-center gap-1 text-[11px] text-[var(--ink)] underline decoration-[var(--border-strong)] underline-offset-2 hover:decoration-[var(--ink)] ${FOCUS_RING}`}>
+          {t.freshness.sourceLink}
+          <ExternalLink className="h-3 w-3" />
+        </a>
+      ) : null}
+    </li>
+  );
+}
+
+/** Lists every source in the snapshot, with its last observation and a link a reader can open. */
+export function SourceFreshnessDrawer({
+  context,
+  today,
+  onClose,
+}: {
+  context: PanelContext;
+  today: string;
+  onClose: () => void;
+}) {
+  const { t, locale, index, runs } = context;
+  const rows = groupSourceFreshness(index, today, runs);
+  return (
+    <Dialog title={t.freshness.open} closeLabel={t.close} onClose={onClose} wide>
+      <p className="mb-3 text-xs leading-relaxed text-[var(--muted-strong)]">{t.freshness.hint}</p>
+      {rows.length === 0 ? (
+        <p className="text-sm text-[var(--muted-strong)]">{t.freshness.unknown}</p>
+      ) : (
+        <ul>{rows.map((row) => <SourceRow key={row.key} row={row} t={t} locale={locale} />)}</ul>
+      )}
+    </Dialog>
   );
 }
