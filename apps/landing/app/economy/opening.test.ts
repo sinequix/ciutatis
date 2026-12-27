@@ -65,7 +65,7 @@ test("a page with nothing of the account to open does not wait for it", async ()
   assert.ok(now.opening && !now.opening.panel && !now.opening.late);
   // Nor one with a shared panel or a view in the address, whatever was open the last time.
   stored = shelf;
-  for (const at of [start("", true), start("?vista=deuda")]) {
+  for (const at of [start("", true), start("?vista=deuda"), start("?desde=2020-01-01")]) {
     await breathe();
     assert.ok(at.opening && !at.opening.late);
   }

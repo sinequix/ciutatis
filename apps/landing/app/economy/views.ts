@@ -1,17 +1,33 @@
 import {
+  MARKS,
+  MAX_WIDGETS,
+  MAX_WIDGET_SERIES,
   PRESET_IDS,
   SHARE_KEY,
+  TRANSFORMS,
+  WIDGET_KINDS,
   applyActions,
   compareOf,
+  comparePoints,
+  isSeriesId,
+  normalizeWidget,
   openDashboard,
   presetWidgets,
+  seriesRefIds,
+  type CombineOp,
+  type CompareSpec,
   type DashboardAction,
   type DashboardState,
+  type Mark,
   type PresetId,
+  type SeriesRef,
+  type Transform,
+  type WidgetKind,
+  type WidgetSpan,
   type WidgetSpec,
 } from "@ciutatis/economy";
 import type { Locale } from "../../lib/routes";
-import { clampIso } from "./lib";
+import { clampIso, isIsoDay } from "./lib";
 import type { OpenSaved } from "./saved";
 
 /**
@@ -78,6 +94,228 @@ export function viewSearch(search: string, view: PresetId | null, locale: Locale
 
 export function hasSharedPanel(hash: string): boolean {
   return hash.replace(/^#/, "").startsWith(SHARE_KEY);
+}
+
+// ── Permalinks ─────────────────────────────────────────────────────────────
+
+const FROM_PARAM: Record<Locale, string> = { es: "desde", en: "from" };
+const TO_PARAM: Record<Locale, string> = { es: "hasta", en: "to" };
+const COMPARE_PARAM: Record<Locale, string> = { es: "comparar", en: "compare" };
+const SERIES_PARAM: Record<Locale, string> = { es: "series", en: "series" };
+const WIDGETS_PARAM: Record<Locale, string> = { es: "paneles", en: "widgets" };
+
+const PERMALINK_PARAMS = [
+  FROM_PARAM.es,
+  FROM_PARAM.en,
+  TO_PARAM.es,
+  TO_PARAM.en,
+  COMPARE_PARAM.es,
+  COMPARE_PARAM.en,
+  SERIES_PARAM.es,
+  SERIES_PARAM.en,
+  WIDGETS_PARAM.es,
+  WIDGETS_PARAM.en,
+];
+
+const COMBINE: CombineOp[] = ["ratio", "diff", "sum", "product"];
+
+/** What a permalink can restore. A field that is missing or invalid is left out, and the page keeps what it had. */
+export interface PanelQuery {
+  from: string | null;
+  to: string | null;
+  compare: CompareSpec | null;
+  series: string[] | null;
+  widgets: WidgetSpec[] | null;
+}
+
+function firstParam(params: URLSearchParams, names: Record<Locale, string>): string | null {
+  const value = (params.get(names.es) ?? params.get(names.en))?.trim();
+  return value ? value : null;
+}
+
+function readDay(value: string | null): string | null {
+  return value && isIsoDay(value) ? value : null;
+}
+
+function splitTop(text: string, separator: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let current = "";
+  for (const char of text) {
+    if (char === "(") depth += 1;
+    else if (char === ")" && depth > 0) depth -= 1;
+    if (char === separator && depth === 0) {
+      parts.push(current);
+      current = "";
+    } else current += char;
+  }
+  parts.push(current);
+  return parts;
+}
+
+function readRef(text: string, known?: (id: string) => boolean): SeriesRef | null {
+  const token = text.trim();
+  if (!token) return null;
+  const ok = (id: string) => isSeriesId(id) && (!known || known(id));
+  if (ok(token)) return { id: token };
+  const combined = /^(ratio|diff|sum|product)\(([^,()]+),([^,()]+)\)$/.exec(token);
+  if (combined && COMBINE.includes(combined[1] as CombineOp) && ok(combined[2]!) && ok(combined[3]!)) {
+    return { op: combined[1] as CombineOp, a: combined[2]!, b: combined[3]! };
+  }
+  const formula = /^expr\((.+)\)$/.exec(token);
+  if (formula) {
+    const ref = normalizeWidget({ kind: "chart", series: [{ expr: formula[1] }] }, "w1", known)?.series[0];
+    return ref ?? null;
+  }
+  return null;
+}
+
+function writeRef(ref: SeriesRef): string {
+  if ("id" in ref) return ref.id;
+  if ("expr" in ref) return `expr(${ref.expr})`;
+  return `${ref.op}(${ref.a},${ref.b})`;
+}
+
+function readSeriesList(value: string | null, known?: (id: string) => boolean): string[] | null {
+  if (!value) return null;
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  for (const part of value.split(",")) {
+    const id = part.trim();
+    if (!isSeriesId(id) || (known && !known(id)) || seen.has(id)) continue;
+    seen.add(id);
+    ids.push(id);
+    if (ids.length >= MAX_WIDGETS * MAX_WIDGET_SERIES) break;
+  }
+  return ids.length > 0 ? ids : null;
+}
+
+function readWidgets(value: string | null, known?: (id: string) => boolean): WidgetSpec[] | null {
+  if (!value) return null;
+  const widgets: WidgetSpec[] = [];
+  for (const token of splitTop(value, ";")) {
+    if (widgets.length >= MAX_WIDGETS) break;
+    const fields = splitTop(token, "|");
+    if (fields.length < 5) continue;
+    const kind = fields[0]?.trim() as WidgetKind;
+    const span = Number(fields[1]);
+    const transform = fields[2]?.trim() as Transform;
+    const mark = fields[3]?.trim() as Mark;
+    if (!WIDGET_KINDS.includes(kind) || ![1, 2, 3, 4].includes(span) || !TRANSFORMS.includes(transform) || !MARKS.includes(mark)) continue;
+    const series = splitTop(fields.slice(4).join("|"), ",")
+      .map((item) => readRef(item, known))
+      .filter((item): item is SeriesRef => item != null);
+    const widget = normalizeWidget({ kind, span: span as WidgetSpan, transform, mark, series }, `w${widgets.length + 1}`, known);
+    if (widget) widgets.push(widget);
+  }
+  return widgets.length > 0 ? widgets : null;
+}
+
+function writeWidgets(widgets: WidgetSpec[]): string {
+  return widgets
+    .map((widget) => [widget.kind, String(widget.span), widget.transform, widget.mark, widget.series.map(writeRef).join(",")].join("|"))
+    .join(";");
+}
+
+/** Series the panel draws, in the order they first appear. Combined series and formulas contribute each published id. */
+export function selectedSeries(widgets: WidgetSpec[]): string[] {
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  for (const widget of widgets) {
+    for (const ref of widget.series) {
+      for (const id of seriesRefIds(ref)) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        ids.push(id);
+      }
+    }
+  }
+  return ids;
+}
+
+function sameIds(left: string[], right: string[]): boolean {
+  return left.length === right.length && left.every((id, index) => id === right[index]);
+}
+
+function widgetsForSeries(ids: string[], known: (id: string) => boolean, limits: Range): WidgetSpec[] {
+  const drafts = [];
+  for (let index = 0; index < ids.length && drafts.length < MAX_WIDGETS; index += MAX_WIDGET_SERIES) {
+    drafts.push({ kind: "chart" as const, series: ids.slice(index, index + MAX_WIDGET_SERIES).map((id) => ({ id })) });
+  }
+  return applyActions({ version: 1, range: limits, compare: null, widgets: [] }, [{ type: "replaceWidgets", widgets: drafts }], known).widgets;
+}
+
+function orderedRange(from: string, to: string): Range {
+  return from <= to ? { from, to } : { from: to, to: from };
+}
+
+/** Reads range, comparison, series and widgets from a query. Invalid values are ignored. */
+export function readPanelQuery(search: string, known?: (id: string) => boolean): PanelQuery {
+  const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
+  const from = readDay(firstParam(params, FROM_PARAM));
+  const to = readDay(firstParam(params, TO_PARAM));
+  const compareText = firstParam(params, COMPARE_PARAM);
+  const compare = compareText ? compareOf(compareText.split(",").map((item) => item.trim()).filter(isIsoDay)) : null;
+  return {
+    from,
+    to,
+    compare,
+    series: readSeriesList(firstParam(params, SERIES_PARAM), known),
+    widgets: readWidgets(firstParam(params, WIDGETS_PARAM), known),
+  };
+}
+
+/** True when the address names a range, a comparison, series or widgets. */
+export function hasPanelQuery(search: string): boolean {
+  const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
+  return PERMALINK_PARAMS.some((name) => params.has(name));
+}
+
+/**
+ * Writes the panel into the query. View and saved-panel parameters stay as `viewSearch` writes them.
+ * Widgets go in only when they are not the published view, so a view link stays short.
+ */
+export function panelSearch(
+  search: string,
+  input: { view: PresetId | null; panel?: string | null; state: DashboardState; published?: boolean },
+  locale: Locale,
+): string {
+  const base = viewSearch(search, input.view, locale, input.panel ?? null);
+  const params = new URLSearchParams(base.startsWith("?") ? base.slice(1) : base);
+  for (const name of PERMALINK_PARAMS) params.delete(name);
+  params.set(FROM_PARAM[locale], input.state.range.from);
+  params.set(TO_PARAM[locale], input.state.range.to);
+  const points = comparePoints(input.state.compare);
+  if (points.length >= 2) params.set(COMPARE_PARAM[locale], points.join(","));
+  const series = selectedSeries(input.state.widgets);
+  if (series.length > 0) params.set(SERIES_PARAM[locale], series.join(","));
+  if (!input.published && input.state.widgets.length > 0) params.set(WIDGETS_PARAM[locale], writeWidgets(input.state.widgets));
+  const text = params.toString();
+  return text ? `?${text}` : "";
+}
+
+/** Puts valid query values on a panel. Unknown series and widgets are dropped; the rest of the panel stays. */
+export function applyPanelQuery(state: DashboardState, view: PresetId | null, search: string, rules: PanelRules): { state: DashboardState; view: PresetId | null } {
+  if (!hasPanelQuery(search)) return { state, view };
+  const query = readPanelQuery(search, rules.known);
+  let next = state;
+  if (query.from || query.to) {
+    const range = orderedRange(
+      clampIso(query.from ?? next.range.from, rules.limits.from, rules.limits.to),
+      clampIso(query.to ?? next.range.to, rules.limits.from, rules.limits.to),
+    );
+    next = { ...next, range };
+  }
+  if (query.compare) next = { ...next, compare: query.compare };
+  if (query.widgets) {
+    next = { ...next, widgets: query.widgets };
+    return { state: next, view: rules.viewOf(next.widgets) ?? view };
+  }
+  if (query.series && !sameIds(selectedSeries(next.widgets), query.series)) {
+    next = { ...next, widgets: widgetsForSeries(query.series, rules.known, rules.limits) };
+    return { state: next, view: rules.viewOf(next.widgets) };
+  }
+  return { state: next, view };
 }
 
 // ── What a view holds ──────────────────────────────────────────────────────
@@ -590,16 +828,20 @@ export function openPanel(
       kept: kept ? { state: kept, view: rules.viewOf(kept.widgets) ?? saved, over: "panel", opened: view } : null,
     };
   }
-  if (!state) {
-    const view = named ?? "overview";
-    return { state: { ...fallback, widgets: rules.widgetsOf(view) }, view, kept: null };
-  }
-  const exact = rules.viewOf(state.widgets);
-  const view = exact ?? saved;
-  if (!named || named === view) return { state, view, kept: null };
-  return {
-    state: { ...state, widgets: rules.widgetsOf(named) },
-    view: named,
-    kept: hasOwnWork(state.widgets, rules) ? { state, view, over: "view", opened: named } : null,
-  };
+  const opened = ((): OpenedPanel => {
+    if (!state) {
+      const view = named ?? "overview";
+      return { state: { ...fallback, widgets: rules.widgetsOf(view) }, view, kept: null };
+    }
+    const exact = rules.viewOf(state.widgets);
+    const view = exact ?? saved;
+    if (!named || named === view) return { state, view, kept: null };
+    return {
+      state: { ...state, widgets: rules.widgetsOf(named) },
+      view: named,
+      kept: hasOwnWork(state.widgets, rules) ? { state, view, over: "view", opened: named } : null,
+    };
+  })();
+  const applied = applyPanelQuery(opened.state, opened.view, input.search, rules);
+  return { ...opened, state: applied.state, view: applied.view };
 }

@@ -23,7 +23,7 @@ import { SaveTools, SavedDialogs, SavedMark, SavedNotice, SavedStrips } from "./
 import { loadSnapshot, shiftMonths, type Snapshot } from "./snapshot";
 import { readKey } from "./usePanelList";
 import { openAtStart, useSavedPanels } from "./useSavedPanels";
-import { hasSharedPanel, isModified, openPanel, panelHistoryReducer, panelRules, readSaved, readView, shownInstead, viewSearch, type PanelRules } from "./views";
+import { applyPanelQuery, hasPanelQuery, hasSharedPanel, isModified, openPanel, panelHistoryReducer, panelRules, panelSearch, readPanelQuery, readSaved, readView, shownInstead, type PanelRules } from "./views";
 
 type Range = { from: string; to: string };
 type Loaded = Snapshot & { rules: PanelRules };
@@ -117,44 +117,52 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
 
   // ── The address ──────────────────────────────────────────────────────────
 
-  /** Writes the view, or the panel of the account, to the address and takes a shared panel out of it. Next copies its own keys into the entry when the state is null. */
+  /** Writes the view, the panel of the account and the rest of the permalink. Next copies its own keys into the entry when the state is null. */
   const writeAddress = useCallback(
-    (to: PresetId | null, how: "push" | "replace", panel: string | null = null) => {
+    (to: PresetId | null, how: "push" | "replace", panel: string | null = null, state: DashboardState | null = present) => {
+      if (!state || !loaded) return;
       const { pathname, search, hash } = window.location;
-      const url = `${pathname}${viewSearch(search, to, locale, panel)}${hasSharedPanel(hash) ? "" : hash}`;
+      const published = to != null && loaded.rules.viewOf(state.widgets) === to;
+      const url = `${pathname}${panelSearch(search, { view: to, panel, state, published }, locale)}${hasSharedPanel(hash) ? "" : hash}`;
       if (how === "push") window.history.pushState(null, "", url);
       else window.history.replaceState(null, "", url);
     },
-    [locale],
+    [locale, present, loaded],
   );
 
-  // The address follows the panel, whatever changed the view: a link of the row, the chat, undo. Each change is a step
-  // the browser can go back from. Going back changes the address first, and then there is nothing to write.
+  // The address follows the panel, whatever changed the view: a link of the row, the chat, undo. A change of view is a
+  // step the browser can go back from. Range, comparison and series stay on the same step, with replaceState.
   const addressed = useRef(false);
-  const shown = useRef<{ view: PresetId | null; panelId: string | null }>({ view: null, panelId: null });
+  const shown = useRef<{ view: PresetId | null; panelId: string | null; search: string }>({ view: null, panelId: null, search: "" });
   // The panel the address names did not open. It stays there while the page says so, and a reload tries again.
   // The same while it is still being looked for.
   const missing = panelId == null && (saved.notOpened?.id != null || saved.lookingFor?.id != null);
   const { cameLate } = saved;
   const undecided = kept?.over === "panel" || missing;
   useEffect(() => {
-    if (!loaded) return;
+    if (!loaded || !present) return;
+    const published = view != null && loaded.rules.viewOf(present.widgets) === view;
+    const nextSearch = panelSearch(window.location.search, { view, panel: panelId, state: present, published }, locale);
     if (!addressed.current) {
       addressed.current = true;
       // A shared panel the reader has not decided on stays in the address, so a reload shows it again.
-      if (!undecided) writeAddress(view, "replace", panelId);
-      shown.current = { view, panelId };
+      if (!undecided) writeAddress(view, "replace", panelId, present);
+      shown.current = { view, panelId, search: nextSearch };
       return;
     }
-    const same = shown.current.view === view && shown.current.panelId === panelId;
-    shown.current = { view, panelId };
-    if (same && missing) return;
+    const sameView = shown.current.view === view && shown.current.panelId === panelId;
+    const sameSearch = shown.current.search === nextSearch;
+    shown.current = { view, panelId, search: nextSearch };
+    if (sameView && sameSearch && missing) return;
     // The panel the page was to open with came late, and nobody pressed anything: Back is still the page before this one.
     const byItself = panelId != null && cameLate.current === panelId;
     if (byItself) cameLate.current = null;
     const { search } = window.location;
-    if (readView(search) !== view || readSaved(search) !== panelId) writeAddress(view, byItself ? "replace" : "push", panelId);
-  }, [loaded, view, panelId, undecided, missing, writeAddress, cameLate]);
+    const current = search || "";
+    if (current === nextSearch) return;
+    if (!sameView || readView(search) !== view || readSaved(search) !== panelId) writeAddress(view, byItself ? "replace" : "push", panelId, present);
+    else writeAddress(view, "replace", panelId, present);
+  }, [loaded, present, view, panelId, undecided, missing, writeAddress, cameLate, locale]);
 
   /** The reader closed the notice of a panel that did not open: the address is of what is on screen again. */
   function letGo() {
@@ -177,7 +185,25 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
       // A shared panel opens the way it does on arrival, with the reader's own one kept.
       if (hasSharedPanel(hash)) window.location.reload();
       else if (id) void openSaved(id);
-      else openView(readView(search));
+      else {
+        const named = readView(search);
+        openView(named);
+        if (loaded && present && hasPanelQuery(search)) {
+          const query = readPanelQuery(search, loaded.rules.known);
+          // A published view writes series and not widgets. Start from that view, or those series become generic charts.
+          const base = named && !query.widgets ? { ...present, widgets: loaded.rules.widgetsOf(named) } : present;
+          const applied = applyPanelQuery(base, named, search, loaded.rules);
+          const actions: DashboardAction[] = [
+            { type: "setRange", from: applied.state.range.from, to: applied.state.range.to },
+            applied.state.compare
+              ? { type: "setComparePoints", points: [applied.state.compare.a, applied.state.compare.b, ...(applied.state.compare.more ?? [])] }
+              : { type: "clearCompare" },
+          ];
+          // Widgets and series in the address win. A view-only step leaves the widgets to `openView`.
+          if (query.widgets || query.series) actions.push({ type: "replaceWidgets", widgets: applied.state.widgets });
+          send({ type: "apply", actions, rules: loaded.rules });
+        }
+      }
     };
   });
   useEffect(() => {
@@ -451,8 +477,10 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
       setCopied("tooLong");
     } else {
       try {
-        // The panel is what opens. The view beside it says where it started, so the page can offer to go back to it.
-        await navigator.clipboard.writeText(`${window.location.origin}${window.location.pathname}${viewSearch("", view, locale)}#${fragment}`);
+        // The permalink restores view, range, comparison and series. The fragment keeps the exact widgets of a shared panel.
+        const published = view != null && loaded?.rules.viewOf(present.widgets) === view;
+        const query = panelSearch("", { view, panel: panelId, state: present, published }, locale);
+        await navigator.clipboard.writeText(`${window.location.origin}${window.location.pathname}${query}#${fragment}`);
         setCopied("ok");
       } catch {
         setCopied("failed");

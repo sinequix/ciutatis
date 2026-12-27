@@ -597,6 +597,8 @@ Qué falta para que "se procesa desde R2" sea todo el camino:
 
 Ruta en inglés `/economy` y en español `/es/economia`, dentro de la app de landing (Next.js 16, React 19, Tailwind 4), al lado de los datos de municipios. `/economia` redirige a `/economy` para no dejar colgado el enlace corto. El nav público gana un enlace.
 
+La dirección del panel es un permalink. Además de `?vista=` / `?view=` y `?guardado=` / `?saved=`, lleva el rango (`desde`/`hasta` o `from`/`to`), la comparación (`comparar`/`compare`), las series elegidas (`series`) y, si el tablero no es la vista publicada, los widgets (`paneles`/`widgets`). Cada cambio de rango, comparación o series se escribe con `history.replaceState`. Un valor inválido o desconocido se ignora y el panel abre igual. "Copiar enlace" copia esa dirección.
+
 La pantalla es un tablero que arma quien lo usa. Tiene tres zonas:
 
 - **Línea temporal, arriba.** Una franja con toda la historia del snapshot y los cambios de gobierno marcados. El rango se elige arrastrando la selección o sus bordes, con los atajos (1M a Máx) o escribiendo las fechas. "Comparar" pone dos puntos, A y B, que también se arrastran. Queda fija al hacer scroll. (**Cambiado el 2026-12-21:** los puntos son hasta cuatro, y al bajar la página la franja se pliega a una fila. Sección 6.2.)
