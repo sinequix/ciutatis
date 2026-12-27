@@ -89,8 +89,8 @@ curl -sS https://ciutatis.com/api/public/openapi.json
 - **Attempt limits** count by IP in `CIUTATIS_SESSIONS`. If KV is missing or throws, the same counter falls back to a
   short-lived row of the `verification` table. A 429 carries `Retry-After` in seconds. The operators' sign-in
   (`/api/auth/sign-in/email`) shares the sign-in limits: failures on either route count for the same account.
-  Public request creates (`POST /api/public/requests`) and follow-ups (`POST /api/public/requests/:publicId/comments`)
-  use the same helper.
+  Public request creates (`POST /api/public/requests`), follow-ups (`POST /api/public/requests/:publicId/comments`)
+  and Collaborate uploads (`POST /api/public/collaborate`) use the same helper.
 - **Single-use links** are rows of the `verification` table that expire.
 - **Operators** cannot recover a password here: the request gets the same answer as any other and no email goes out.
 

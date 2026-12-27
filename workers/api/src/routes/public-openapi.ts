@@ -696,23 +696,59 @@ export const PUBLIC_OPENAPI_DOCUMENT = {
         operationId: "uploadPublicContribution",
         summary: "Aportar un documento / Contribute a document",
         description: bilingual(
-          "Sube un PDF, planilla o texto de hasta 10 MB. Responde 503 si el parser no está configurado.",
-          "Uploads a PDF, spreadsheet or text file up to 10 MB. Answers 503 when the parser is not configured.",
-          "curl -sS -X POST https://ciutatis.com/api/public/collaborate -F 'file=@documento.pdf'",
+          "Aporta un documento público. Si Superparser está configurado, reenvía el archivo y responde 200. Si SUPERPARSER_URL está vacío, guarda el PDF, CSV o enlace en R2 bajo collaborate/pending/ para revisión manual y responde 202 con submissionId y mode=manual_review. El PDF o CSV debe coincidir en extensión y MIME, y no superar 10 MB. El mismo límite de intentos por conexión que el resto de escrituras públicas aplica a ambos modos.",
+          "Contributes a public document. When Superparser is configured, the file is forwarded and the route answers 200. When SUPERPARSER_URL is empty, a PDF, CSV or public link is stored in R2 under collaborate/pending/ for manual review and the route answers 202 with submissionId and mode=manual_review. A PDF or CSV must match in extension and MIME type, and must be at most 10 MB. The same per-connection attempt limit as the other public writes applies in both modes.",
+          "curl -sS -X POST https://ciutatis.com/api/public/collaborate -F 'file=@documento.pdf;type=application/pdf'",
         ),
         requestBody: {
           required: true,
           content: {
             "multipart/form-data": {
-              schema: { type: "object", required: ["file"], properties: { file: { type: "string", format: "binary" } } },
+              schema: {
+                type: "object",
+                properties: {
+                  file: { type: "string", format: "binary" },
+                  url: { type: "string", format: "uri" },
+                  title: { type: "string" },
+                  notes: { type: "string" },
+                },
+              },
+            },
+            "application/json": {
+              schema: {
+                type: "object",
+                properties: {
+                  url: { type: "string", format: "uri" },
+                  title: { type: "string" },
+                  notes: { type: "string" },
+                },
+              },
             },
           },
         },
         responses: {
           "200": { description: "Documento procesado / Document processed", content: { "application/json": { schema: { type: "object" } } } },
-          "400": { description: "Falta el archivo / Missing file", content: json },
+          "202": {
+            description: "Aporte en cola de revisión manual / Contribution queued for manual review",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["submissionId", "mode"],
+                  properties: {
+                    submissionId: { type: "string" },
+                    mode: { type: "string", enum: ["manual_review"] },
+                    status: { type: "string" },
+                  },
+                },
+              },
+            },
+          },
+          "400": { description: "Falta el archivo o el enlace / Missing file or link", content: json },
           "413": { description: "Archivo demasiado grande / File too large", content: json },
-          "503": { description: "Parser no disponible / Parser unavailable", content: json },
+          "415": { description: "Tipo, MIME o contenido inválido / Invalid type, MIME or contents", content: json },
+          "429": { description: "Límite de intentos / Rate limited", content: json },
+          "503": { description: "Almacenamiento no disponible / Storage unavailable", content: json },
         },
       },
     },

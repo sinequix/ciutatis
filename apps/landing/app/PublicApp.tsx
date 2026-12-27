@@ -329,6 +329,8 @@ const copy = {
         duplicateBody: "An identical copy is already part of the public record — no need to process it again. Here's what we have on file:",
         newTitle: "Thanks — we've added this document",
         newBody: "We parsed and processed your document. Here's what we extracted:",
+        pendingTitle: "Thanks — your contribution is queued for review",
+        pendingBody: "We stored the document or link for a person to review. It is not parsed automatically yet.",
         classificationLabel: "Classified as",
         extractionsLabel: "What we found",
         noExtractions: "No structured facts were extracted from this document.",
@@ -701,6 +703,8 @@ const copy = {
         duplicateBody: "Ya existe una copia idéntica en el registro público — no hace falta procesarlo de nuevo. Esto es lo que tenemos:",
         newTitle: "¡Gracias! Agregamos este documento",
         newBody: "Analizamos y procesamos tu documento. Esto es lo que extrajimos:",
+        pendingTitle: "Gracias — tu aporte quedó en revisión",
+        pendingBody: "Guardamos el documento o enlace para que una persona lo revise. Todavía no se analiza de forma automática.",
         classificationLabel: "Clasificado como",
         extractionsLabel: "Qué encontramos",
         noExtractions: "No se extrajeron datos estructurados de este documento.",
@@ -1805,7 +1809,9 @@ type CollaborateDocument = {
 };
 type CollaboratePossibleDuplicate = { documentId: string; title: string; score: number };
 type CollaborateResult = {
-  status: "duplicate" | "ingested" | "failed";
+  status?: "duplicate" | "ingested" | "failed" | "pending_review";
+  mode?: "manual_review";
+  submissionId?: string;
   contentHash?: string;
   document?: CollaborateDocument | null;
   possibleDuplicates?: CollaboratePossibleDuplicate[];
@@ -1848,6 +1854,10 @@ function CollaboratePage({ locale }: { locale: Locale }) {
       }
       if (!payload || payload.status === "failed") {
         setError(payload?.error ?? t.errors.generic);
+        return;
+      }
+      if (response.status === 202 || payload.mode === "manual_review") {
+        setResult({ ...payload, status: "pending_review", mode: "manual_review" });
         return;
       }
       setResult(payload);
@@ -1951,6 +1961,7 @@ function CollaborateResultView({
 }) {
   const t = copy[locale].collaborate.result;
   const isDuplicate = result.status === "duplicate";
+  const isPending = result.mode === "manual_review" || result.status === "pending_review";
   const document = result.document ?? null;
   const extractions = (document?.extractions ?? []).slice(0, 12);
   const duplicates = result.possibleDuplicates ?? [];
@@ -1965,11 +1976,11 @@ function CollaborateResultView({
             <CheckCircle2 className="h-5 w-5 text-[var(--success)]" />
           )}
           <h3 className="text-lg font-medium text-[var(--ink)] font-serif">
-            {isDuplicate ? t.duplicateTitle : t.newTitle}
+            {isPending ? t.pendingTitle : isDuplicate ? t.duplicateTitle : t.newTitle}
           </h3>
         </div>
         <p className="text-sm leading-relaxed text-[var(--muted-strong)]">
-          {isDuplicate ? t.duplicateBody : t.newBody}
+          {isPending ? t.pendingBody : isDuplicate ? t.duplicateBody : t.newBody}
         </p>
 
         {document ? (
