@@ -18,6 +18,8 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { ownResourcesOfYear } from "../../app/geo/municipioFinance.ts";
+
 export {
   fiscalAutonomy,
   fiscalAutonomyOfYear,
@@ -351,12 +353,19 @@ export function buildIndex(files, retrievedAt) {
     const latestPop = pop?.latestProjection ?? pop?.census?.at(-1) ?? null;
     if (latestPop) entry.population = { year: latestPop.year, value: latestPop.value, projected: Boolean(pop.latestProjection) };
     const totals = {};
+    let transferRow = null;
     for (const [key, year] of Object.entries(years)) {
       if (year == null) continue;
       const row = file.series[key]?.years.find((y) => y.year === year && y.monthsReported === 12);
       if (row) totals[key] = row.total;
+      if (key === "transferencias" && row) transferRow = row;
     }
     if (Object.keys(totals).length) entry.totals = totals;
+    if (transferRow) {
+      const taxRow = file.series.tributos?.years.find((y) => y.year === transferRow.year && y.monthsReported === 12);
+      const own = ownResourcesOfYear(transferRow, taxRow);
+      if (own != null) entry.ownResources = own;
+    }
     municipios.push(entry);
   }
   return { schema: "ciutatis.municipio-finance-index/2", retrievedAt, comparisonYears: years, municipios };

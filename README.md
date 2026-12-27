@@ -19,6 +19,8 @@ All 135 municipalities of the Province of Buenos Aires:
 | Locally collected taxes (tributos descentralizados) | Jan 2016 – Aug 2026 | Buenos Aires Province open data catalog |
 | Population | 2010 and 2022 census, 2025 projection | Buenos Aires Province open data catalog |
 
+On the Province of Buenos Aires page you can search, sort and open a ranking of the 135 municipalities by population, transfers, decentralized taxes, fiscal autonomy and amounts per inhabitant.
+
 On each municipality page you can:
 
 - See yearly totals and the breakdown by concept.
