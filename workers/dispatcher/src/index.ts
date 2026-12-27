@@ -1,4 +1,5 @@
 import { parseTenantRoutePathname } from "@ciutatis/civic-shared";
+import { withSecurityHeaders } from "./security-headers";
 
 type TenantRoute = NonNullable<ReturnType<typeof parseTenantRoutePathname>>;
 type CivicScopeKey = "country" | "province" | "partido" | "municipio";
@@ -1530,34 +1531,38 @@ async function serveGeoSitemap(request: Request, env: Env): Promise<Response> {
   return response;
 }
 
+async function handleRequest(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+
+  if (url.pathname === "/__dispatcher/health") {
+    return Response.json({ ok: true, mode: "tenant-public-site" });
+  }
+
+  // Geo sitemap: all canonical entity pages from the geo reference layer,
+  // served straight from D1 and edge-cached for a day (the dataset rarely
+  // changes). Referenced from robots.txt next to the static-routes sitemap.
+  if (url.pathname === "/sitemaps/geo-ar.xml") {
+    return serveGeoSitemap(request, env);
+  }
+
+  // Only tenant `__tenant` API paths are handled here; everything else is
+  // proxied verbatim to the unified Next worker, whose route registry
+  // (apps/landing/lib/routes.ts) is the single source of truth for public
+  // pages. No per-page whitelist is maintained in this worker.
+  const tenantRoute = parseTenantRoutePathname(url.pathname);
+  if (tenantRoute && tenantRoute.remainderPath.startsWith("/__tenant/")) {
+    const { tenant, selectedScope } = await resolveTenant(env, tenantRoute);
+    if (!tenant) {
+      return new Response("Tenant not found", { status: 404 });
+    }
+    return handleTenantRequest(request, env, tenant, tenantRoute, selectedScope);
+  }
+
+  return fetch(proxyRequest(env.LANDING_ORIGIN, request, url.pathname));
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    const url = new URL(request.url);
-
-    if (url.pathname === "/__dispatcher/health") {
-      return Response.json({ ok: true, mode: "tenant-public-site" });
-    }
-
-    // Geo sitemap: all canonical entity pages from the geo reference layer,
-    // served straight from D1 and edge-cached for a day (the dataset rarely
-    // changes). Referenced from robots.txt next to the static-routes sitemap.
-    if (url.pathname === "/sitemaps/geo-ar.xml") {
-      return serveGeoSitemap(request, env);
-    }
-
-    // Only tenant `__tenant` API paths are handled here; everything else is
-    // proxied verbatim to the unified Next worker, whose route registry
-    // (apps/landing/lib/routes.ts) is the single source of truth for public
-    // pages. No per-page whitelist is maintained in this worker.
-    const tenantRoute = parseTenantRoutePathname(url.pathname);
-    if (tenantRoute && tenantRoute.remainderPath.startsWith("/__tenant/")) {
-      const { tenant, selectedScope } = await resolveTenant(env, tenantRoute);
-      if (!tenant) {
-        return new Response("Tenant not found", { status: 404 });
-      }
-      return handleTenantRequest(request, env, tenant, tenantRoute, selectedScope);
-    }
-
-    return fetch(proxyRequest(env.LANDING_ORIGIN, request, url.pathname));
+    return withSecurityHeaders(await handleRequest(request, env));
   },
 };
