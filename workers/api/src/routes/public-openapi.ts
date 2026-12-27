@@ -24,6 +24,7 @@ export const PUBLIC_OPENAPI_DOCUMENT = {
     { name: "health", description: "Salud del servicio / Service health" },
     { name: "institutions", description: "Instituciones públicas / Public institutions" },
     { name: "requests", description: "Solicitudes ciudadanas / Citizen requests" },
+    { name: "feeds", description: "Feeds Atom de solicitudes / Atom feeds of requests" },
     { name: "comments", description: "Comentarios y seguimientos / Comments and follow-ups" },
     { name: "auth", description: "Cuentas ciudadanas / Citizen accounts" },
     { name: "me", description: "Actividad de la cuenta firmada / Signed-in account activity" },
@@ -365,6 +366,44 @@ export const PUBLIC_OPENAPI_DOCUMENT = {
           },
           "400": { description: "Cuerpo inválido / Invalid body", content: json },
           "429": { description: "Límite de intentos / Rate limited", content: json },
+        },
+      },
+    },
+    "/api/public/feeds/requests.xml": {
+      get: {
+        tags: ["feeds", "requests"],
+        operationId: "getPublicRequestsAtomFeed",
+        summary: "Feed Atom de solicitudes / Atom feed of requests",
+        description: bilingual(
+          "Devuelve las últimas solicitudes públicas en Atom 1.0. Cacheable 5 minutos. CORS abierto.",
+          "Returns the latest public requests as Atom 1.0. Cacheable for 5 minutes. Open CORS.",
+          "curl -sS https://ciutatis.com/api/public/feeds/requests.xml",
+        ),
+        responses: {
+          "200": {
+            description: "Feed Atom 1.0 / Atom 1.0 feed",
+            content: { "application/atom+xml": { schema: { type: "string" } } },
+          },
+        },
+      },
+    },
+    "/api/public/institutions/{institutionSlug}/feed.xml": {
+      get: {
+        tags: ["feeds", "institutions", "requests"],
+        operationId: "getPublicInstitutionAtomFeed",
+        summary: "Feed Atom de una institución / Institution Atom feed",
+        description: bilingual(
+          "Devuelve las últimas solicitudes públicas de una institución en Atom 1.0. Responde 404 si la institución no existe.",
+          "Returns the latest public requests of one institution as Atom 1.0. Answers 404 when the institution does not exist.",
+          "curl -sS https://ciutatis.com/api/public/institutions/tan-municipalidad-de-tandil/feed.xml",
+        ),
+        parameters: [{ $ref: "#/components/parameters/institutionSlug" }],
+        responses: {
+          "200": {
+            description: "Feed Atom 1.0 / Atom 1.0 feed",
+            content: { "application/atom+xml": { schema: { type: "string" } } },
+          },
+          "404": { description: "No encontrada / Not found", content: json },
         },
       },
     },
