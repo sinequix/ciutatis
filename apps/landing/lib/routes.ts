@@ -60,8 +60,8 @@ export function routePath(locale: Locale, route: Exclude<PublicRoute, "region">)
 }
 
 /**
- * The page of a published economy panel. It has files of its own (`app/(site)/economy/p/[id]` and
- * `app/(es)/es/economia/p/[id]`) and is not in the table above: it is not indexed and has no fixed address.
+ * The page of a published economy panel. It has files of its own (`app/(en)/economy/p/[id]` and
+ * `app/(site)/es/economia/p/[id]`) and is not in the table above: it is not indexed and has no fixed address.
  */
 export function sharePath(locale: Locale, id: string): string {
   return `${routePath(locale, "economy")}/p/${id}`;
@@ -249,11 +249,20 @@ const EXACT_LOOKUP: Record<string, { locale: Locale; route: Exclude<PublicRoute,
   return map;
 })();
 
+/** The language the server writes on `<html>` for an address. It is the language resolveRoute() reads. */
+export function htmlLang(pathname: string): Locale {
+  return resolveRoute(pathname).locale;
+}
+
 export function resolveRoute(pathname: string): RouteState {
   const path = normalize(pathname);
 
   const exact = EXACT_LOOKUP[path];
   if (exact) return { locale: exact.locale, route: exact.route };
+
+  // A published panel is not in the table above. Its English address is `/economy/p/<id>` and its Spanish one is `/es/economia/p/<id>`.
+  if (/^\/(?:en\/)?economy\/p\/[^/]+$/.test(path)) return { locale: "en", route: "economy" };
+  if (/^\/es\/economia\/p\/[^/]+$/.test(path)) return { locale: "es", route: "economy" };
 
   // Portal sub-paths keep the portal route. They are read before the map pages: "/es/portal/<slug>" has the
   // shape of one. One segment is the portal of an institution; anything deeper (/portal/requests/:publicId)
@@ -286,13 +295,14 @@ export function isPublicPath(pathname: string): boolean {
 }
 
 /**
- * The inline script of the root layout. The server sends `<html lang="es">` for every page of that layout, because
- * the layout does not know the path; this corrects it to "en" where resolveRoute() reads an English page. It also
- * covers the admin, which is in the same layout and is written in English. `routes.test.ts` runs it against both.
+ * The inline script of the Spanish root layout. English public pages now leave the server with `lang="en"`
+ * from the `(en)` layout. This script still corrects `<html lang>` for `/admin`, which stays in the Spanish
+ * layout and is written in English, and for a not-found document whose address is English. `routes.test.ts`
+ * runs it against both.
  */
 export function langScript(): string {
   const exact = allLocalizedPaths().filter((path) => resolveRoute(path).locale === "en" && !path.startsWith("/en/") && path !== "/en");
-  const prefixes = ["/en", "/portal", "/admin"];
+  const prefixes = ["/en", "/portal", "/economy", "/admin"];
   return `(function(){var p=location.pathname.replace(/\\/+$/,"")||"/",e=${JSON.stringify(exact)},x=${JSON.stringify(prefixes)},n=e.indexOf(p)>=0;for(var i=0;i<x.length;i++)if(p===x[i]||p.indexOf(x[i]+"/")===0)n=true;if(n)document.documentElement.lang="en"})()`;
 }
 

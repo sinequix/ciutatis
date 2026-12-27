@@ -5,8 +5,9 @@ export const metadata = siteMetadata;
 export const viewport = siteViewport;
 
 /**
- * The pages that are only in English and are made on each request. Their HTML says so from the server, for who
- * does not run the script of `(site)`, whose document is Spanish.
+ * English public pages, including the ones whose address has no /en prefix
+ * (`/economy`, `/govops`, `/portal`, …) and the published panel under `/economy/p`.
+ * Their HTML says `lang="en"` from the server.
  */
 export default function EnglishLayout({ children }: { children: ReactNode }) {
   return <SiteDocument lang="en">{children}</SiteDocument>;
