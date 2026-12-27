@@ -59,6 +59,7 @@ function normalize(pathname: string): string {
 function passesThrough(pathname: string): boolean {
   const path = normalize(pathname);
   if (path.startsWith("/_next") || path.startsWith("/api") || path.startsWith("/admin") || path.startsWith("/monitoring")) return true;
+  if (path === "/og") return true;
   if (path.startsWith("/economy/p/") || path.startsWith("/es/economia/p/") || path.startsWith("/en/economy/p/")) return true;
   if (path.includes(".")) return true;
   if (LEGACY_SOURCES.has(path)) return true;

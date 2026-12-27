@@ -1,5 +1,14 @@
 import type { Metadata } from "next";
-import { CONTENT_ROUTES, ROUTE_PATHS, isIndexableRoute, portalPath, routePath, type Locale, type PublicRoute } from "./routes";
+import {
+  OG_IMAGE_HEIGHT,
+  OG_IMAGE_WIDTH,
+  ogCardForPath,
+  ogCardForRoute,
+  ogFallbackImageUrl,
+  ogImageUrl,
+  type OgCard,
+} from "./og-image";
+import { CONTENT_ROUTES, ROUTE_PATHS, geoPath, isIndexableRoute, portalPath, routePath, type Locale, type PublicRoute } from "./routes";
 
 export const SITE_URL = "https://ciutatis.com";
 export const SITE_NAME = "Ciutatis";
@@ -127,6 +136,36 @@ export function getRouteMeta(locale: Locale, route: Exclude<PublicRoute, "region
   return ROUTE_META[route][locale];
 }
 
+function socialImages(card: OgCard): NonNullable<NonNullable<Metadata["openGraph"]>["images"]> {
+  return [
+    {
+      url: ogImageUrl(card),
+      width: OG_IMAGE_WIDTH,
+      height: OG_IMAGE_HEIGHT,
+      alt: card.title,
+      type: "image/png",
+    },
+    {
+      url: ogFallbackImageUrl(),
+      width: OG_IMAGE_WIDTH,
+      height: OG_IMAGE_HEIGHT,
+      alt: SITE_NAME,
+      type: "image/png",
+    },
+  ];
+}
+
+function socialFields(card: OgCard): Pick<Metadata, "openGraph" | "twitter"> {
+  const images = socialImages(card);
+  return {
+    openGraph: { images },
+    twitter: {
+      card: "summary_large_image",
+      images: [ogImageUrl(card), ogFallbackImageUrl()],
+    },
+  };
+}
+
 // Build Next Metadata for a route: localized title/description, canonical,
 // hreflang alternates (en/es + x-default), Open Graph/Twitter, and robots
 // noindex for non-indexable app pages (single source: the route registry).
@@ -155,11 +194,13 @@ export function buildMetadata(locale: Locale, route: Exclude<PublicRoute, "regio
       title: meta.title,
       description: meta.description,
       locale: OG_LOCALE[locale],
+      images: socialImages(ogCardForRoute(locale, route, meta.title, meta.description)),
     },
     twitter: {
       card: "summary_large_image",
       title: meta.title,
       description: meta.description,
+      images: [ogImageUrl(ogCardForRoute(locale, route, meta.title, meta.description)), ogFallbackImageUrl()],
     },
   };
 }
@@ -180,10 +221,27 @@ export function institutionMetadata(
     languages: { en: portalPath("en", slug), es: portalPath("es", slug), "x-default": portalPath("es", slug) },
   };
   if (lookup.status !== "found") {
+    const title = locale === "es" ? "Portal público de una institución" : "Public portal of an institution";
+    const description =
+      locale === "es"
+        ? "Portal público de una institución en Ciutatis."
+        : "Public portal of an institution on Ciutatis.";
+    const social = socialFields(ogCardForPath(canonical, title, description));
     return {
       ...(lookup.status === "missing" ? { robots: { index: false, follow: false } } : {}),
-      title: locale === "es" ? "Portal público de una institución" : "Public portal of an institution",
+      title,
+      description,
       alternates,
+      openGraph: {
+        type: "website",
+        siteName: SITE_NAME,
+        url: `${SITE_URL}${canonical}`,
+        title,
+        description,
+        locale: OG_LOCALE[locale],
+        images: social.openGraph?.images,
+      },
+      twitter: { card: "summary_large_image", title, description, images: social.twitter?.images },
     };
   }
   const institution = lookup.institution;
@@ -205,8 +263,85 @@ export function institutionMetadata(
       title,
       description,
       locale: OG_LOCALE[locale],
+      images: socialImages(ogCardForPath(canonical, title, description)),
     },
-    twitter: { card: "summary_large_image", title, description },
+    twitter: {
+      card: "summary_large_image",
+      title,
+      description,
+      images: [ogImageUrl(ogCardForPath(canonical, title, description)), ogFallbackImageUrl()],
+    },
+  };
+}
+
+/** Map pages of a province, municipio, or other jurisdiction. */
+export function geoMetadata(
+  locale: Locale,
+  path: string,
+  entity: { name: string; jurisdictionType: string; pathPrefix: string; parents: { name: string }[]; childCount: number },
+  kind: string,
+): Metadata {
+  const chain = [...entity.parents.map((p) => p.name)].reverse().join(", ");
+  const title = `${entity.name} — ${kind}${chain ? ` (${chain})` : ""}`;
+  const description =
+    locale === "es"
+      ? `${entity.name} en el mapa cívico de Ciutatis: límites administrativos, jerarquía${
+          entity.childCount > 0 ? `, ${entity.childCount} territorios contenidos` : ""
+        }, pedidos públicos y datos cívicos abiertos.`
+      : `${entity.name} on the Ciutatis civic map: administrative boundaries, hierarchy${
+          entity.childCount > 0 ? `, ${entity.childCount} contained territories` : ""
+        }, public requests and open civic data.`;
+  const canonical = geoPath(locale, entity.pathPrefix || path);
+  const card = ogCardForPath(canonical, title, description, kind);
+  return {
+    title,
+    description,
+    alternates: { canonical, languages: { es: entity.pathPrefix || path, en: geoPath("en", entity.pathPrefix || path), "x-default": entity.pathPrefix || path } },
+    openGraph: {
+      type: "website",
+      siteName: SITE_NAME,
+      url: `${SITE_URL}${canonical}`,
+      title,
+      description,
+      locale: OG_LOCALE[locale],
+      images: socialImages(card),
+    },
+    twitter: {
+      card: "summary_large_image",
+      title,
+      description,
+      images: [ogImageUrl(card), ogFallbackImageUrl()],
+    },
+  };
+}
+
+export function fallbackGeoMetadata(locale: Locale, path: string | undefined): Metadata {
+  const title = locale === "es" ? `Institución pública y lugar — ${SITE_NAME}` : `Public institution & place — ${SITE_NAME}`;
+  const description =
+    locale === "es"
+      ? "Explorá una institución pública o un lugar en Ciutatis: reclamo, pedidos públicos y datos cívicos."
+      : "Explore a public institution or place on Ciutatis: claim, public requests, and civic data.";
+  const canonical = path ? geoPath(locale, path) : undefined;
+  const card = ogCardForPath(canonical ?? (locale === "en" ? "/en/ar" : "/ar"), title, description);
+  return {
+    title,
+    description,
+    alternates: path ? { canonical, languages: { es: path, en: geoPath("en", path), "x-default": path } } : undefined,
+    openGraph: {
+      type: "website",
+      siteName: SITE_NAME,
+      url: canonical ? `${SITE_URL}${canonical}` : SITE_URL,
+      title,
+      description,
+      locale: OG_LOCALE[locale],
+      images: socialImages(card),
+    },
+    twitter: {
+      card: "summary_large_image",
+      title,
+      description,
+      images: [ogImageUrl(card), ogFallbackImageUrl()],
+    },
   };
 }
 
