@@ -63,6 +63,15 @@ wrangler secret put R2_SECRET_ACCESS_KEY
 
 Secret key of the Turnstile widget in the public sign-up form. See below.
 
+## Public OpenAPI
+
+`GET /api/public/openapi.json` returns the OpenAPI 3.1 document of the public portal and economy APIs.
+The response is `Cache-Control: public, max-age=300` and `Access-Control-Allow-Origin: *`.
+
+```sh
+curl -sS https://ciutatis.com/api/public/openapi.json
+```
+
 ## Public accounts
 
 `/api/public/auth/*` serves the citizen accounts of ciutatis.com. Both workers in this folder answer it:
