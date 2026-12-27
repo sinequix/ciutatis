@@ -34,6 +34,8 @@ export const LIMITS = {
   publicRequestByConnection: { name: "public-request-ip", max: 5, windowSeconds: 60 * 60 },
   /** A follow-up wakes the agent again. A refused one counts: it is a try at a request of somebody else. */
   publicCommentByConnection: { name: "public-comment-ip", max: 20, windowSeconds: 60 * 60 },
+  /** Anonymous Collaborate uploads. Same quota as before: 12 POSTs / 10 min / connection. */
+  publicCollaborateByConnection: { name: "public-collaborate-ip", max: 12, windowSeconds: 10 * 60 },
 } as const satisfies Record<string, Limit>;
 
 /** An IPv6 customer has a whole /64, so the counter covers it. */

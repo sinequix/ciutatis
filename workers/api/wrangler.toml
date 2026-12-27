@@ -26,8 +26,9 @@ CLOUDFLARE_ACCOUNT_ID = "b9f5ebc6c05975fab56f056782461b77"
 # Off by default. Heartbeats and the environment probe call ai/run only when this is "true".
 CLOUDFLARE_WORKERS_AI_ENABLED = "false"
 # Superparser document-parsing service for the public Collaborate feature.
-# Leave empty until Superparser is deployed — /api/public/collaborate returns
-# 503 ("not available yet") while unset. Set to the Cloud Run URL to enable.
+# Leave empty until Superparser is deployed. While unset, /api/public/collaborate
+# stores PDF, CSV or public links in R2 under collaborate/pending/ for manual
+# review and answers 202. Set to the Cloud Run URL to parse through Superparser.
 SUPERPARSER_URL = ""
 # Public accounts. The site's address goes in the links we email.
 PUBLIC_SITE_URL = "https://ciutatis.com"
