@@ -9,6 +9,8 @@ const KEY_PATHS = [
   "/api/public/institutions",
   "/api/public/institutions/{institutionSlug}",
   "/api/public/requests",
+  "/api/public/feeds/requests.xml",
+  "/api/public/institutions/{institutionSlug}/feed.xml",
   "/api/public/requests/{publicId}",
   "/api/public/requests/{publicId}/comments",
   "/api/public/auth/session",

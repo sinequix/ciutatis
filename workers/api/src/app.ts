@@ -32,6 +32,7 @@ import {
   contactRoutes,
   authRoutes,
   publicPortalRoutes,
+  publicFeedRoutes,
   publicOpenApiRoutes,
   collaborateRoutes,
   publicAuthRoutes,
@@ -84,6 +85,7 @@ export function createApp() {
   app.route("/", llmRoutes());
 
   app.route("/api", contactRoutes());
+  app.route("/api/public", publicFeedRoutes());
   app.route("/api/public", publicPortalRoutes());
   app.route("/api/public/auth", publicAuthRoutes());
   app.route("/api/public/collaborate", collaborateRoutes());
