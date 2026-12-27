@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 import { withSentryConfig } from "@sentry/nextjs";
 import { LEGACY_REDIRECTS } from "./lib/routes";
+import { adminSecurityHeaders, publicSecurityHeaders } from "./lib/security-headers";
 
 // Public API origin for local `next dev`. Production apex routes /api via the
 // dispatcher; landing-only local runs need this rewrite or /api/* falls through
@@ -20,6 +21,26 @@ const nextConfig: NextConfig = {
   // Preserve that behavior so `next build` bundles it; type/lint debt is tracked
   // separately as routes migrate to native SSR.
   typescript: { ignoreBuildErrors: true },
+  async headers() {
+    return [
+      {
+        source: "/admin",
+        headers: adminSecurityHeaders(),
+      },
+      {
+        source: "/admin/:path*",
+        headers: adminSecurityHeaders(),
+      },
+      {
+        source: "/((?!admin).*)",
+        headers: publicSecurityHeaders(),
+      },
+      {
+        source: "/",
+        headers: publicSecurityHeaders(),
+      },
+    ];
+  },
   async redirects() {
     const legacy = LEGACY_REDIRECTS.flatMap(({ sources, destination }) =>
       sources.map((source) => ({ source, destination, permanent: true })),
