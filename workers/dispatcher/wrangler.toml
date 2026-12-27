@@ -14,7 +14,13 @@ zone_name = "ciutatis.com"
 
 [vars]
 # Unified Next.js app (public site + admin) deployed as the ciutatis-web Worker.
+# Used only when the LANDING service binding is not injected (tests / local).
 LANDING_ORIGIN = "https://ciutatis-web.jorge-b9f.workers.dev"
+
+# Native Worker-to-Worker call. Avoids the public workers.dev hop for ciutatis-web.
+[[services]]
+binding = "LANDING"
+service = "ciutatis-web"
 
 [[kv_namespaces]]
 binding = "ROUTING_CACHE"
