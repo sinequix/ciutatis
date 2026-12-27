@@ -10,6 +10,7 @@ import {
   tenantInstances,
 } from "@ciutatis/db-cloudflare";
 import type {
+  PublicIntakeMode,
   PublicRequestCommentInput,
   PublicRequestCreateInput,
   PublicSearchResult,
@@ -342,6 +343,11 @@ export function publicPortalService(db: any) {
     return toPublicPlaceSummary(row);
   }
 
+  async function companyStatusOf(companyId: string) {
+    const [company] = await db.select({ status: companies.status }).from(companies).where(eq(companies.id, companyId));
+    return company?.status ?? null;
+  }
+
   /**
    * The agent a new request goes to: the first, by role and then by name, that the worker can wake now.
    * Null when it can wake none, because a request that no agent takes up is worse than one not sent.
@@ -402,9 +408,31 @@ export function publicPortalService(db: any) {
     return { id, createdAt: now };
   }
 
-  /** Whether a request sent now to this institution would go to an agent the worker can wake. */
+  /**
+   * How a request sent now to this institution would be taken.
+   * While Workers AI is on, it goes to an agent the worker can wake, or it is refused.
+   * While Workers AI is off, an active institution still takes it for a person to review.
+   */
+  async function institutionIntake(institutionId: string, workersAiEnabled: boolean): Promise<{
+    acceptingRequests: boolean;
+    intakeMode: PublicIntakeMode | null;
+  }> {
+    const status = await companyStatusOf(institutionId);
+    if (!status || status === "paused") {
+      return { acceptingRequests: false, intakeMode: null };
+    }
+    if (!workersAiEnabled) {
+      return { acceptingRequests: true, intakeMode: "human_triage" };
+    }
+    if (await pickAssigneeAgent(institutionId, true)) {
+      return { acceptingRequests: true, intakeMode: "agent" };
+    }
+    return { acceptingRequests: false, intakeMode: null };
+  }
+
+  /** Whether a request sent now to this institution would be taken. */
   async function isAcceptingRequests(institutionId: string, workersAiEnabled: boolean) {
-    return !!(await pickAssigneeAgent(institutionId, workersAiEnabled));
+    return (await institutionIntake(institutionId, workersAiEnabled)).acceptingRequests;
   }
 
   async function createPublicRequest(
@@ -424,9 +452,14 @@ export function publicPortalService(db: any) {
 
     if (!institution) throw notFound("Institution not found");
 
+    const workersAiEnabled = options.workersAiEnabled === true;
+    const intake = await institutionIntake(institution.id, workersAiEnabled);
     // Refused before anything is written.
-    const assignee = await pickAssigneeAgent(institution.id, options.workersAiEnabled === true);
-    if (!assignee) throw conflict("No agent of this institution can take requests right now");
+    if (!intake.acceptingRequests) throw conflict("This institution cannot take requests right now");
+
+    const humanTriage = intake.intakeMode === "human_triage";
+    const assignee = humanTriage ? null : await pickAssigneeAgent(institution.id, workersAiEnabled);
+    if (!humanTriage && !assignee) throw conflict("This institution cannot take requests right now");
 
     const sanitizedTitle = redactPublicText(input.title.trim());
     const sanitizedDescription = redactPublicText(input.description.trim());
@@ -453,9 +486,9 @@ export function publicPortalService(db: any) {
       companyId: institution.id,
       title: input.title.trim(),
       description: buildPortalIssueDescription(input),
-      status: "todo",
+      status: humanTriage ? "backlog" : "todo",
       priority: input.category === "corruption" ? "high" : "medium",
-      assigneeAgentId: assignee.id,
+      assigneeAgentId: assignee?.id ?? null,
       assigneeUserId: null,
       createdByAgentId: null,
       createdByUserId: input.ownerUserId ?? null,
@@ -485,7 +518,7 @@ export function publicPortalService(db: any) {
       publicTitle,
       publicSummary: buildPublicSummary(publicDescription),
       publicDescription,
-      publicStatus: derivePublicRequestStatus("todo"),
+      publicStatus: derivePublicRequestStatus(humanTriage ? "backlog" : "todo"),
       piiDetected,
       createdAt: now,
       updatedAt: now,
@@ -504,8 +537,10 @@ export function publicPortalService(db: any) {
       issueId,
       companyId: institution.id,
       kind: "system",
-      actorLabel: "Routing Agent",
-      body: "Agent triage started and routing is being prepared.",
+      actorLabel: humanTriage ? "Ciutatis Portal" : "Routing Agent",
+      body: humanTriage
+        ? "The request is waiting for a person of the institution to review it."
+        : "Agent triage started and routing is being prepared.",
     });
 
     return {
@@ -516,7 +551,7 @@ export function publicPortalService(db: any) {
       },
       issueId,
       companyId: institution.id,
-      assigneeAgentId: assignee.id,
+      assigneeAgentId: assignee?.id ?? null,
     };
   }
 
@@ -785,6 +820,7 @@ export function publicPortalService(db: any) {
     createPlaceFromNominatim,
     createPublicRequest,
     isAcceptingRequests,
+    institutionIntake,
     listPublicRequests,
     getPublicRequest,
     addPublicComment,

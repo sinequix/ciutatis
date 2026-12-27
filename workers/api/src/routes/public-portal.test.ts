@@ -2,7 +2,7 @@
 // Run: cd workers/api && pnpm exec vitest run src/routes/public-portal.test.ts
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { redactPublicPlace, redactPublicText } from "@ciutatis/civic-shared";
-import { agents, companies, createDb, governments, issueComments, issues, publicRequests, type Db } from "@ciutatis/db-cloudflare";
+import { agents, agentWakeupRequests, companies, createDb, governments, heartbeatRuns, issueComments, issues, publicRequests, type Db } from "@ciutatis/db-cloudflare";
 import { createApp } from "../app.js";
 import { LIMITS } from "../auth/rate-limit.js";
 import { enqueueHostedHeartbeatRun } from "../lib/hosted-heartbeats.js";
@@ -251,6 +251,15 @@ describe("sending a public request", () => {
     expect(await db.select().from(publicRequests)).toHaveLength(0);
   });
 
+  it("with Workers AI off an institution without an agent still takes the request for a person", async () => {
+    env.CLOUDFLARE_WORKERS_AI_ENABLED = "false";
+    await db.delete(agents);
+    const sent = await send();
+    expect(sent.status).toBe(201);
+    expect(sent.json.publicId).toBeTruthy();
+    expect(enqueueHostedHeartbeatRun).not.toHaveBeenCalled();
+  });
+
   it("a request in the name of an account needs its session, and then belongs to it", async () => {
     const refused = await send({ submissionMode: "account" });
     expect(refused.status).toBe(403);
@@ -366,16 +375,20 @@ describe("how many follow-ups a connection may send", () => {
   });
 });
 
-describe("an institution takes requests only while the worker can wake the agent a request goes to", () => {
-  const accepting = async () => {
+describe("an institution takes requests while the worker can wake an agent, or for a person while Workers AI is off", () => {
+  const detailOf = async () => {
     const detail = await call("GET", `/institutions/${SLUG}`);
     expect(detail.status).toBe(200);
-    return detail.json.acceptingRequests;
+    return detail.json;
   };
+
+  const accepting = async () => (await detailOf()).acceptingRequests;
 
   /** The portal says it takes no requests, and one sent anyway is refused before anything is written. */
   const expectClosed = async () => {
-    expect(await accepting()).toBe(false);
+    const detail = await detailOf();
+    expect(detail.acceptingRequests).toBe(false);
+    expect(detail.intakeMode).toBeNull();
     const sent = await send();
     expect(sent.status).toBe(409);
     expect(await countIssues()).toBe(0);
@@ -384,21 +397,71 @@ describe("an institution takes requests only while the worker can wake the agent
   };
 
   it("an agent on Workers AI, with Workers AI on, takes requests", async () => {
-    expect(await accepting()).toBe(true);
+    const detail = await detailOf();
+    expect(detail.acceptingRequests).toBe(true);
+    expect(detail.intakeMode).toBe("agent");
     expect((await send()).status).toBe(201);
   });
 
-  it("with Workers AI off it takes none", async () => {
+  it("with Workers AI off an active institution takes requests for a person, and wakes nobody", async () => {
     env.CLOUDFLARE_WORKERS_AI_ENABLED = "false";
-    await expectClosed();
+    const detail = await detailOf();
+    expect(detail.acceptingRequests).toBe(true);
+    expect(detail.intakeMode).toBe("human_triage");
+
+    const sent = await send();
+    expect(sent.status).toBe(201);
+    expect(sent.json.publicId).toBeTruthy();
+    expect(sent.json.identifier).toBe("TAN-1");
+
+    const [issue] = await db.select().from(issues);
+    expect(issue.status).toBe("backlog");
+    expect(issue.assigneeAgentId).toBeNull();
+
+    const listed = await call("GET", `/requests?institutionSlug=${SLUG}`);
+    expect(listed.json).toHaveLength(1);
+    expect(listed.json[0]).toMatchObject({ publicId: sent.json.publicId, publicStatus: "received" });
+
+    const shown = await call("GET", `/requests/${sent.json.publicId}`);
+    expect(shown.json.updates.map((update: { body: string }) => update.body)).toContain(
+      "The request is waiting for a person of the institution to review it.",
+    );
+
+    expect(enqueueHostedHeartbeatRun).not.toHaveBeenCalled();
+    expect(keptAlive).toHaveLength(0);
+    expect(await db.select().from(heartbeatRuns)).toHaveLength(0);
+    expect(await db.select().from(agentWakeupRequests)).toHaveLength(0);
   });
 
-  it("an agent on another adapter is never woken by this worker, so it takes none, whatever the flag says", async () => {
+  it("with Workers AI off a follow-up is kept and still wakes nobody", async () => {
+    env.CLOUDFLARE_WORKERS_AI_ENABLED = "false";
+    const account = await call("POST", "/auth/sign-up", { body: { name: "Ana", email: "ana@example.com", password: "correct horse" } });
+    const sent = await send({ submissionMode: "account" }, { cookie: account.cookie });
+    expect(sent.status).toBe(201);
+
+    const followUp = await call("POST", `/requests/${sent.json.publicId}/comments`, { body: { body: "Sigue igual esta semana." }, cookie: account.cookie });
+    expect(followUp.status).toBe(201);
+    expect(enqueueHostedHeartbeatRun).not.toHaveBeenCalled();
+    expect(await db.select().from(heartbeatRuns)).toHaveLength(0);
+    expect(await db.select().from(agentWakeupRequests)).toHaveLength(0);
+  });
+
+  it("an agent on another adapter is never woken by this worker, so with Workers AI on it takes none", async () => {
     await db.update(agents).set({ adapterType: "process" } as any);
     await expectClosed();
   });
 
-  it("a paused agent takes none", async () => {
+  it("with Workers AI off an agent on another adapter does not stop a person from taking the request", async () => {
+    env.CLOUDFLARE_WORKERS_AI_ENABLED = "false";
+    await db.update(agents).set({ adapterType: "process" } as any);
+    const detail = await detailOf();
+    expect(detail.acceptingRequests).toBe(true);
+    expect(detail.intakeMode).toBe("human_triage");
+    expect((await send()).status).toBe(201);
+    expect(enqueueHostedHeartbeatRun).not.toHaveBeenCalled();
+  });
+
+  it("a paused agent takes none while Workers AI is on", async () => {
     await db.update(agents).set({ status: "paused" } as any);
     await expectClosed();
   });
@@ -408,7 +471,13 @@ describe("an institution takes requests only while the worker can wake the agent
     await expectClosed();
   });
 
-  it("an institution without an agent takes none", async () => {
+  it("with Workers AI off a paused institution still takes none", async () => {
+    env.CLOUDFLARE_WORKERS_AI_ENABLED = "false";
+    await db.update(companies).set({ status: "paused" } as any);
+    await expectClosed();
+  });
+
+  it("an institution without an agent takes none while Workers AI is on", async () => {
     await db.delete(agents);
     await expectClosed();
   });

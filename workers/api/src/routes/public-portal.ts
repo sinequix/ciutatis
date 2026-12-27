@@ -72,8 +72,8 @@ export function publicPortalRoutes() {
     if (!institution) {
       return c.json({ error: "Institution not found" }, 404);
     }
-    const acceptingRequests = await portal.isAcceptingRequests(institution.id, c.env.CLOUDFLARE_WORKERS_AI_ENABLED === "true");
-    return c.json({ ...institution, acceptingRequests });
+    const intake = await portal.institutionIntake(institution.id, c.env.CLOUDFLARE_WORKERS_AI_ENABLED === "true");
+    return c.json({ ...institution, acceptingRequests: intake.acceptingRequests, intakeMode: intake.intakeMode });
   });
 
   app.get("/places/:pathPrefix", async (c) => {
@@ -205,7 +205,7 @@ export function publicPortalRoutes() {
       });
     }
 
-    if (created.assigneeAgentId) {
+    if (created.assigneeAgentId && c.env.CLOUDFLARE_WORKERS_AI_ENABLED === "true") {
       const actorInfo = actor.type !== "none" ? getActorInfo(c) : null;
       // Handed to the worker to finish: work left running on its own is dropped once the answer is sent.
       const wake = enqueueHostedHeartbeatRun({
@@ -283,7 +283,7 @@ export function publicPortalRoutes() {
       });
     }
 
-    if (created.assigneeAgentId) {
+    if (created.assigneeAgentId && c.env.CLOUDFLARE_WORKERS_AI_ENABLED === "true") {
       const actorInfo = actor.type !== "none" ? getActorInfo(c) : null;
       const wake = enqueueHostedHeartbeatRun({
         db: c.get("db"),

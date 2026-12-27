@@ -31,6 +31,10 @@ export type PublicRequestStatus = (typeof PUBLIC_REQUEST_STATUSES)[number];
 export const PUBLIC_REQUEST_UPDATE_KINDS = ["system", "citizen_follow_up", "status_change"] as const;
 export type PublicRequestUpdateKind = (typeof PUBLIC_REQUEST_UPDATE_KINDS)[number];
 
+/** How an institution takes a public request: an agent that the worker can wake, or a person. */
+export const PUBLIC_INTAKE_MODES = ["agent", "human_triage"] as const;
+export type PublicIntakeMode = (typeof PUBLIC_INTAKE_MODES)[number];
+
 const EMAIL_RE = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
 const PHONE_RE = /(?:(?:\+|00)\d{1,3}[\s.-]?)?(?:\(?\d{2,4}\)?[\s.-]?){2,5}\d{3,4}\b/g;
 const URL_RE = /\bhttps?:\/\/[^\s]+/gi;

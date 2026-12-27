@@ -15,6 +15,7 @@ function draw(over: Partial<RequestFormViewProps> = {}) {
   const props: RequestFormViewProps = {
     locale: "es",
     institutionName: "Municipalidad de Tandil",
+    intakeMode: null,
     draft: EMPTY_REQUEST_DRAFT,
     errors: {},
     mode: "anonymous",
@@ -146,6 +147,21 @@ test("each thing that can stop a request has its own words", () => {
     // What was written is still there to send again.
     assert.ok(html.includes("<form"), reason);
   }
+});
+
+test("in human triage the form says that a person reviews the request, and the receipt asks to keep the tracking number", () => {
+  const html = draw({ intakeMode: "human_triage" });
+  assert.ok(html.includes("Una persona de la institución lo revisa"));
+  assert.ok(html.includes("número de seguimiento"));
+  assert.ok(html.includes("<form"));
+  const english = draw({ locale: "en", intakeMode: "human_triage" });
+  assert.ok(english.includes("A person of the institution reviews it"));
+  assert.ok(english.includes("tracking number"));
+
+  const sent = draw({ intakeMode: "human_triage", sent: { reference: "TAN-12", mode: "anonymous" } });
+  assert.ok(sent.includes("TAN-12"));
+  assert.ok(sent.includes("Guardá este número de seguimiento."));
+  assert.ok(draw({ locale: "en", intakeMode: "human_triage", sent: { reference: "TAN-12", mode: "anonymous" } }).includes("Keep this tracking number."));
 });
 
 test("a request that was sent shows its reference and where it is, and the form is gone until another is asked for", () => {

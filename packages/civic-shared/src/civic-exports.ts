@@ -8,6 +8,7 @@ export {
   PUBLIC_REQUEST_CATEGORIES,
   PUBLIC_REQUEST_STATUSES,
   PUBLIC_REQUEST_UPDATE_KINDS,
+  PUBLIC_INTAKE_MODES,
   slugifyPublicText,
   buildInstitutionPortalSlug,
   redactPublicText,
@@ -20,6 +21,7 @@ export {
   type PublicRequestCategory,
   type PublicRequestStatus,
   type PublicRequestUpdateKind,
+  type PublicIntakeMode,
 } from "./public-portal.js";
 
 export type {
