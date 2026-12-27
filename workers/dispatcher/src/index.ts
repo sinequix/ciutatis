@@ -1,4 +1,5 @@
 import { parseTenantRoutePathname } from "@ciutatis/civic-shared";
+import { proxyToLanding, type LandingService } from "./landing-proxy";
 import { withSecurityHeaders } from "./security-headers";
 
 type TenantRoute = NonNullable<ReturnType<typeof parseTenantRoutePathname>>;
@@ -37,6 +38,7 @@ interface GeoJsonFeatureCollection {
 
 interface Env {
   LANDING_ORIGIN: string;
+  LANDING?: LandingService;
   ROUTING_CACHE: KVNamespace;
   DB: D1Database;
   TENANT_CACHE: KVNamespace;
@@ -97,12 +99,6 @@ const TANDIL_SCOPE_ROUTES: Record<CivicScopeKey, {
 const TANDIL_PATH_TO_SCOPE = new Map(
   Object.entries(TANDIL_SCOPE_ROUTES).map(([scope, config]) => [config.href, scope as CivicScopeKey]),
 );
-
-function proxyRequest(targetOrigin: string, request: Request, pathname: string) {
-  const incomingUrl = new URL(request.url);
-  const upstreamUrl = new URL(pathname + incomingUrl.search, targetOrigin);
-  return new Request(upstreamUrl.toString(), request);
-}
 
 function scopeForPathPrefix(pathPrefix: string): CivicScopeKey | null {
   return TANDIL_PATH_TO_SCOPE.get(pathPrefix) ?? null;
@@ -1558,7 +1554,7 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
     return handleTenantRequest(request, env, tenant, tenantRoute, selectedScope);
   }
 
-  return fetch(proxyRequest(env.LANDING_ORIGIN, request, url.pathname));
+  return proxyToLanding(env, request, url.pathname);
 }
 
 export default {
