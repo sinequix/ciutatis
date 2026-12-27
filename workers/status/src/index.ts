@@ -1,3 +1,15 @@
+import {
+  checkEconomyHealth,
+  checkEconomyPanel,
+  checkMunicipiosIndex,
+  economyCheckUrls,
+  overallServiceStatus,
+  parseMaxAgeDays,
+  type Freshness,
+  type ServiceCheck,
+  type ServiceStatus,
+} from "./economy-checks.ts";
+
 interface Env {
   STATUS_CACHE: KVNamespace;
   PUBLIC_API: Fetcher;
@@ -6,9 +18,17 @@ interface Env {
   CIUTATIS_ADMIN_ORIGIN?: string;
   STATUS_PAGE_TITLE?: string;
   STATUS_PAGE_TAGLINE?: string;
+  ECONOMY_MAX_VINTAGE_AGE_DAYS?: string;
 }
 
-type MonitorId = "public-site" | "public-api" | "admin-shell" | "admin-api";
+type MonitorId =
+  | "public-site"
+  | "public-api"
+  | "admin-shell"
+  | "admin-api"
+  | "economy-health"
+  | "economy-panel"
+  | "municipios-index";
 
 type OverallStatus = "operational" | "degraded";
 
@@ -16,8 +36,8 @@ interface MonitorDefinition {
   id: MonitorId;
   name: string;
   url: string;
-  category: "public" | "admin";
-  kind: "redirect" | "health" | "html";
+  category: "public" | "admin" | "data";
+  kind: "redirect" | "health" | "html" | "economy-health" | "economy-panel" | "municipios-index";
   serviceBinding?: "PUBLIC_API" | "ADMIN_API";
 }
 
@@ -25,14 +45,16 @@ interface MonitorResult {
   id: MonitorId;
   name: string;
   url: string;
-  category: "public" | "admin";
+  category: "public" | "admin" | "data";
   ok: boolean;
   status: "operational" | "degraded";
+  apiStatus: ServiceStatus;
   summary: string;
   details: string;
   checkedAt: string;
   latencyMs: number | null;
   statusCode: number | null;
+  freshness: Freshness | null;
 }
 
 interface HistoryPoint {
@@ -52,8 +74,8 @@ interface StatusPayload {
   history: Record<MonitorId, HistoryPoint[]>;
 }
 
-const SNAPSHOT_KEY = "status:snapshot:v1";
-const HISTORY_PREFIX = "status:history:v1:";
+const SNAPSHOT_KEY = "status:snapshot:v2";
+const HISTORY_PREFIX = "status:history:v2:";
 const HISTORY_LIMIT = 288;
 const STALE_AFTER_MS = 10 * 60 * 1000;
 
@@ -95,6 +117,27 @@ function monitorDefinitions(env: Env): MonitorDefinition[] {
       category: "admin",
       kind: "health",
       serviceBinding: "ADMIN_API",
+    },
+    {
+      id: "economy-health",
+      name: "Economy health",
+      url: economyCheckUrls(publicOrigin).health,
+      category: "data",
+      kind: "economy-health",
+    },
+    {
+      id: "economy-panel",
+      name: "Economy panel",
+      url: economyCheckUrls(publicOrigin).panel,
+      category: "data",
+      kind: "economy-panel",
+    },
+    {
+      id: "municipios-index",
+      name: "Municipios index",
+      url: economyCheckUrls(publicOrigin).municipios,
+      category: "data",
+      kind: "municipios-index",
     },
   ];
 }
@@ -152,12 +195,37 @@ function monitorFailure(definition: MonitorDefinition, details: string, checkedA
     category: definition.category,
     ok: false,
     status: "degraded",
+    apiStatus: "down",
     summary: "Check failed",
     details,
     checkedAt,
     latencyMs,
     statusCode: null,
+    freshness: null,
   };
+}
+
+function monitorFromServiceCheck(definition: MonitorDefinition, check: ServiceCheck, checkedAt: string): MonitorResult {
+  const ok = check.status === "ok";
+  return {
+    id: definition.id,
+    name: definition.name,
+    url: definition.url,
+    category: definition.category,
+    ok,
+    status: ok ? "operational" : "degraded",
+    apiStatus: check.status,
+    summary: check.summary,
+    details: check.details,
+    checkedAt,
+    latencyMs: check.latencyMs,
+    statusCode: check.httpStatus,
+    freshness: check.freshness,
+  };
+}
+
+function apiStatusFromMonitor(ok: boolean): ServiceStatus {
+  return ok ? "ok" : "down";
 }
 
 async function runMonitor(definition: MonitorDefinition, env: Env): Promise<MonitorResult> {
@@ -175,6 +243,7 @@ async function runMonitor(definition: MonitorDefinition, env: Env): Promise<Moni
         category: definition.category,
         ok,
         status: ok ? "operational" : "degraded",
+        apiStatus: apiStatusFromMonitor(ok),
         summary: ok ? "Redirects to /en" : "Unexpected public redirect",
         details: ok
           ? "Public entrypoint is redirecting to the localized experience."
@@ -182,7 +251,35 @@ async function runMonitor(definition: MonitorDefinition, env: Env): Promise<Moni
         checkedAt,
         latencyMs,
         statusCode: response.status,
+        freshness: null,
       };
+    }
+
+    if (
+      definition.kind === "economy-health" ||
+      definition.kind === "economy-panel" ||
+      definition.kind === "municipios-index"
+    ) {
+      const options = {
+        maxAgeDays: parseMaxAgeDays(env.ECONOMY_MAX_VINTAGE_AGE_DAYS),
+      };
+      let check: ServiceCheck;
+      switch (definition.kind) {
+        case "economy-health":
+          check = await checkEconomyHealth(definition.url, options);
+          break;
+        case "economy-panel":
+          check = await checkEconomyPanel(definition.url, options);
+          break;
+        case "municipios-index":
+          check = await checkMunicipiosIndex(definition.url, options);
+          break;
+        default: {
+          const exhaustive: never = definition.kind;
+          throw new Error(`Unhandled economy monitor kind: ${exhaustive}`);
+        }
+      }
+      return monitorFromServiceCheck(definition, check, checkedAt);
     }
 
     if (definition.kind === "health") {
@@ -238,6 +335,7 @@ async function runMonitor(definition: MonitorDefinition, env: Env): Promise<Moni
         category: definition.category,
         ok,
         status: ok ? "operational" : "degraded",
+        apiStatus: apiStatusFromMonitor(ok),
         summary: ok ? `Healthy${runtimeLabel}` : "Health probe failed",
         details: ok
           ? `Health endpoint returned status=ok${body?.deploymentMode ? ` in ${body.deploymentMode} mode` : ""}.`
@@ -245,6 +343,7 @@ async function runMonitor(definition: MonitorDefinition, env: Env): Promise<Moni
         checkedAt,
         latencyMs,
         statusCode: response.status,
+        freshness: null,
       };
     }
 
@@ -265,11 +364,13 @@ async function runMonitor(definition: MonitorDefinition, env: Env): Promise<Moni
         category: definition.category,
         ok: true,
         status: "operational",
+        apiStatus: "ok",
         summary: "Redirects to sign-in",
         details: "Admin hostname redirects unauthenticated visitors to the sign-in shell.",
         checkedAt,
         latencyMs,
         statusCode: response.status,
+        freshness: null,
       };
     }
 
@@ -287,6 +388,7 @@ async function runMonitor(definition: MonitorDefinition, env: Env): Promise<Moni
       category: definition.category,
       ok,
       status: ok ? "operational" : "degraded",
+      apiStatus: apiStatusFromMonitor(ok),
       summary: ok ? "Admin shell served correctly" : "Admin shell is misrouted",
       details: ok
         ? "Admin hostname is serving the application shell directly."
@@ -294,6 +396,7 @@ async function runMonitor(definition: MonitorDefinition, env: Env): Promise<Moni
       checkedAt,
       latencyMs,
       statusCode: response.status,
+      freshness: null,
     };
   } catch (error) {
     return monitorFailure(
@@ -370,6 +473,35 @@ function payloadIsStale(payload: StatusPayload | null): boolean {
   return Date.now() - new Date(payload.snapshot.checkedAt).getTime() > STALE_AFTER_MS;
 }
 
+const STATUS_API_HEADERS = {
+  "cache-control": "no-store",
+  "access-control-allow-origin": "*",
+  "access-control-allow-methods": "GET, OPTIONS",
+};
+
+export function buildStatusApiResponse(payload: StatusPayload) {
+  const services = payload.snapshot.monitors.map((monitor) => ({
+    id: monitor.id,
+    name: monitor.name,
+    url: monitor.url,
+    status: monitor.apiStatus ?? (monitor.ok ? "ok" : "down"),
+    latencyMs: monitor.latencyMs,
+    httpStatus: monitor.statusCode,
+    freshness: monitor.freshness ?? null,
+    summary: monitor.summary,
+    details: monitor.details,
+    checkedAt: monitor.checkedAt,
+  }));
+
+  return {
+    status: overallServiceStatus(services.map((service) => service.status)),
+    checkedAt: payload.snapshot.checkedAt,
+    services,
+    snapshot: payload.snapshot,
+    history: payload.history,
+  };
+}
+
 function formatTimestamp(value: string): string {
   return new Intl.DateTimeFormat("en-US", {
     dateStyle: "medium",
@@ -410,7 +542,8 @@ function renderHistory(points: HistoryPoint[]): string {
 function renderPage(env: Env, payload: StatusPayload): string {
   const title = env.STATUS_PAGE_TITLE?.trim() || "Ciutatis Status";
   const tagline =
-    env.STATUS_PAGE_TAGLINE?.trim() || "Live checks for the public experience, admin shell, and API edge.";
+    env.STATUS_PAGE_TAGLINE?.trim() ||
+    "Live checks for the public experience, admin shell, API edge, economy data, and municipios index.";
   const overallLabel =
     payload.snapshot.overall === "operational" ? "All systems operational" : "Degraded service detected";
 
@@ -657,6 +790,10 @@ export default {
       return Response.json({ ok: true });
     }
 
+    if (url.pathname === "/api/status" && request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: STATUS_API_HEADERS });
+    }
+
     let payload = forceRefresh ? await updatePayload(env) : await loadPayload(env);
     if (!forceRefresh && payloadIsStale(payload)) {
       if (payload) {
@@ -671,10 +808,8 @@ export default {
     }
 
     if (url.pathname === "/api/status") {
-      return Response.json(payload, {
-        headers: {
-          "cache-control": "no-store",
-        },
+      return Response.json(buildStatusApiResponse(payload), {
+        headers: STATUS_API_HEADERS,
       });
     }
 

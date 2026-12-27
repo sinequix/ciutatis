@@ -12,7 +12,8 @@ zone_name = "ciutatis.com"
 CIUTATIS_PUBLIC_ORIGIN = "https://ciutatis.com"
 CIUTATIS_ADMIN_ORIGIN = "https://admin.ciutatis.com"
 STATUS_PAGE_TITLE = "Ciutatis Status"
-STATUS_PAGE_TAGLINE = "Live edge checks for the public surface, admin shell, and API."
+STATUS_PAGE_TAGLINE = "Live edge checks for the public surface, admin shell, API, economy data, and municipios index."
+ECONOMY_MAX_VINTAGE_AGE_DAYS = "7"
 
 [[kv_namespaces]]
 binding = "STATUS_CACHE"
@@ -32,3 +33,11 @@ crons = ["*/5 * * * *"]
 [observability]
 enabled = true
 head_sampling_rate = 1
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 0.01
