@@ -64,4 +64,30 @@ describe("GET /api/public/openapi.json", () => {
       expect(description).toMatch(/List|Returns|Status|Adds|Search|Request/);
     }
   });
+
+  it("documents list pagination, filters and total-count headers", () => {
+    const institutions = PUBLIC_OPENAPI_DOCUMENT.paths["/api/public/institutions"].get;
+    const requests = PUBLIC_OPENAPI_DOCUMENT.paths["/api/public/requests"].get;
+    const institutionParams = institutions.parameters.map((parameter) => ("name" in parameter ? parameter.name : parameter.$ref));
+    const requestParams = requests.parameters.map((parameter) => ("name" in parameter ? parameter.name : parameter.$ref));
+
+    expect(institutionParams).toEqual(expect.arrayContaining(["#/components/parameters/q", "#/components/parameters/limit", "#/components/parameters/cursor"]));
+    expect(requestParams).toEqual(
+      expect.arrayContaining([
+        "institutionSlug",
+        "institution",
+        "publicStatus",
+        "status",
+        "#/components/parameters/q",
+        "#/components/parameters/limit",
+        "#/components/parameters/cursor",
+      ]),
+    );
+    expect(institutions.responses["200"].headers["X-Total-Count"]).toBeTruthy();
+    expect(institutions.responses["200"].headers.Link).toBeTruthy();
+    expect(requests.responses["200"].headers["X-Total-Count"]).toBeTruthy();
+    expect(requests.responses["200"].headers.Link).toBeTruthy();
+    expect(PUBLIC_OPENAPI_DOCUMENT.components.parameters.limit.schema.default).toBe(20);
+    expect(PUBLIC_OPENAPI_DOCUMENT.components.parameters.limit.schema.maximum).toBe(100);
+  });
 });

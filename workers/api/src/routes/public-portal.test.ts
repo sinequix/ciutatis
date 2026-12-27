@@ -493,3 +493,177 @@ describe("an institution takes requests while the worker can wake an agent, or f
     expect(issue.assigneeAgentId).toBe(wakeable.id);
   });
 });
+
+describe("public list pagination, filters and headers", () => {
+  async function seedInstitution(name: string, issuePrefix: string) {
+    const id = crypto.randomUUID();
+    const [current] = await db.select().from(companies);
+    await db.insert(companies).values({
+      id,
+      name,
+      issuePrefix,
+      governmentId: current.governmentId,
+      slug: `${issuePrefix.toLowerCase()}-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+    } as any);
+    return id;
+  }
+
+  async function seedRequest(over: {
+    title: string;
+    status?: string;
+    category?: string;
+    institutionSlug?: string;
+    companyId?: string;
+    updatedAt?: string;
+  }) {
+    const issueId = crypto.randomUUID();
+    const ownerId = over.companyId ?? companyId;
+    const now = over.updatedAt ?? START.toISOString();
+    const identifier = `SEED-${crypto.randomUUID().slice(0, 8)}`;
+    await db.insert(issues).values({
+      id: issueId,
+      companyId: ownerId,
+      title: over.title,
+      status: "todo",
+      identifier,
+    } as any);
+    await db.insert(publicRequests).values({
+      issueId,
+      companyId: ownerId,
+      publicId: identifier,
+      institutionSlug: over.institutionSlug ?? SLUG,
+      submissionMode: "anonymous",
+      category: over.category ?? "infrastructure",
+      publicTitle: over.title,
+      publicSummary: over.title,
+      publicDescription: over.title,
+      publicStatus: over.status ?? "triage",
+      createdAt: now,
+      updatedAt: now,
+    } as any);
+    return identifier;
+  }
+
+  it("keeps the JSON array contract and reports X-Total-Count when no page is asked", async () => {
+    await seedRequest({ title: "Bache uno" });
+    await seedRequest({ title: "Bache dos" });
+
+    const listed = await call("GET", `/requests?institutionSlug=${SLUG}`);
+    expect(listed.status).toBe(200);
+    expect(Array.isArray(listed.json)).toBe(true);
+    expect(listed.json).toHaveLength(2);
+    expect(listed.headers.get("x-total-count")).toBe("2");
+    expect(listed.headers.get("link")).toBeNull();
+    expect(listed.json[0]).toMatchObject({ publicTitle: expect.any(String), publicStatus: "triage" });
+
+    const institutions = await call("GET", "/institutions");
+    expect(institutions.status).toBe(200);
+    expect(Array.isArray(institutions.json)).toBe(true);
+    expect(institutions.json.length).toBeGreaterThanOrEqual(1);
+    expect(institutions.headers.get("x-total-count")).toBe(String(institutions.json.length));
+    expect(institutions.headers.get("link")).toBeNull();
+  });
+
+  it("pages requests with limit and cursor, and points Link at the next page", async () => {
+    for (let index = 0; index < 5; index += 1) {
+      await seedRequest({
+        title: `Pedido ${index}`,
+        updatedAt: new Date(START.getTime() + index * 1_000).toISOString(),
+      });
+    }
+
+    const first = await call("GET", "/requests?limit=2");
+    expect(first.status).toBe(200);
+    expect(first.json).toHaveLength(2);
+    expect(first.headers.get("x-total-count")).toBe("5");
+    const firstLink = first.headers.get("link");
+    expect(firstLink).toMatch(/rel="next"/);
+    expect(firstLink).toContain("limit=2");
+    expect(firstLink).toContain("cursor=2");
+
+    const second = await call("GET", "/requests?limit=2&cursor=2");
+    expect(second.json).toHaveLength(2);
+    expect(second.headers.get("x-total-count")).toBe("5");
+    expect(second.json.map((row: { publicId: string }) => row.publicId)).not.toEqual(
+      first.json.map((row: { publicId: string }) => row.publicId),
+    );
+
+    const last = await call("GET", "/requests?limit=2&cursor=4");
+    expect(last.json).toHaveLength(1);
+    expect(last.headers.get("link")).toBeNull();
+  });
+
+  it("uses a default page of 20, caps limit at 100, and ignores invalid paging values", async () => {
+    for (let index = 0; index < 21; index += 1) {
+      await seedRequest({
+        title: `Tope ${index}`,
+        updatedAt: new Date(START.getTime() + index * 1_000).toISOString(),
+      });
+    }
+
+    const defaults = await call("GET", "/requests?cursor=0");
+    expect(defaults.json).toHaveLength(20);
+    expect(defaults.headers.get("x-total-count")).toBe("21");
+    expect(defaults.headers.get("link")).toMatch(/rel="next"/);
+
+    const capped = await call("GET", "/requests?limit=1000");
+    expect(capped.json).toHaveLength(21);
+    expect(capped.headers.get("link")).toBeNull();
+
+    const invalid = await call("GET", "/requests?limit=abc&cursor=nope");
+    expect(invalid.json).toHaveLength(20);
+    expect(invalid.headers.get("x-total-count")).toBe("21");
+  });
+
+  it("filters requests by status, institution and q, including the legacy query names", async () => {
+    const otherId = await seedInstitution("Municipalidad de Azul", "AZU");
+    await seedRequest({ title: "Bache en Tandil", status: "triage" });
+    await seedRequest({ title: "Luminaria apagada", status: "resolved" });
+    await seedRequest({
+      title: "Bache en Azul",
+      status: "triage",
+      companyId: otherId,
+      institutionSlug: "azu-municipalidad-de-azul",
+    });
+
+    const byStatus = await call("GET", "/requests?status=resolved");
+    expect(byStatus.json).toHaveLength(1);
+    expect(byStatus.json[0].publicTitle).toBe("Luminaria apagada");
+    expect(byStatus.headers.get("x-total-count")).toBe("1");
+
+    const byLegacyStatus = await call("GET", "/requests?publicStatus=resolved");
+    expect(byLegacyStatus.json).toHaveLength(1);
+
+    const byInstitution = await call("GET", "/requests?institution=azu-municipalidad-de-azul");
+    expect(byInstitution.json).toHaveLength(1);
+    expect(byInstitution.json[0].publicTitle).toBe("Bache en Azul");
+
+    const byLegacyInstitution = await call("GET", `/requests?institutionSlug=${SLUG}&q=Luminaria`);
+    expect(byLegacyInstitution.json).toHaveLength(1);
+    expect(byLegacyInstitution.json[0].publicTitle).toBe("Luminaria apagada");
+
+    const ignored = await call("GET", "/requests?status=not-a-status");
+    expect(ignored.json).toHaveLength(3);
+  });
+
+  it("pages institutions and keeps q as a filter", async () => {
+    await seedInstitution("Municipalidad de Azul", "AZU");
+    await seedInstitution("Municipalidad de Olavarria", "OLA");
+    await seedInstitution("Comuna de Rauch", "RAU");
+
+    const searched = await call("GET", "/institutions?q=Azul");
+    expect(searched.json).toHaveLength(1);
+    expect(searched.json[0].name).toBe("Municipalidad de Azul");
+    expect(searched.headers.get("x-total-count")).toBe("1");
+
+    const first = await call("GET", "/institutions?limit=2");
+    expect(first.json).toHaveLength(2);
+    expect(Number(first.headers.get("x-total-count"))).toBeGreaterThanOrEqual(4);
+    expect(first.headers.get("link")).toMatch(/rel="next"/);
+
+    const nextCursor = new URL(first.headers.get("link")!.slice(1, first.headers.get("link")!.indexOf(">"))).searchParams.get("cursor");
+    const second = await call("GET", `/institutions?limit=2&cursor=${nextCursor}`);
+    expect(second.json.length).toBeGreaterThan(0);
+    expect(second.json[0].id).not.toBe(first.json[0].id);
+  });
+});

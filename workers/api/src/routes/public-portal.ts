@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import {
+  PUBLIC_REQUEST_STATUSES,
   publicRequestCommentSchema,
   publicRequestCreateSchema,
 } from "@ciutatis/civic-shared";
@@ -13,6 +14,66 @@ import { publicGeoService } from "../lib/public-geo.js";
 
 /** The body as JSON, or null if it is not JSON: the schema then refuses it as any body that is not well formed. */
 const jsonBody = (c: AppContext): Promise<unknown> => c.req.json().catch(() => null);
+
+const PUBLIC_LIST_DEFAULT_LIMIT = 20;
+const PUBLIC_LIST_MAX_LIMIT = 100;
+const PUBLIC_LIST_EXPOSE_HEADERS = "X-Total-Count, Link";
+const PUBLIC_STATUS_SET = new Set<string>(PUBLIC_REQUEST_STATUSES);
+
+function firstQuery(c: AppContext, ...names: string[]) {
+  for (const name of names) {
+    const value = c.req.query(name);
+    if (value !== undefined && value !== "") return value;
+  }
+  return undefined;
+}
+
+function parseLimit(raw: string | undefined) {
+  if (raw === undefined || raw === "") return PUBLIC_LIST_DEFAULT_LIMIT;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1) return PUBLIC_LIST_DEFAULT_LIMIT;
+  return Math.min(value, PUBLIC_LIST_MAX_LIMIT);
+}
+
+function parseCursor(raw: string | undefined) {
+  if (raw === undefined || raw === "") return 0;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 0) return 0;
+  return value;
+}
+
+function wantsPagination(c: AppContext) {
+  return c.req.query("limit") !== undefined || c.req.query("cursor") !== undefined;
+}
+
+function publicStatusFilter(c: AppContext) {
+  const value = firstQuery(c, "publicStatus", "status");
+  if (!value) return undefined;
+  return PUBLIC_STATUS_SET.has(value) ? value : undefined;
+}
+
+function paginateList<T>(items: T[], paginate: boolean, limit: number, cursor: number) {
+  const total = items.length;
+  if (!paginate) return { page: items, total, nextCursor: null as number | null };
+  const page = items.slice(cursor, cursor + limit);
+  const next = cursor + limit;
+  return { page, total, nextCursor: next < total ? next : null };
+}
+
+function applyListHeaders(
+  c: AppContext,
+  total: number,
+  nextCursor: number | null,
+  limit: number,
+) {
+  c.header("X-Total-Count", String(total));
+  c.header("Access-Control-Expose-Headers", PUBLIC_LIST_EXPOSE_HEADERS);
+  if (nextCursor === null) return;
+  const next = new URL(c.req.url);
+  next.searchParams.set("limit", String(limit));
+  next.searchParams.set("cursor", String(nextCursor));
+  c.header("Link", `<${next.toString()}>; rel="next"`);
+}
 
 export function publicPortalRoutes() {
   const app = new Hono<AppEnv>();
@@ -63,7 +124,13 @@ export function publicPortalRoutes() {
 
   app.get("/institutions", async (c) => {
     const portal = publicPortalService(c.get("db"));
-    return c.json(await portal.listInstitutions({ q: c.req.query("q") ?? undefined }));
+    const items = await portal.listInstitutions({ q: c.req.query("q") ?? undefined });
+    const paginate = wantsPagination(c);
+    const limit = parseLimit(c.req.query("limit"));
+    const cursor = parseCursor(c.req.query("cursor"));
+    const { page, total, nextCursor } = paginateList(items, paginate, limit, cursor);
+    applyListHeaders(c, total, nextCursor, limit);
+    return c.json(page);
   });
 
   app.get("/institutions/:institutionSlug", async (c) => {
@@ -122,14 +189,18 @@ export function publicPortalRoutes() {
 
   app.get("/requests", async (c) => {
     const portal = publicPortalService(c.get("db"));
-    return c.json(
-      await portal.listPublicRequests({
-        institutionSlug: c.req.query("institutionSlug") ?? undefined,
-        publicStatus: c.req.query("publicStatus") ?? undefined,
-        category: c.req.query("category") ?? undefined,
-        q: c.req.query("q") ?? undefined,
-      }),
-    );
+    const items = await portal.listPublicRequests({
+      institutionSlug: firstQuery(c, "institutionSlug", "institution"),
+      publicStatus: publicStatusFilter(c),
+      category: c.req.query("category") ?? undefined,
+      q: c.req.query("q") ?? undefined,
+    });
+    const paginate = wantsPagination(c);
+    const limit = parseLimit(c.req.query("limit"));
+    const cursor = parseCursor(c.req.query("cursor"));
+    const { page, total, nextCursor } = paginateList(items, paginate, limit, cursor);
+    applyListHeaders(c, total, nextCursor, limit);
+    return c.json(page);
   });
 
   app.get("/requests/:publicId", async (c) => {

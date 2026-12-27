@@ -99,14 +99,22 @@ export const PUBLIC_OPENAPI_DOCUMENT = {
         operationId: "listPublicInstitutions",
         summary: "Listar instituciones / List institutions",
         description: bilingual(
-          "Lista las instituciones activas o en pausa que el portal publica.",
-          "Lists active or paused institutions that the portal publishes.",
-          "curl -sS 'https://ciutatis.com/api/public/institutions?q=tandil'",
+          "Lista las instituciones activas o en pausa que el portal publica. Sin `limit` ni `cursor` devuelve la lista completa. Con paginación, `limit` por defecto es 20 y el máximo 100. `X-Total-Count` es el total filtrado. `Link` con `rel=\"next\"` aparece cuando hay otra página.",
+          "Lists active or paused institutions that the portal publishes. Without `limit` or `cursor` it returns the full list. With pagination, `limit` defaults to 20 and caps at 100. `X-Total-Count` is the filtered total. `Link` with `rel=\"next\"` is present when another page exists.",
+          "curl -sS 'https://ciutatis.com/api/public/institutions?q=tandil&limit=20'",
         ),
-        parameters: [{ $ref: "#/components/parameters/q" }],
+        parameters: [
+          { $ref: "#/components/parameters/q" },
+          { $ref: "#/components/parameters/limit" },
+          { $ref: "#/components/parameters/cursor" },
+        ],
         responses: {
           "200": {
             description: "Instituciones / Institutions",
+            headers: {
+              "X-Total-Count": { $ref: "#/components/headers/XTotalCount" },
+              Link: { $ref: "#/components/headers/LinkNext" },
+            },
             content: {
               "application/json": {
                 schema: { type: "array", items: { $ref: "#/components/schemas/PublicInstitution" } },
@@ -308,19 +316,27 @@ export const PUBLIC_OPENAPI_DOCUMENT = {
         operationId: "listPublicRequests",
         summary: "Listar solicitudes públicas / List public requests",
         description: bilingual(
-          "Lista solicitudes publicadas. Se puede filtrar por institución, estado, categoría y texto.",
-          "Lists published requests. Filter by institution, status, category and text.",
-          "curl -sS 'https://ciutatis.com/api/public/requests?institutionSlug=tan-municipalidad-de-tandil'",
+          "Lista solicitudes publicadas. Se puede filtrar por institución, estado, categoría y texto. `institution` es alias de `institutionSlug` y `status` de `publicStatus`. Sin `limit` ni `cursor` devuelve la lista completa. Con paginación, `limit` por defecto es 20 y el máximo 100. `X-Total-Count` es el total filtrado. `Link` con `rel=\"next\"` aparece cuando hay otra página.",
+          "Lists published requests. Filter by institution, status, category and text. `institution` aliases `institutionSlug` and `status` aliases `publicStatus`. Without `limit` or `cursor` it returns the full list. With pagination, `limit` defaults to 20 and caps at 100. `X-Total-Count` is the filtered total. `Link` with `rel=\"next\"` is present when another page exists.",
+          "curl -sS 'https://ciutatis.com/api/public/requests?institution=tan-municipalidad-de-tandil&status=triage&limit=20'",
         ),
         parameters: [
-          { name: "institutionSlug", in: "query", schema: { type: "string" } },
+          { name: "institutionSlug", in: "query", schema: { type: "string" }, description: "Slug de la institución / Institution slug" },
+          { name: "institution", in: "query", schema: { type: "string" }, description: "Alias de institutionSlug / Alias of institutionSlug" },
           { name: "publicStatus", in: "query", schema: { $ref: "#/components/schemas/PublicRequestStatus" } },
+          { name: "status", in: "query", schema: { $ref: "#/components/schemas/PublicRequestStatus" }, description: "Alias de publicStatus / Alias of publicStatus" },
           { name: "category", in: "query", schema: { $ref: "#/components/schemas/PublicRequestCategory" } },
           { $ref: "#/components/parameters/q" },
+          { $ref: "#/components/parameters/limit" },
+          { $ref: "#/components/parameters/cursor" },
         ],
         responses: {
           "200": {
             description: "Solicitudes / Requests",
+            headers: {
+              "X-Total-Count": { $ref: "#/components/headers/XTotalCount" },
+              Link: { $ref: "#/components/headers/LinkNext" },
+            },
             content: {
               "application/json": {
                 schema: { type: "array", items: { $ref: "#/components/schemas/PublicRequestSummary" } },
@@ -866,8 +882,32 @@ export const PUBLIC_OPENAPI_DOCUMENT = {
   components: {
     parameters: {
       q: { name: "q", in: "query", schema: { type: "string" }, description: "Texto de búsqueda / Search text" },
+      limit: {
+        name: "limit",
+        in: "query",
+        schema: { type: "integer", minimum: 1, maximum: 100, default: 20 },
+        description:
+          "Tamaño de página. Si se omite junto con cursor, se devuelve la lista completa. Un valor inválido usa 20. Un valor mayor a 100 se recorta a 100. / Page size. If omitted together with cursor, the full list is returned. An invalid value uses 20. A value above 100 is capped at 100.",
+      },
+      cursor: {
+        name: "cursor",
+        in: "query",
+        schema: { type: "string" },
+        description:
+          "Desplazamiento entero de la página siguiente, tomado de Link rel=next. Un valor inválido empieza en 0. / Integer offset of the next page, taken from Link rel=next. An invalid value starts at 0.",
+      },
       institutionSlug: { name: "institutionSlug", in: "path", required: true, schema: { type: "string" } },
       publicId: { name: "publicId", in: "path", required: true, schema: { type: "string" } },
+    },
+    headers: {
+      XTotalCount: {
+        description: "Total de ítems que coinciden con el filtro / Total items matching the filter",
+        schema: { type: "integer" },
+      },
+      LinkNext: {
+        description: "Enlace a la página siguiente cuando existe / Link to the next page when it exists",
+        schema: { type: "string" },
+      },
     },
     schemas: {
       Error: {
