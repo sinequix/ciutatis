@@ -272,6 +272,19 @@ export function resolveRoute(pathname: string): RouteState {
   return { locale: english ? "en" : DEFAULT_LOCALE, route: "home" };
 }
 
+export function isPublicPath(pathname: string): boolean {
+  const path = normalize(pathname);
+  if (EXACT_LOOKUP[path]) return true;
+
+  for (const [prefix] of PORTAL_PREFIXES) {
+    if (path.startsWith(prefix) && path.length > prefix.length) return true;
+  }
+
+  const english = path.startsWith("/en/");
+  const region = english ? path.slice("/en".length) : path;
+  return isRegionPath(region);
+}
+
 /**
  * The inline script of the root layout. The server sends `<html lang="es">` for every page of that layout, because
  * the layout does not know the path; this corrects it to "en" where resolveRoute() reads an English page. It also

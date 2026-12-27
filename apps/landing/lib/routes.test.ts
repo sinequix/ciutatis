@@ -10,6 +10,7 @@ import {
   alternatePath,
   geoPath,
   isPortalSlug,
+  isPublicPath,
   langScript,
   navItemHref,
   portalPath,
@@ -26,11 +27,54 @@ test("the site opens in Spanish: the root and every address without a language a
   assert.deepEqual(resolveRoute("/es"), { locale: "es", route: "home" });
   assert.deepEqual(resolveRoute("/es/"), { locale: "es", route: "home" });
   assert.deepEqual(resolveRoute("/en"), { locale: "en", route: "home" });
-  // An address the site does not know is the home page, in the language of its prefix.
   assert.deepEqual(resolveRoute("/no-such-page"), { locale: "es", route: "home" });
   assert.deepEqual(resolveRoute("/en/no-such-page"), { locale: "en", route: "home" });
   // "/en" is a prefix only as a whole segment.
   assert.deepEqual(resolveRoute("/english"), { locale: "es", route: "home" });
+});
+
+test("only a real public address is a page; anything else is not found", () => {
+  const pages = [
+    "/",
+    "/es",
+    "/en",
+    "/govops",
+    "/en/govops",
+    "/es/govops",
+    "/economy",
+    "/en/economy",
+    "/es/economia",
+    "/ar",
+    "/en/ar",
+    "/ar/municipio/7000-tandil",
+    "/en/ar/municipio/7000-tandil",
+    "/us/municipio/new-york",
+    "/portal",
+    "/es/portal",
+    "/en/portal",
+    "/portal/ciu-ciutatis",
+    "/es/portal/ciu-ciutatis",
+    "/en/portal/ciu-ciutatis",
+    "/portal/requests/abc-123",
+    "/es/portal/requests/abc-123",
+    "/account",
+    "/es/cuenta",
+  ];
+  for (const path of pages) assert.equal(isPublicPath(path), true, path);
+  for (const path of allLocalizedPaths()) assert.equal(isPublicPath(path), true, path);
+
+  const missing = [
+    "/no-such-page",
+    "/en/no-such-page",
+    "/es/ruta-inexistente-404-test",
+    "/english",
+    "/sentry-example-page",
+    "/es/sentry-example-page",
+    "/ar/foo",
+    "/economy/missing",
+    "/es/economia/missing/extra",
+  ];
+  for (const path of missing) assert.equal(isPublicPath(path), false, path);
 });
 
 test("the addresses that existed keep their page and their language", () => {
