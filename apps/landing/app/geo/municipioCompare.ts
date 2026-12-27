@@ -9,6 +9,8 @@ export interface IndexEntry {
   partidoCode: string;
   population?: { year: number; value: number; projected: boolean };
   totals?: Partial<Record<CompareKey, number>>;
+  /** Descentralización Tributaria of the transferencias comparison year, when known. */
+  ownResources?: number;
 }
 
 export interface MunicipioIndex {

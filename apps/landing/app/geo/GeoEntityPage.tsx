@@ -16,6 +16,8 @@ import { lookupOsmBoundary } from "../../lib/geo";
 import CivicMap from "../components/CivicMap";
 import GeoChildrenSection from "./GeoChildrenSection";
 import MunicipalFinanceSection from "./MunicipalFinanceSection";
+import ProvinceRankingSection from "./ProvinceRankingSection";
+import { isBuenosAiresProvince } from "./provinceRanking";
 import RegionPage from "../region/RegionPage";
 
 const copy = {
@@ -229,6 +231,8 @@ function GeoEntityPage({ locale, detail }: { locale: Locale; detail: GeoEntityDe
       </section>
 
       {detail.level === "municipio" ? <MunicipalFinanceSection locale={locale} geoId={detail.id} /> : null}
+
+      {isBuenosAiresProvince(detail) ? <ProvinceRankingSection locale={locale} /> : null}
 
       <GeoChildrenSection locale={locale} geoId={detail.id} childCount={detail.childCount} />
     </div>

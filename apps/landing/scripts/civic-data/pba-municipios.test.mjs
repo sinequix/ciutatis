@@ -111,6 +111,22 @@ test("the index compares the latest year every municipio reports in full", () =>
   assert.deepEqual(index.municipios[0].population, { year: 2022, value: 17000, projected: false });
 });
 
+test("the index stores same-year decentralized taxes for fiscal autonomy", () => {
+  const year = (y, months, total, byConcept = {}) => ({ year: y, monthsReported: months, total, byConcept });
+  const files = new Map([
+    ["ar:060791", {
+      name: "Tandil", partidoCode: "06791",
+      series: {
+        transferencias: { years: [year(2025, 12, 200, { "Descentralización Tributaria": 20 })] },
+        tributos: { years: [year(2024, 12, 18)] },
+      },
+    }],
+  ]);
+  const index = buildIndex(files, "2026-12-15");
+  assert.equal(index.comparisonYears.transferencias, 2025);
+  assert.equal(index.municipios[0].ownResources, 20);
+});
+
 test("one late municipio doesn't hold back the comparison year", () => {
   const year = (y, months) => ({ year: y, monthsReported: months, total: 1, byConcept: {} });
   const files = new Map();
