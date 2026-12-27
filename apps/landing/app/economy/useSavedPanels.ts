@@ -31,7 +31,7 @@ import {
 import { SAVING, changePanel, createPanel, readPanel, type Failure } from "./saved-api";
 import { SAVED_COPY } from "./saved-copy";
 import { readKey, usePanelList, writeKey } from "./usePanelList";
-import { hasOwnWork, readSaved, readView, type DraftPanel, type PanelHistory, type PanelHistoryAction, type PanelRules } from "./views";
+import { hasOwnWork, hasPanelQuery, readSaved, readView, type DraftPanel, type PanelHistory, type PanelHistoryAction, type PanelRules } from "./views";
 
 /**
  * The panels of the account on the economy page: the calls, the dialogs and the two keys of the
@@ -80,7 +80,7 @@ export async function openAtStart({ search, shared, rules, today }: Start): Prom
   if (!SAVING) return { ...NOTHING, session: { known: false } };
   const session = readSession();
   const named = shared ? null : readSaved(search);
-  const last = !shared && !named && !readView(search) && shelfHolds(readKey(SHELF_KEY)).open;
+  const last = !shared && !named && !readView(search) && !hasPanelQuery(search) && shelfHolds(readKey(SHELF_KEY)).open;
   if (!named && !last) return { ...NOTHING, session };
   const found = lookFor(named, session, rules, today);
   let timer = 0;
