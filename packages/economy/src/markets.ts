@@ -176,6 +176,25 @@ export function parseFedH10(csv: string, seriesId: string, columnId: string, vin
   return rows.sort((a, b) => a.period.localeCompare(b.period));
 }
 
+/**
+ * A FRED graph download: a header of `observation_date` and the series id, then one
+ * row a day. A day with no value carries `.` or nothing.
+ */
+export function parseFredCsv(csv: string, seriesId: string, fredId: string, vintage: string): Observation[] {
+  const lines = csvLines(csv);
+  const header = lines[0]?.map((cell) => cell.trim()) ?? [];
+  const date = header.indexOf("observation_date");
+  const value = header.indexOf(fredId);
+  if (date < 0 || value < 0) throw new Error(`the FRED file has no observation_date and ${fredId} columns`);
+  const rows: Observation[] = [];
+  for (const cells of lines.slice(1)) {
+    const number = cellNumber(cells[value]);
+    const row = number == null ? null : observation(seriesId, (cells[date] ?? "").trim(), vintage, number);
+    if (row) rows.push(row);
+  }
+  return rows.sort((a, b) => a.period.localeCompare(b.period));
+}
+
 /** The ECB data API in `csvdata` form: columns are found by the names TIME_PERIOD and OBS_VALUE. */
 export function parseEcbCsv(csv: string, seriesId: string, vintage: string): Observation[] {
   const lines = csvLines(csv);

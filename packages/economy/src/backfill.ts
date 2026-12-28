@@ -13,6 +13,7 @@ import {
   DEBT_QUARTERLY_SOURCE_ID,
   ECB_SOURCE_ID,
   FED_H10_SOURCE_ID,
+  FED_H10_FRED_ID,
   MARKET_RELAY_SOURCE_ID,
   NYFED_SOURCE_ID,
   PANEL_INDEX_SOURCE_ID,
@@ -54,10 +55,9 @@ import {
   parseBymaHistory,
   spliceIndex,
   parseEcbCsv,
-  parseFedH10,
+  parseFredCsv,
   parseNyFedRates,
   parseTreasuryCsv,
-  usDate,
 } from "./markets.js";
 import { readWorkbook, type Inflate } from "./xlsx.js";
 import type { EconomyStore, Observation, SeriesMeta, SnapshotFile, SourceRun } from "./types.js";
@@ -511,8 +511,9 @@ export async function backfill(store: EconomyStore, options: BackfillOptions): P
   const dollar = PUBLISHED_SERIES.find((item) => item.sourceId === FED_H10_SOURCE_ID);
   await source(FED_H10_SOURCE_ID, async () => {
     if (!dollar) return { series: [], observations: [], failed: [] };
-    const url = `https://www.federalreserve.gov/datadownload/Output.aspx?rel=H10&series=122e3bcb627e8e53f1bf72a1a09cfb81&lastobs=&from=${usDate(options.from)}&to=${usDate(to)}&filetype=csv&label=include&layout=seriescolumn`;
-    const rows = parseFedH10(await getText(url, fetchImpl, "text/csv"), dollar.id, dollar.sourceKey, vintage);
+    // FRED carries the H.10 column unchanged. The Board's own download stopped carrying it on 2026-12-28.
+    const url = `https://fred.stlouisfed.org/graph/fredgraph.csv?id=${FED_H10_FRED_ID}&cosd=${options.from}&coed=${to}`;
+    const rows = parseFredCsv(await getText(url, fetchImpl, "text/csv"), dollar.id, FED_H10_FRED_ID, vintage);
     return { series: [dollar], observations: rows.filter((row) => row.period >= options.from && row.period <= to), failed: [] };
   });
 
