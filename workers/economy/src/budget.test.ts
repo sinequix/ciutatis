@@ -5,22 +5,30 @@ import { MemoryStore, PUBLISHED_SERIES, SERIES_PER_REQUEST } from "@ciutatis/eco
 
 import { createEconomyApp, type EconomyEnv } from "./app.js";
 import { BUDGET_INSTANCE, DEFAULT_DAILY_CAP, budgetDay, parseDailyCap, spendFromBudget, takeFromBudget, type BudgetNamespace } from "./budget.js";
+import { decideWindow } from "./rate-limit.js";
 
 /** The Durable Object's behaviour, kept in memory: one count per day, as budget-object.ts stores it. */
 function fakeBudget(names: string[] = []): BudgetNamespace & { days: Map<string, number> } {
   const days = new Map<string, number>();
+  const windows = new Map<string, number[]>();
   return {
     days,
     idFromName(name: string) {
       names.push(name);
       return { name } as unknown as DurableObjectId;
     },
-    get() {
+    get(id: DurableObjectId) {
+      const name = (id as unknown as { name: string }).name;
       return {
         async take(day: string, cap: number, runs?: number) {
           const { answer, next } = takeFromBudget(days.get(day) ?? 0, cap, runs);
           days.set(day, next);
           return answer;
+        },
+        async admit(limit: number, windowMs: number, now = Date.now()) {
+          const decision = decideWindow(windows.get(name) ?? [], now, limit, windowMs);
+          windows.set(name, decision.hits);
+          return decision;
         },
       };
     },

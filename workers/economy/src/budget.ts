@@ -1,12 +1,14 @@
 import type { DecisionModel } from "./decide.js";
+import type { RateLimitAnswer } from "./rate-limit.js";
 
 /**
  * The account's daily budget for the routes that call a model: `/decide`, `/decide/shape` and `/decide/formula`.
  *
- * The per-address counters in app.ts live in one isolate's memory, and the zone's rate-limiting rule counts per
- * address in ten-second windows. Neither caps what a day costs. This does: one Durable Object instance, named "all",
- * counts the model runs of the current UTC day for the whole worker, and a request whose runs do not fit answers 429
- * without making them. The class itself is in budget-object.ts, which only the worker's entry imports.
+ * The per-address counters live in Durable Object instances of this same class (rate-limit.ts), and the zone's
+ * rate-limiting rule counts per address in ten-second windows. Neither caps what a day costs. This does: one Durable
+ * Object instance, named "all", counts the model runs of the current UTC day for the whole worker, and a request whose
+ * runs do not fit answers 429 without making them. The class itself is in budget-object.ts, which only the worker's
+ * entry imports.
  *
  * The unit is one `AI.run`, not one request: `/decide` makes a run for the intention and one for every 56 series, and
  * `/decide/formula` can repeat the page's questions before it asks the writer. It is taken just before the run
@@ -29,6 +31,8 @@ export interface BudgetAnswer {
 /** What app.ts needs from the Durable Object stub. `runs` is 1 when it is left out. */
 export interface BudgetCounter {
   take(day: string, cap: number, runs?: number): Promise<BudgetAnswer>;
+  /** Per-address window. Missing on older fakes: the worker then keeps the window in isolate memory. */
+  admit?(limit: number, windowMs: number, now?: number): Promise<RateLimitAnswer>;
 }
 
 export interface BudgetNamespace {
@@ -89,14 +93,14 @@ export interface MeteredModel {
  * `spend` for every group of runs started together (the questions of one decision), in one call to the counter.
  * After a refusal the request makes no more runs, not even one that would fit.
  */
-export function meterModel(ai: DecisionModel, admit: () => boolean, spend: (runs: number) => Promise<BudgetAnswer>): MeteredModel {
+export function meterModel(ai: DecisionModel, admit: () => boolean | Promise<boolean>, spend: (runs: number) => Promise<BudgetAnswer>): MeteredModel {
   let refusal: Refusal | null = null;
   let admitted = false;
   let group: { runs: number; open: Promise<boolean> } | null = null;
 
   const settle = async (runs: number): Promise<boolean> => {
     if (refusal) return false;
-    if (!admitted && !admit()) {
+    if (!admitted && !(await admit())) {
       refusal = "rate-limit";
       return false;
     }

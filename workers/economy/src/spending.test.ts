@@ -7,6 +7,7 @@ import { DECISION_MODEL, MAX_GUIDE_CHARS, MemoryStore, type FormulaAnswer } from
 
 import { createEconomyApp, type EconomyEnv } from "./app.js";
 import { takeFromBudget, type BudgetNamespace } from "./budget.js";
+import { decideWindow } from "./rate-limit.js";
 
 /**
  * What the three model routes spend, and when: a unit of the daily budget is one run of a model, taken just before
@@ -23,16 +24,25 @@ interface FakeBudget extends BudgetNamespace {
 
 function fakeBudget(): FakeBudget {
   const days = new Map<string, number>();
+  const windows = new Map<string, number[]>();
   return {
     used: () => [...days.values()].reduce((sum, count) => sum + count, 0),
     idFromName: (name: string) => ({ name }) as unknown as DurableObjectId,
-    get: () => ({
-      async take(day: string, cap: number, count?: number) {
-        const { answer, next } = takeFromBudget(days.get(day) ?? 0, cap, count);
-        days.set(day, next);
-        return answer;
-      },
-    }),
+    get: (id: DurableObjectId) => {
+      const name = (id as unknown as { name: string }).name;
+      return {
+        async take(day: string, cap: number, count?: number) {
+          const { answer, next } = takeFromBudget(days.get(day) ?? 0, cap, count);
+          days.set(day, next);
+          return answer;
+        },
+        async admit(limit: number, windowMs: number, now = Date.now()) {
+          const decision = decideWindow(windows.get(name) ?? [], now, limit, windowMs);
+          windows.set(name, decision.hits);
+          return decision;
+        },
+      };
+    },
   };
 }
 

@@ -3,9 +3,7 @@ import {
   EconomyInputError,
   MAX_GUIDE_CHARS,
   RATE_LIMIT,
-  RATE_WINDOW_MS,
   PRIVATE_PANEL_KEY,
-  allowRequest,
   definitionsFor,
   parseGroup,
   parseIsoDate,
@@ -24,6 +22,7 @@ import { meterModel, spendFromBudget, type BudgetNamespace } from "./budget.js";
 import { DecisionUnavailable, PANEL_KEY, decide, shape, type DecisionModel } from "./decide.js";
 import { guideResponse } from "./guide-http.js";
 import { panelRoutes, type PanelsEnv } from "./panels.js";
+import { admitRateLimit, applyRateLimitHeaders, type RateLimitAnswer } from "./rate-limit.js";
 import { networkOf, ownShareRoutes, profileRoutes, shareRoutes } from "./shares.js";
 import { writeFormula } from "./written.js";
 
@@ -50,7 +49,10 @@ export interface EconomyEnv extends PanelsEnv {
   /** The text model that writes a request as a formula (`FORMULA_MODELS` in written.ts). Anything not on that list leaves the default. */
   ECONOMY_FORMULA_MODEL?: string;
   ECONOMY_GUIDE?: DurableObjectNamespace<EconomyGuide>;
-  /** The account's daily count of model runs (budget.ts). Without it, as in tests and a local worker, there is no daily cap. */
+  /**
+   * The account's daily count of model runs (budget.ts) and the per-address rate-limit windows (rate-limit.ts).
+   * Without it, as in tests and a local worker, there is no daily cap and the rate limits stay in isolate memory.
+   */
   ECONOMY_DECIDE_BUDGET?: BudgetNamespace;
   /**
    * Model runs a day for the whole worker, across `/decide`, `/decide/shape` and `/decide/formula`. One new message of a
@@ -59,14 +61,8 @@ export interface EconomyEnv extends PanelsEnv {
   ECONOMY_DECIDE_DAILY_CAP?: string;
 }
 
-const hitsByKey = new Map<string, number[]>();
-const decideHitsByKey = new Map<string, number[]>();
-const shapeHitsByKey = new Map<string, number[]>();
-const formulaHitsByKey = new Map<string, number[]>();
-const reportHitsByKey = new Map<string, number[]>();
 /** Reports of one connection in ten minutes. */
 const REPORT_LIMIT = 5;
-const MAX_RATE_KEYS = 1024;
 /** The key of every request that says no address, or one that is not one. All of them share it. */
 const MISSING_ADDRESS = "missing-ip";
 /** The part of one address's limit that the requests with no address have among all of them. */
@@ -83,23 +79,10 @@ function clientAddress(header: string | undefined): string {
   return value;
 }
 
-/** Counts one request against its address. False when the address is over its limit: that request is not counted. */
-function admitAddress(key: string, table: Map<string, number[]>, limit: number): boolean {
+/** Counts one request against its address. The request is not counted when the address is already over its limit. */
+async function admitAddress(env: EconomyEnv, bucket: string, key: string, limit: number): Promise<RateLimitAnswer> {
   const own = key === MISSING_ADDRESS ? Math.max(1, Math.floor(limit * MISSING_ADDRESS_SHARE)) : limit;
-  const decision = allowRequest(table.get(key) ?? [], Date.now(), own, RATE_WINDOW_MS);
-  rememberHits(key, decision.hits, table);
-  return decision.ok;
-}
-
-function rememberHits(key: string, hits: number[], table: Map<string, number[]>): void {
-  table.delete(key);
-  if (hits.length === 0) return;
-  table.set(key, hits);
-  while (table.size > MAX_RATE_KEYS) {
-    const oldest = table.keys().next().value;
-    if (oldest === undefined) break;
-    table.delete(oldest);
-  }
+  return admitRateLimit(env.ECONOMY_DECIDE_BUDGET, bucket, key, own);
 }
 
 function decideLimit(env: EconomyEnv): number {
@@ -119,20 +102,26 @@ function jsonError(error: unknown): Response {
  * the cache, and only a run of the model asks the two limits (`meterModel`). A request that is not a message, or that
  * was answered in the last day, spends nothing and is not counted against its address.
  */
-function modelRoute(env: EconomyEnv, hits: Map<string, number[]>, answer: (env: EconomyEnv, body: { message: string; whole?: unknown }) => Promise<unknown>) {
+function modelRoute(env: EconomyEnv, hits: string, answer: (env: EconomyEnv, body: { message: string; whole?: unknown }) => Promise<unknown>) {
   return async (c: Context): Promise<Response> => {
     if (env.ECONOMY_DECIDE_ENABLED !== "true" || !env.AI) return c.json({ error: "not found" }, 404);
     if (Number(c.req.header("content-length") ?? "0") > MAX_MESSAGE_BYTES) return c.json({ error: "too large" }, 413);
     const key = clientAddress(c.req.header("cf-connecting-ip"));
+    let limited: RateLimitAnswer | null = null;
     const metered = meterModel(
       env.AI,
-      () => admitAddress(key, hits, decideLimit(env)),
+      async () => {
+        limited = await admitAddress(env, hits, key, decideLimit(env));
+        return limited.ok;
+      },
       (runs) => spendFromBudget(env.ECONOMY_DECIDE_BUDGET, env.ECONOMY_DECIDE_DAILY_CAP, runs),
     );
     // The page reads `reason` to say which limit it was. `error` keeps the text it always had.
     const refused = (): Response | null => {
       const reason = metered.refusal();
-      return reason && c.json({ error: reason === "daily-cap" ? "daily limit" : "rate limit", reason }, 429);
+      if (!reason) return null;
+      const response = c.json({ error: reason === "daily-cap" ? "daily limit" : "rate limit", reason }, 429);
+      return reason === "rate-limit" && limited ? applyRateLimitHeaders(response, limited) : response;
     };
     try {
       let body: unknown;
@@ -226,7 +215,8 @@ export function createEconomyApp(store: EconomyStore, env: EconomyEnv): Hono {
 
   app.post("/api/economy/guide", async (c) => {
     try {
-      if (!admitAddress(clientAddress(c.req.header("cf-connecting-ip")), hitsByKey, RATE_LIMIT)) return c.json({ error: "rate limit", reason: "rate-limit" }, 429);
+      const limited = await admitAddress(env, "guide", clientAddress(c.req.header("cf-connecting-ip")), RATE_LIMIT);
+      if (!limited.ok) return applyRateLimitHeaders(c.json({ error: "rate limit", reason: "rate-limit" }, 429), limited);
       // The client session header is ignored. guide() runs in this isolate.
       return await guideResponse(store, c.req.raw);
     } catch (error) {
@@ -238,7 +228,7 @@ export function createEconomyApp(store: EconomyStore, env: EconomyEnv): Hono {
   // The page reads them with its own guide, which builds and checks the actions. No text of the model comes back.
   app.post(
     "/api/economy/decide",
-    modelRoute(env, decideHitsByKey, async (metered, { message, whole }) => {
+    modelRoute(env, "decide", async (metered, { message, whole }) => {
       // The message this request is a part of, when the page split a longer one. It is only context for the questions.
       if (whole !== undefined && typeof whole !== "string") throw new EconomyInputError("whole must be text");
       const { decision, cached } = await decide(metered, message, whole);
@@ -250,7 +240,7 @@ export function createEconomyApp(store: EconomyStore, env: EconomyEnv): Hono {
   // so it has its own count per address: a message of several requests asks it once for the message and once for each.
   app.post(
     "/api/economy/decide/shape",
-    modelRoute(env, shapeHitsByKey, async (metered, { message }) => {
+    modelRoute(env, "shape", async (metered, { message }) => {
       const answer = await shape(metered, message);
       return { shape: answer.shape, cached: answer.cached };
     }),
@@ -262,7 +252,7 @@ export function createEconomyApp(store: EconomyStore, env: EconomyEnv): Hono {
   // of seven seconds inside the page's eight.
   app.post(
     "/api/economy/decide/formula",
-    modelRoute(env, formulaHitsByKey, async (metered, { message }) => {
+    modelRoute(env, "formula", async (metered, { message }) => {
       if (message.trim().length === 0 || message.length > MAX_GUIDE_CHARS) throw new EconomyInputError("message is required");
       return writeFormula(metered, message);
     }),
@@ -273,7 +263,7 @@ export function createEconomyApp(store: EconomyStore, env: EconomyEnv): Hono {
   // What they published, the name they publish under, and what anybody with a link reads.
   app.route("/api/economy/me/shares", ownShareRoutes(env));
   app.route("/api/economy/me/profile", profileRoutes(env));
-  app.route("/api/economy/shares", shareRoutes(env, (address) => admitAddress(networkOf(clientAddress(address)), reportHitsByKey, REPORT_LIMIT)));
+  app.route("/api/economy/shares", shareRoutes(env, (address) => admitAddress(env, "report", networkOf(clientAddress(address)), REPORT_LIMIT)));
 
   // The snapshot the panel draws, read from the bucket.
   // A second file in the bucket also holds the series whose terms keep them private (BYMA's indices). It is served only
