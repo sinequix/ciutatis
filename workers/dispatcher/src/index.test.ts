@@ -43,9 +43,14 @@ test("dispatcher source uses the landing proxy and still applies security header
   const wrangler = await readFile(new URL("../wrangler.toml", import.meta.url), "utf8");
   assert.match(source, /proxyToLanding\(env, request, url\.pathname\)/);
   assert.match(source, /withSecurityHeaders\(await handleRequest\(request, env\)\)/);
+  assert.match(source, /resolveTenantRoute/);
+  assert.doesNotMatch(source, /TANDIL_CANONICAL_PATH/);
+  assert.doesNotMatch(source, /TANDIL_SCOPE_ROUTES/);
   assert.match(wrangler, /\[\[services\]\]/);
   assert.match(wrangler, /binding = "LANDING"/);
   assert.match(wrangler, /service = "ciutatis-web"/);
+  assert.match(wrangler, /binding = "ROUTING_CACHE"/);
+  assert.match(wrangler, /binding = "DB"/);
 });
 
 test("proxied landing responses keep the public security headers from the dispatcher", async () => {
