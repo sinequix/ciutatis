@@ -11,8 +11,6 @@ required GitHub checks, read
 
 ## Set up a bot
 
-The canonical step-by-step operator setup guide lives in
-[GitHub Review Bots](../../docs/guides/board-operator/github-review-bots.md).
 Open the **GitHub Code Review Bot** connector from **Connectors** (no
 experimental setting is required), then follow the Quickstart there to choose
 an agent, create and install the dedicated GitHub App, and verify your

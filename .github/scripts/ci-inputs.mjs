@@ -9,13 +9,16 @@ const AUDITED_ROOT_GUIDANCE_DOCS = new Set([
   "doc/PRODUCT.md",
   "doc/PUBLISHING.md",
   "doc/RELEASING.md",
+  "docs/ARCHITECTURE.md",
+  "docs/DEPLOY.md",
+  "docs/README.md",
 ]);
 
 const AUDITED_DOC_GUIDANCE_DIR =
   /^doc\/(?:architecture|connections|design|experimental|memory|performance|plugins|pr|spec|testing)\/(?:[^/]+\/)*[^/]+\.md$/;
 
 const AUDITED_DOCS_GUIDANCE_DIR =
-  /^docs\/(?:adapters|cli|companies|deploy|guides|performance|plans|specs|start)\/(?:[^/]+\/)*[^/]+\.md$/;
+  /^docs\/(?:adapters|cli|companies|deploy|economy-dashboard|guides|performance|plans|specs|start)\/(?:[^/]+\/)*[^/]+\.md$/;
 
 const AUDITED_HISTORICAL_DOC = /^doc\/(?:plans|logs)\/(?:[^/]+\/)*[^/]+\.md$/;
 

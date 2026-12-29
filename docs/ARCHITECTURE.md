@@ -1,0 +1,140 @@
+# Ciutatis architecture
+
+This document describes the live Cloudflare stack that serves Ciutatis. The source of truth is the Wrangler config and worker code in this repository.
+
+`server/` and `ui/` remain the inherited Paperclip control plane for the internal operations panel. They are not the public edge path.
+
+## Request path
+
+```
+Browser
+  ├─ ciutatis.com/*                  → ciutatis-dispatcher
+  │                                    ├─ /__dispatcher/health
+  │                                    ├─ /sitemaps/geo-ar.xml
+  │                                    ├─ tenant /__tenant/* APIs
+  │                                    └─ everything else → env.LANDING → ciutatis-web
+  ├─ ciutatis.com/api/economy/*      → ciutatis-economy
+  ├─ ciutatis.com/api/public/*       → ciutatis-admin-api
+  ├─ ciutatis.com/api/*              → ciutatis-api
+  ├─ www.ciutatis.com/api/*          → ciutatis-api
+  ├─ admin.ciutatis.com/*            → ciutatis-web
+  ├─ admin.ciutatis.com/api/*        → ciutatis-admin-api
+  └─ status.ciutatis.com/*           → ciutatis-status
+```
+
+Cloudflare sends a request to the most specific matching route. `/api/economy/*` and `/api/public/*` therefore win over `/api/*`. The dispatcher route `ciutatis.com/*` receives the remaining public pages and proxies them to `ciutatis-web`.
+
+More specific Worker routes also win over the dispatcher. A browser call to `https://ciutatis.com/api/health` never enters `ciutatis-dispatcher`.
+
+## Workers
+
+| Worker | Config | Public routes | Role |
+| --- | --- | --- | --- |
+| `ciutatis-dispatcher` | `workers/dispatcher/wrangler.toml` | `ciutatis.com/*`, `www.ciutatis.com/*` | Edge router, security headers, tenant APIs, geo sitemap |
+| `ciutatis-web` | `apps/landing/wrangler.toml` | `admin.ciutatis.com/*`, plus `workers.dev` | Unified Next.js site (public pages and admin shell) |
+| `ciutatis-admin-api` | `workers/api/wrangler.toml` | `admin.ciutatis.com/api/*`, `ciutatis.com/api/public/*` | Admin API, cookie auth, public portal API |
+| `ciutatis-api` | `workers/api/wrangler.public.toml` | `ciutatis.com/api/*`, `www.ciutatis.com/api/*` | Public API host for `/api/*` |
+| `ciutatis-economy` | `workers/economy/wrangler.toml` | `ciutatis.com/api/economy/*` | Economy panel, guide, saved panels, published shares |
+| `ciutatis-status` | `workers/status/wrangler.toml` | `status.ciutatis.com/*` | Status page and `/api/status` |
+
+`workers/tenant-runtime` is a template worker (`ciutatis-tenant-runtime-template`). It is not one of the six live production workers above.
+
+`ciutatis-web` keeps `workers_dev = true` because the dispatcher still has `LANDING_ORIGIN = "https://ciutatis-web.jorge-b9f.workers.dev"` as a fallback when the service binding is absent. Production traffic uses the `LANDING` binding.
+
+`ciutatis-economy` sets `workers_dev = false` and `preview_urls = false`. Every request arrives through the `ciutatis.com` zone.
+
+## Bindings
+
+Account: `b9f5ebc6c05975fab56f056782461b77`.
+
+### Shared data stores
+
+| Resource | Name / id | Bound as |
+| --- | --- | --- |
+| D1 | `ciutatis-db` / `2978f493-067e-40c8-ab7d-ca4b2926d17c` | `DB` on dispatcher, admin API, public API, and economy |
+| R2 | `ciutatis-assets` | `ASSETS` on dispatcher, admin API, and public API |
+| R2 | `ciutatis-economy-raw` | `RAW` on economy |
+| R2 | `ciutatis-economy-shares` | `SHARES` on economy |
+| KV | `9e5684759e4c44c9afb714a552f709b0` | `ROUTING_CACHE` and `TENANT_CACHE` on dispatcher |
+| KV | `ab19e1c5abe54868a89462c46570cad1` | `CIUTATIS_SESSIONS` on admin API and public API |
+| KV | `4977305446284d7eb8a00dac7fc9e500` | `STATUS_CACHE` on status |
+
+D1 migrations for the hosted schema live in `packages/db-cloudflare/src/migrations`.
+
+### Service bindings
+
+| From | Binding | Target |
+| --- | --- | --- |
+| `ciutatis-dispatcher` | `LANDING` | `ciutatis-web` |
+| `ciutatis-web` | `ECONOMY` | `ciutatis-economy` |
+| `ciutatis-web` | `ASSETS` | OpenNext static assets |
+| `ciutatis-economy` | `ACCOUNTS` | `ciutatis-admin-api` |
+| `ciutatis-status` | `PUBLIC_API` | `ciutatis-api` |
+| `ciutatis-status` | `ADMIN_API` | `ciutatis-admin-api` |
+
+The dispatcher calls `env.LANDING.fetch(...)` when the binding is present. If it is missing, the dispatcher falls back to `fetch(LANDING_ORIGIN)`.
+
+`ciutatis-web` needs the `ECONOMY` binding because a `fetch` from one Worker to another Worker on the same zone does not reach the target. The published-panel page uses that binding for the title, description, and 404.
+
+`ciutatis-economy` asks `ciutatis-admin-api` who the caller is before it serves saved panels. If that service is down, saved panels answer 503 and the rest of the economy worker keeps working.
+
+### Durable Objects and queues
+
+Only `ciutatis-economy` declares Durable Objects:
+
+| Binding | Class | Use |
+| --- | --- | --- |
+| `ECONOMY_GUIDE` | `EconomyGuide` | Guide session state |
+| `ECONOMY_DECIDE_BUDGET` | `DecideBudget` | Daily model-run budget (`all`) and per-address rate-limit windows (`rate:<bucket>:<address>`) |
+
+Economy also binds queue `ciutatis-economy-ingest` as producer `INGEST_QUEUE` and as a consumer. Ingest stays off, so the consumer drops messages.
+
+`ciutatis-economy` also declares an `AI` binding. The binding can exist while model calls stay disabled. See Workers AI below.
+
+## Workers AI
+
+Workers AI is off in production config. A deploy of the committed Wrangler files does not call models.
+
+| Variable | Worker | Committed value | Effect |
+| --- | --- | --- | --- |
+| `CLOUDFLARE_WORKERS_AI_ENABLED` | `ciutatis-admin-api`, `ciutatis-api` | `"false"` | Heartbeats and the environment probe call `ai/run` only when this is `"true"` |
+| `ECONOMY_DECIDE_ENABLED` | `ciutatis-economy` | `"false"` | `POST /api/economy/decide`, `/decide/shape`, and `/decide/formula` stay closed |
+| `ECONOMY_DECIDE_DAILY_CAP` | `ciutatis-economy` | `"0"` | Zero refuses every model run. A missing or invalid value also means 0 |
+| `ECONOMY_INGEST_ENABLED` | `ciutatis-economy` | `"false"` | Ingest routes and the queue consumer stay off |
+| `ECONOMY_PRIVATE_SERIES` | `ciutatis-economy` | `"false"` | `/api/economy/panel` does not serve private series |
+
+The weekday economy refresh workflow also sets `ECONOMY_DECIDE_ENABLED=false`.
+
+Do not raise these flags in a routine deploy. Turning model routes back on is a separate, billed change.
+
+## Public surfaces
+
+| URL | Served by |
+| --- | --- |
+| `https://ciutatis.com/` | dispatcher → `ciutatis-web` |
+| `https://ciutatis.com/economy` | dispatcher → `ciutatis-web` |
+| `https://ciutatis.com/api/health` | `ciutatis-api` |
+| `https://ciutatis.com/api/public/openapi.json` | `ciutatis-admin-api` |
+| `https://ciutatis.com/api/economy/health` | `ciutatis-economy` |
+| `https://admin.ciutatis.com/` | `ciutatis-web` |
+| `https://admin.ciutatis.com/api/health` | `ciutatis-admin-api` |
+| `https://status.ciutatis.com/` | `ciutatis-status` |
+| `https://status.ciutatis.com/api/status` | `ciutatis-status` |
+
+The status worker checks the public site, public API, admin shell, admin API, economy health, economy panel vintage, and the municipios index. A cron runs every five minutes.
+
+## Data refresh
+
+Two GitHub Actions rebuild published data and open a pull request. Neither workflow deploys a Worker.
+
+- `.github/workflows/civic-data-refresh.yml` rebuilds `apps/landing/public/data/municipios/` every Monday at 12:00 UTC.
+- `.github/workflows/economy-data-refresh.yml` rebuilds `packages/economy/snapshots/` on weekdays at 12:00 UTC.
+
+See [DEPLOY.md](DEPLOY.md) for the operator commands.
+
+## What this document does not replace
+
+- [DEPLOY.md](DEPLOY.md) is the deploy and smoke runbook.
+- `workers/api/README.md` covers API secrets, public accounts, and local `wrangler dev`.
+- `docs/economy-dashboard/DESIGN.md` covers the economy panel design.
+- `doc/DEVELOPING.md` covers the inherited control-plane development loop.

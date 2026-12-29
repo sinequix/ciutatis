@@ -37,8 +37,8 @@ Instance-level routes such as `health.ts`, `liveness.ts`, `ready.ts`,
 `public-mcp.ts`, and `org-chart-svg.ts` have no company to check. Do not add a
 company access check to a route that serves no company data.
 
-The API reference for callers is in `docs/api/`. Update it when a public
-endpoint changes.
+The public Ciutatis API surface is documented in `workers/api/README.md` and
+`docs/ARCHITECTURE.md`. Update those docs when a public endpoint changes.
 
 ## Review criteria
 

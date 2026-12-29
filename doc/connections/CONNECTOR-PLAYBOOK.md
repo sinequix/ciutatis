@@ -1575,8 +1575,7 @@ task's runs and waits, for up to a day, for runs and approvals still open. Delet
 logs and files in `stored_object_deletions`, which outlives the company. A new
 store that keeps connection content must be covered by all three paths;
 `tool-connection-content-deletion-canary.test.ts` scans every text column and
-every storage copy after each one. The user-facing help is
-`docs/guides/board-operator/deleting-connection-data.md`.
+every storage copy after each one.
 
 Responses may contain secret IDs, version selectors, header names, prefixes,
 scope names, expiry timestamps, and redacted provider metadata. They must not

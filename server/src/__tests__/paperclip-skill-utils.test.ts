@@ -531,18 +531,15 @@ describe("paperclip skill utils", () => {
 
   it("documents governed agent interaction resolution invariants", async () => {
     const apiReference = await fs.readFile(path.resolve("skills/paperclip/references/api-reference.md"), "utf8");
-    const issueDocs = await fs.readFile(path.resolve("docs/api/issues.md"), "utf8");
-    for (const body of [apiReference, issueDocs]) {
-      expect(body).toContain('resolverPolicy: "anyone" | "not_creator" | "human_only"');
-      expect(body).toContain("requestedResolverPolicy");
-      expect(body).toContain("effectiveResolverPolicy");
-      expect(body).toContain("toolAction");
-      expect(body).toContain("watchdog");
-      expect(body).toContain("low-trust");
-      expect(body).toContain("addresseeAgentId");
-      expect(body).toContain("interaction_pending");
-      expect(body).toContain("attention feed");
-    }
+    expect(apiReference).toContain('resolverPolicy: "anyone" | "not_creator" | "human_only"');
+    expect(apiReference).toContain("requestedResolverPolicy");
+    expect(apiReference).toContain("effectiveResolverPolicy");
+    expect(apiReference).toContain("toolAction");
+    expect(apiReference).toContain("watchdog");
+    expect(apiReference).toContain("low-trust");
+    expect(apiReference).toContain("addresseeAgentId");
+    expect(apiReference).toContain("interaction_pending");
+    expect(apiReference).toContain("attention feed");
   });
 
   it("uses the authoritative PATCH response to confirm monitor scheduling", async () => {

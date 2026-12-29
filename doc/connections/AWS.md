@@ -109,7 +109,7 @@ already exists. The setup screen walks through them:
      and stops working after six hours.
    - While the agent works, the step shows its live checklist (it sets and
      ticks off its steps with the URLs and token in the prompt; see
-     `docs/api/agent-setup-progress.md`), and its finish summary carries the
+     `/api/companies/:companyId/agent-setup-progress`), and its finish summary carries the
      role ARN. When the agent finishes, the screen fills in that ARN itself. It
      accepts only an ARN naming this connection's own role, and keeps any ARN
      you typed yourself.
