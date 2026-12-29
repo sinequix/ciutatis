@@ -1,6 +1,6 @@
 // Shared types + fetchers for the public search surfaces. Single source of
 // truth for /api/public/search result shapes and the Nominatim merge logic,
-// consumed by both the scrutiny search (PublicApp) and the region pages.
+// consumed by both the scrutiny search (ScrutinyView) and the region pages.
 
 import { geoPath, type Locale } from "./routes";
 

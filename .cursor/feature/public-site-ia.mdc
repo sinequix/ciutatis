@@ -28,7 +28,7 @@ When changing public routes, update:
 
 1. `apps/landing/lib/routes.ts` (paths, nav, `LEGACY_REDIRECTS`)
 2. `apps/landing/lib/site-meta.ts` (`ROUTE_META`)
-3. `apps/landing/app/PublicApp.tsx` (copy + sections)
+3. `apps/landing/app/PublicApp.tsx` (route dispatch) and `apps/landing/app/views/` (copy + sections)
 4. Sitemap/robots stay derived from the registry
 
 ## Legacy redirects

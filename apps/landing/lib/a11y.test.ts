@@ -100,18 +100,19 @@ test("the document skip link points at main content in both languages", async ()
 
 test("public shells expose header, named nav, main, and footer landmarks", async () => {
   const publicApp = await readFile(join(appRoot, "PublicApp.tsx"), "utf8");
+  const publicShell = await readFile(join(appRoot, "views", "PublicShell.tsx"), "utf8");
   const shared = await readFile(join(appRoot, "economy", "SharedFrame.tsx"), "utf8");
   const embed = await readFile(join(appRoot, "economy", "EconomyEmbed.tsx"), "utf8");
   const notFound = await readFile(join(appRoot, "NotFoundView.tsx"), "utf8");
-  assert.match(publicApp, /<header /);
-  assert.match(publicApp, /aria-label=\{landmarks\.primary\}/);
+  assert.match(publicShell, /<header /);
+  assert.match(publicShell, /aria-label=\{landmarks\.primary\}/);
   assert.match(publicApp, /id=\{MAIN_CONTENT_ID\}/);
   assert.match(publicApp, /tabIndex=\{-1\}/);
-  assert.match(publicApp, /<footer /);
-  assert.match(publicApp, /aria-current=\{ariaCurrentPage\(/);
-  assert.match(publicApp, /aria-expanded=\{mobileOpen\}/);
-  assert.match(publicApp, /aria-controls="mobile-nav"/);
-  assert.match(publicApp, /aria-label=\{t\.nav\.account\}/);
+  assert.match(publicShell, /<footer /);
+  assert.match(publicShell, /aria-current=\{ariaCurrentPage\(/);
+  assert.match(publicShell, /aria-expanded=\{mobileOpen\}/);
+  assert.match(publicShell, /aria-controls="mobile-nav"/);
+  assert.match(publicShell, /aria-label=\{t\.nav\.account\}/);
   assert.match(shared, /id=\{MAIN_CONTENT_ID\}/);
   assert.match(shared, /aria-current="page"/);
   assert.match(shared, /<footer /);
@@ -122,8 +123,9 @@ test("public shells expose header, named nav, main, and footer landmarks", async
 });
 
 test("marketing pages no longer jump from h1 to h3", async () => {
-  const publicApp = await readFile(join(appRoot, "PublicApp.tsx"), "utf8");
-  assert.match(publicApp, /<h2 className="text-xl font-medium text-\[var\(--ink\)\] font-serif">\{card\.title\}<\/h2>/);
-  assert.match(publicApp, /<h2 className="text-xl font-medium text-\[var\(--ink\)\] font-serif">\{step\.title\}<\/h2>/);
+  const govops = await readFile(join(appRoot, "views", "GovOpsView.tsx"), "utf8");
+  const portal = await readFile(join(appRoot, "views", "PortalView.tsx"), "utf8");
+  assert.match(govops, /<h2 className="text-xl font-medium text-\[var\(--ink\)\] font-serif">\{card\.title\}<\/h2>/);
+  assert.match(portal, /<h2 className="text-xl font-medium text-\[var\(--ink\)\] font-serif">\{step\.title\}<\/h2>/);
   assert.equal(headingSkips([1, 2, 2]), false);
 });

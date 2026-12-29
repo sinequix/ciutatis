@@ -156,7 +156,10 @@ test("every catalog href is a live public path or the OpenAPI document", () => {
 
 test("the public selector and coverage panel stay keyboard-reachable and bilingual", async () => {
   const selector = await readFile(join(landingRoot, "app/components/CountryCoverage.tsx"), "utf8");
-  const publicApp = await readFile(join(landingRoot, "app/PublicApp.tsx"), "utf8");
+  const publicShell = await readFile(join(landingRoot, "app/views/PublicShell.tsx"), "utf8");
+  const home = await readFile(join(landingRoot, "app/views/HomeView.tsx"), "utf8");
+  const explore = await readFile(join(landingRoot, "app/views/ExploreView.tsx"), "utf8");
+  const collaborate = await readFile(join(landingRoot, "app/views/CollaborateView.tsx"), "utf8");
   const region = await readFile(join(landingRoot, "app/region/RegionPage.tsx"), "utf8");
   const geo = await readFile(join(landingRoot, "app/geo/GeoEntityPage.tsx"), "utf8");
   assert.match(selector, /aria-haspopup="true"/);
@@ -168,10 +171,11 @@ test("the public selector and coverage panel stay keyboard-reachable and bilingu
   assert.match(selector, /proposalFor/);
   assert.doesNotMatch(selector, /aria-disabled="true"/);
   assert.doesNotMatch(selector, /role="menu"/);
-  assert.match(publicApp, /<CountrySelector locale=\{locale\} \/>/);
-  assert.match(publicApp, /<CountryCoveragePanel locale=\{locale\} \/>/);
-  assert.match(publicApp, /CollaborateCountryNotice/);
-  assert.doesNotMatch(publicApp, /comingSoon/);
+  assert.match(publicShell, /<CountrySelector locale=\{locale\} \/>/);
+  assert.match(home, /<CountryCoveragePanel locale=\{locale\} \/>/);
+  assert.match(explore, /<CountryCoveragePanel locale=\{locale\} \/>/);
+  assert.match(collaborate, /CollaborateCountryNotice/);
+  assert.doesNotMatch(publicShell, /comingSoon/);
   assert.match(region, /PlannedCountryNotice/);
   assert.match(region, /plannedCountry\?\.status === "planned"/);
   assert.match(geo, /PlannedCountryNotice/);
