@@ -206,3 +206,13 @@ test("sign-in tries the operator endpoint and falls back to the citizen endpoint
   assert.deepEqual(await signInAdmin("ana@example.com", "secret-secret"), { ok: true });
   assert.deepEqual(asked, ["/api/auth/sign-in/email", "/api/public/auth/sign-in"]);
 });
+
+test("an operator outage does not send the same credentials to the citizen endpoint", async () => {
+  const asked = answer((url) => {
+    if (url === "/api/auth/sign-in/email") return new Response("down", { status: 500 });
+    if (url === "/api/public/auth/sign-in") return Response.json({ user: citizenBody.user });
+    return new Response("no", { status: 404 });
+  });
+  assert.deepEqual(await signInAdmin("ana@example.com", "secret-secret"), { ok: false, reason: "failed", waitMinutes: 0 });
+  assert.deepEqual(asked, ["/api/auth/sign-in/email"]);
+});

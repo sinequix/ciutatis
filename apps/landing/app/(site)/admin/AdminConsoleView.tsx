@@ -1,6 +1,6 @@
 // What the Phase 1 admin shell draws. It holds no state: `AdminConsole` reads the APIs and hands it what was read.
 import type { ReactNode } from "react";
-import { AlertCircle, ExternalLink, Landmark, ShieldCheck } from "lucide-react";
+import { AlertCircle, ExternalLink, FileJson, Landmark, ShieldCheck } from "lucide-react";
 
 import {
   OPENAPI_HREF,
@@ -35,6 +35,7 @@ export function AdminConsoleView({
   filters,
   signInError,
   signInBusy,
+  signOutError,
   startOnAuth,
   onRetrySession,
   onRetryData,
@@ -54,6 +55,7 @@ export function AdminConsoleView({
   filters: AdminConsoleFilters;
   signInError: string | null;
   signInBusy: boolean;
+  signOutError: string | null;
   startOnAuth: boolean;
   onRetrySession: () => void;
   onRetryData: () => void;
@@ -94,7 +96,7 @@ export function AdminConsoleView({
       <Shell>
         <AccessCard
           title="Acceso a la consola"
-          body="Entrá con una cuenta de operador o ciudadana. Sin sesión no se muestra el resumen operativo."
+          body="Entrá con una cuenta de operador o ciudadana. Sin sesión esta pantalla no muestra el resumen. Las listas que se leen después son públicas."
         >
           <SignInForm busy={signInBusy} error={signInError} autoFocus={startOnAuth} onSignIn={onSignIn} />
           <p className="text-sm text-[var(--muted-strong)]">
@@ -134,6 +136,11 @@ export function AdminConsoleView({
           <button type="button" className="hero-button" onClick={onSignOut}>
             Salir
           </button>
+          {signOutError ? (
+            <p className="text-sm text-[var(--ink)]" role="alert">
+              {signOutError}
+            </p>
+          ) : null}
         </div>
       </header>
 
@@ -151,7 +158,7 @@ export function AdminConsoleView({
         <a className="service-card gap-2" href={OPENAPI_HREF}>
           <span className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--muted)]">API pública</span>
           <span className="inline-flex items-center gap-2 text-sm text-[var(--ink)]">
-            OpenAPI <ExternalLink className="h-4 w-4" aria-hidden="true" />
+            OpenAPI <FileJson className="h-4 w-4" aria-hidden="true" />
           </span>
         </a>
       </section>

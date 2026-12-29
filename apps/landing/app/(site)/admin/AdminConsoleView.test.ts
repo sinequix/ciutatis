@@ -71,6 +71,7 @@ function draw(over: Partial<Parameters<typeof AdminConsoleView>[0]> = {}) {
       filters: { institutionQuery: "", requestQuery: "", requestStatus: "" },
       signInError: null,
       signInBusy: false,
+      signOutError: null,
       startOnAuth: false,
       onRetrySession: () => {},
       onRetryData: () => {},
@@ -107,7 +108,8 @@ test("an anonymous visitor gets a clear access screen and no operational data", 
     recentRequests: page([request]),
   });
   assert.ok(html.includes("Acceso a la consola"));
-  assert.ok(html.includes("Sin sesión no se muestra el resumen operativo."));
+  assert.ok(html.includes("Sin sesión esta pantalla no muestra el resumen."));
+  assert.ok(html.includes("Las listas que se leen después son públicas."));
   assert.ok(html.includes('href="/cuenta"'));
   assert.ok(!html.includes("Municipalidad de Tandil"));
   assert.ok(!html.includes("Bache en la esquina"));

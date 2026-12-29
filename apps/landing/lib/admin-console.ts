@@ -334,11 +334,25 @@ export async function fetchInstitutionStatus(slug: string, signal?: AbortSignal)
   }
 }
 
+const INSTITUTION_STATUS_CONCURRENCY = 4;
+
 export async function fetchInstitutionStatuses(
   slugs: string[],
   signal?: AbortSignal,
 ): Promise<Record<string, InstitutionStatus>> {
-  const entries = await Promise.all(slugs.map(async (slug) => [slug, await fetchInstitutionStatus(slug, signal)] as const));
+  const entries: Array<readonly [string, InstitutionStatus]> = [];
+  let next = 0;
+  async function worker() {
+    while (next < slugs.length) {
+      const index = next;
+      next += 1;
+      const slug = slugs[index];
+      if (!slug) return;
+      entries[index] = [slug, await fetchInstitutionStatus(slug, signal)];
+    }
+  }
+  const workers = Array.from({ length: Math.min(INSTITUTION_STATUS_CONCURRENCY, slugs.length) }, () => worker());
+  await Promise.all(workers);
   return Object.fromEntries(entries);
 }
 
@@ -378,18 +392,19 @@ async function postSignIn(path: string, body: Record<string, unknown>): Promise<
   }
 }
 
-/** Operator sign-in first; the same accounts also open a citizen session on the public endpoint. */
+/** Operator sign-in first. Fall back to the citizen endpoint only when the operator rejects the credentials. */
 export async function signInAdmin(email: string, password: string): Promise<SignInOutcome> {
   const operator = await postSignIn("/api/auth/sign-in/email", { email, password });
-  if (operator.ok || operator.reason === "limited") return operator;
+  if (operator.ok || operator.reason === "limited" || operator.reason === "failed") return operator;
   return postSignIn("/api/public/auth/sign-in", { email, password });
 }
 
-export async function signOutAdmin(): Promise<void> {
-  await Promise.allSettled([
+export async function signOutAdmin(): Promise<boolean> {
+  const results = await Promise.allSettled([
     fetch("/api/auth/sign-out", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: "{}" }),
     fetch("/api/public/auth/sign-out", { method: "POST", credentials: "include" }),
   ]);
+  return results.some((result) => result.status === "fulfilled" && result.value.ok);
 }
 
 export function previousCursor(cursor: number, limit: number): number {

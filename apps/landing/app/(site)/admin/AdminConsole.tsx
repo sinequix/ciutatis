@@ -22,6 +22,7 @@ import {
 import { AdminConsoleView, type AdminConsoleFilters } from "./AdminConsoleView";
 
 const EMPTY_FILTERS: AdminConsoleFilters = { institutionQuery: "", requestQuery: "", requestStatus: "" };
+const FILTER_DEBOUNCE_MS = 250;
 
 export default function AdminConsole({ startOnAuth = false }: { startOnAuth?: boolean }) {
   const [viewer, setViewer] = useState<AdminViewer | null>(null);
@@ -32,12 +33,14 @@ export default function AdminConsole({ startOnAuth = false }: { startOnAuth?: bo
   const [triageRequests, setTriageRequests] = useState<ListRead<PublicRequestSummary> | null>(null);
   const [receivedRequests, setReceivedRequests] = useState<ListRead<PublicRequestSummary> | null>(null);
   const [filters, setFilters] = useState<AdminConsoleFilters>(EMPTY_FILTERS);
+  const [debouncedFilters, setDebouncedFilters] = useState<AdminConsoleFilters>(EMPTY_FILTERS);
   const [institutionCursor, setInstitutionCursor] = useState(0);
   const [requestCursor, setRequestCursor] = useState(0);
   const [sessionAttempt, setSessionAttempt] = useState(0);
   const [dataAttempt, setDataAttempt] = useState(0);
   const [signInBusy, setSignInBusy] = useState(false);
   const [signInError, setSignInError] = useState<string | null>(null);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -49,11 +52,13 @@ export default function AdminConsole({ startOnAuth = false }: { startOnAuth?: bo
   }, [sessionAttempt]);
 
   useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedFilters(filters), FILTER_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [filters]);
+
+  useEffect(() => {
     if (viewer?.kind !== "signed-in") {
       setHealth(null);
-      setInstitutions(null);
-      setInstitutionStatuses({});
-      setRecentRequests(null);
       setTriageRequests(null);
       setReceivedRequests(null);
       return;
@@ -61,45 +66,12 @@ export default function AdminConsole({ startOnAuth = false }: { startOnAuth?: bo
 
     const controller = new AbortController();
     setHealth(null);
-    setInstitutions(null);
-    setRecentRequests(null);
     setTriageRequests(null);
     setReceivedRequests(null);
 
     fetchApiHealth(controller.signal).then((next) => {
       if (!controller.signal.aborted) setHealth(next);
     });
-
-    fetchInstitutionsPage({
-      q: filters.institutionQuery,
-      cursor: institutionCursor,
-      limit: ADMIN_PAGE_SIZE,
-      signal: controller.signal,
-    }).then((next) => {
-      if (controller.signal.aborted) return;
-      setInstitutions(next);
-      if (next.status !== "ok") {
-        setInstitutionStatuses({});
-        return;
-      }
-      fetchInstitutionStatuses(
-        next.page.items.map((item) => item.slug),
-        controller.signal,
-      ).then((statuses) => {
-        if (!controller.signal.aborted) setInstitutionStatuses(statuses);
-      });
-    });
-
-    fetchRequestsPage({
-      q: filters.requestQuery,
-      status: filters.requestStatus || undefined,
-      cursor: requestCursor,
-      limit: ADMIN_PAGE_SIZE,
-      signal: controller.signal,
-    }).then((next) => {
-      if (!controller.signal.aborted) setRecentRequests(next);
-    });
-
     fetchRequestsPage({ status: "triage", limit: ADMIN_PAGE_SIZE, signal: controller.signal }).then((next) => {
       if (!controller.signal.aborted) setTriageRequests(next);
     });
@@ -108,7 +80,60 @@ export default function AdminConsole({ startOnAuth = false }: { startOnAuth?: bo
     });
 
     return () => controller.abort();
-  }, [viewer, filters, institutionCursor, requestCursor, dataAttempt]);
+  }, [viewer, dataAttempt]);
+
+  useEffect(() => {
+    if (viewer?.kind !== "signed-in") {
+      setInstitutions(null);
+      setInstitutionStatuses({});
+      return;
+    }
+
+    const controller = new AbortController();
+    setInstitutions(null);
+    setInstitutionStatuses({});
+
+    fetchInstitutionsPage({
+      q: debouncedFilters.institutionQuery,
+      cursor: institutionCursor,
+      limit: ADMIN_PAGE_SIZE,
+      signal: controller.signal,
+    }).then((next) => {
+      if (controller.signal.aborted) return;
+      setInstitutions(next);
+      if (next.status !== "ok") return;
+      fetchInstitutionStatuses(
+        next.page.items.map((item) => item.slug),
+        controller.signal,
+      ).then((statuses) => {
+        if (!controller.signal.aborted) setInstitutionStatuses(statuses);
+      });
+    });
+
+    return () => controller.abort();
+  }, [viewer, debouncedFilters.institutionQuery, institutionCursor, dataAttempt]);
+
+  useEffect(() => {
+    if (viewer?.kind !== "signed-in") {
+      setRecentRequests(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    setRecentRequests(null);
+
+    fetchRequestsPage({
+      q: debouncedFilters.requestQuery,
+      status: debouncedFilters.requestStatus || undefined,
+      cursor: requestCursor,
+      limit: ADMIN_PAGE_SIZE,
+      signal: controller.signal,
+    }).then((next) => {
+      if (!controller.signal.aborted) setRecentRequests(next);
+    });
+
+    return () => controller.abort();
+  }, [viewer, debouncedFilters.requestQuery, debouncedFilters.requestStatus, requestCursor, dataAttempt]);
 
   const retrySession = useCallback(() => setSessionAttempt((value) => value + 1), []);
   const retryData = useCallback(() => setDataAttempt((value) => value + 1), []);
@@ -146,7 +171,14 @@ export default function AdminConsole({ startOnAuth = false }: { startOnAuth?: bo
   }, []);
 
   const onSignOut = useCallback(async () => {
-    await signOutAdmin();
+    setSignOutError(null);
+    const signedOut = await signOutAdmin();
+    const next = await readAdminViewer();
+    if (next.kind === "signed-in") {
+      setViewer(next);
+      setSignOutError(signedOut ? "La sesión sigue abierta." : "No pudimos cerrar la sesión.");
+      return;
+    }
     setSessionAttempt((value) => value + 1);
   }, []);
 
@@ -162,6 +194,7 @@ export default function AdminConsole({ startOnAuth = false }: { startOnAuth?: bo
       filters={filters}
       signInError={signInError}
       signInBusy={signInBusy}
+      signOutError={signOutError}
       startOnAuth={startOnAuth}
       onRetrySession={retrySession}
       onRetryData={retryData}
