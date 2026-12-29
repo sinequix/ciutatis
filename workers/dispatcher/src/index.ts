@@ -1,4 +1,5 @@
 import { parseTenantRoutePathname } from "@ciutatis/civic-shared";
+import { buildGeoSitemapXml, municipiosRetrievedAt } from "./geo-sitemap";
 import { proxyToLanding, type LandingService } from "./landing-proxy";
 import { withSecurityHeaders } from "./security-headers";
 import {
@@ -1376,24 +1377,32 @@ function renderTandilTenantPage(args: {
 </html>`;
 }
 
+async function readMunicipiosDatasetLastmod(env: Env): Promise<string | null> {
+  try {
+    const response = env.LANDING
+      ? await env.LANDING.fetch(new Request(new URL("/data/municipios/index.json", env.LANDING_ORIGIN)))
+      : await fetch(new URL("/data/municipios/index.json", env.LANDING_ORIGIN));
+    if (!response.ok) return null;
+    return municipiosRetrievedAt(await response.json());
+  } catch {
+    return null;
+  }
+}
+
 async function serveGeoSitemap(request: Request, env: Env): Promise<Response> {
   const cache = (caches as unknown as { default: Cache }).default;
   const cacheKey = new Request(new URL("/sitemaps/geo-ar.xml", request.url).toString());
   const cached = await cache.match(cacheKey).catch(() => undefined);
   if (cached) return cached;
 
-  const { results } = await env.DB.prepare(
-    "SELECT path_prefix, updated_at FROM geo_entities WHERE country_code = 'ar' ORDER BY path_prefix",
-  ).all<{ path_prefix: string; updated_at: number }>();
+  const [{ results }, datasetUpdatedAt] = await Promise.all([
+    env.DB.prepare(
+      "SELECT path_prefix, updated_at FROM geo_entities WHERE country_code = 'ar' ORDER BY path_prefix",
+    ).all<{ path_prefix: string; updated_at: number }>(),
+    readMunicipiosDatasetLastmod(env),
+  ]);
 
-  const origin = "https://ciutatis.com";
-  const urls = (results ?? [])
-    .map((row) => {
-      const lastmod = new Date(Number(row.updated_at)).toISOString().slice(0, 10);
-      return `<url><loc>${origin}${row.path_prefix}</loc><lastmod>${lastmod}</lastmod></url>`;
-    })
-    .join("");
-  const xml = `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls}</urlset>`;
+  const xml = buildGeoSitemapXml(results ?? [], datasetUpdatedAt);
 
   const response = new Response(xml, {
     headers: {

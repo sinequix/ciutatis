@@ -67,7 +67,7 @@ export default function GeoRegionRouter({ locale, pathPrefix }: { locale: Locale
       // entities live at their tenant path) — redirect instead of rendering
       // a duplicate.
       if (d && d.pathPrefix !== pathPrefix) {
-        window.location.replace(geoPath(locale, d.pathPrefix));
+        window.location.replace(`${geoPath(locale, d.pathPrefix)}${window.location.search}`);
         return;
       }
       if (d && !d.claimed) {

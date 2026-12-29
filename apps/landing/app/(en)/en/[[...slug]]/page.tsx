@@ -2,7 +2,7 @@ import { allLocalizedPaths } from "../../../../lib/routes";
 import { PublicPage, pathFromPrefixedSlug, publicPageMetadata } from "../../../PublicPage";
 
 export function generateStaticParams() {
-  const paths = [...allLocalizedPaths().filter((path) => path === "/en" || path.startsWith("/en/")), "/en/ar/municipio/7000-tandil"];
+  const paths = allLocalizedPaths().filter((path) => path === "/en" || path.startsWith("/en/"));
   return paths.map((path) => ({ slug: path === "/en" ? [] : path.slice("/en/".length).split("/") }));
 }
 

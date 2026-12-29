@@ -5,13 +5,10 @@ function slugFor(path: string): string[] {
   return path.split("/").filter(Boolean);
 }
 
-// SSG params: Spanish localized paths from the route registry, plus a couple of
-// representative region pages. English addresses live under the `(en)` root layout.
 const staticSlugs: string[][] = [
   ...allLocalizedPaths()
     .filter((path) => resolveRoute(path).locale === "es")
     .map(slugFor),
-  ["ar", "municipio", "7000-tandil"],
   ["us", "municipio", "new-york"],
 ];
 
