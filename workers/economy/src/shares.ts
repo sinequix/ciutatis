@@ -29,6 +29,7 @@ import type { Context, Hono } from "hono";
 
 import { PANEL_KEY } from "./decide.js";
 import { Refusal, newRoutes, readBody, sessionUnavailable, signedIn, writesFromHere, type PersonEnv, type PersonVars } from "./http.js";
+import { rateLimitHeaders, type RateLimitAnswer } from "./rate-limit.js";
 import { whoIs } from "./session.js";
 import { readStoredPanel, unreadable } from "./stored.js";
 
@@ -513,7 +514,7 @@ export function ownShareRoutes(env: SharesEnv): Hono<PersonVars> {
 // ── What anybody reads ─────────────────────────────────────────────────────
 
 /** `/api/economy/shares`. `admit` is the limit of reports of one connection, which app.ts keeps with the other ones. */
-export function shareRoutes(env: SharesEnv, admit: (address: string | undefined) => boolean): Hono<PersonVars> {
+export function shareRoutes(env: SharesEnv, admit: (address: string | undefined) => RateLimitAnswer | Promise<RateLimitAnswer>): Hono<PersonVars> {
   const app = newRoutes("shares");
   app.use("*", writesFromHere(env));
 
@@ -564,7 +565,8 @@ export function shareRoutes(env: SharesEnv, admit: (address: string | undefined)
   // The answer is the same for a first report, a repeated one, one that does not count and the one that hides the link.
   app.post("/:id/report", async (c) => {
     const address = c.req.header("cf-connecting-ip");
-    if (!admit(address)) throw new Refusal(429, "rate-limit", "rate limit");
+    const decision = await admit(address);
+    if (!decision.ok) throw new Refusal(429, "rate-limit", "rate limit", {}, rateLimitHeaders(decision));
     const body = await readBody(c.req.raw, MAX_BODY_BYTES);
     const reason = REPORT_REASONS.find((item) => item === body.reason);
     if (!reason) throw new Refusal(400, "report-reason", `reason must be ${REPORT_REASONS.join(", ")}`);

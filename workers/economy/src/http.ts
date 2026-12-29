@@ -25,6 +25,7 @@ export class Refusal extends Error {
     readonly reason: string,
     message: string,
     readonly extra: Record<string, unknown> = {},
+    readonly headers: Record<string, string> = {},
   ) {
     super(message);
   }
@@ -39,7 +40,11 @@ export function newRoutes(what: string): Hono<PersonVars> {
   app.onError((error, c) => {
     // Set here too: an error answers without going back through the handlers.
     c.header("cache-control", "no-store");
-    if (error instanceof Refusal) return c.json({ error: error.message, reason: error.reason, ...error.extra }, error.status);
+    if (error instanceof Refusal) {
+      const response = c.json({ error: error.message, reason: error.reason, ...error.extra }, error.status);
+      for (const [name, value] of Object.entries(error.headers)) response.headers.set(name, value);
+      return response;
+    }
     console.error(`[economy] ${what}`, error instanceof Error ? error.message : error);
     return c.json({ error: "internal error" }, 500);
   });

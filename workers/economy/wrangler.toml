@@ -95,6 +95,9 @@ max_batch_size = 4
 name = "ECONOMY_GUIDE"
 class_name = "EconomyGuide"
 
+# Daily model-run budget (instance "all") and per-address rate-limit windows
+# (instances named rate:<bucket>:<address>). No extra binding: tests without it
+# keep the same windows in isolate memory.
 [[durable_objects.bindings]]
 name = "ECONOMY_DECIDE_BUDGET"
 class_name = "DecideBudget"
