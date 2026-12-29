@@ -1,0 +1,11 @@
+{
+  "fixture": "TEST FIXTURE: official AGIP monthly rows copied from recaudacion-impositiva.csv for parser tests",
+  "unit": "millones de pesos",
+  "result": {
+    "records": [
+      { "periodo": "2024-01", "total": "466525.1", "impuestos_sobre_ingresos_brutos": "398009.6" },
+      { "periodo": "2024-02", "total": "474364.8", "impuestos_sobre_ingresos_brutos": "396259.7" },
+      { "periodo": "2024-03", "total": "458538.3", "impuestos_sobre_ingresos_brutos": "410409.2" }
+    ]
+  }
+}
