@@ -1,18 +1,14 @@
 import { parseTenantRoutePathname } from "@ciutatis/civic-shared";
 import { proxyToLanding, type LandingService } from "./landing-proxy";
 import { withSecurityHeaders } from "./security-headers";
+import {
+  resolveTenantRoute,
+  type CivicScopeKey,
+  type ScopeRouteMap,
+  type TenantRecord,
+} from "./tenant-resolver";
 
 type TenantRoute = NonNullable<ReturnType<typeof parseTenantRoutePathname>>;
-type CivicScopeKey = "country" | "province" | "partido" | "municipio";
-
-interface TenantRecord {
-  id: string;
-  slug: string;
-  name: string;
-  domain?: string | null;
-  pathPrefix: string;
-  settings?: string | null;
-}
 
 interface TenantMetrics {
   requestTotal: number;
@@ -45,136 +41,15 @@ interface Env {
   ASSETS: R2Bucket;
 }
 
-const TANDIL_CANONICAL_PATH = "/ar/municipio/7000-tandil";
 const TANDIL_PORTAL_INSTITUTION_SLUG = "ciu-ciutatis";
 const BOUNDARY_CACHE_TTL_SECONDS = 60 * 60 * 24 * 7;
 
-const TANDIL_SCOPE_ROUTES: Record<CivicScopeKey, {
-  label: string;
-  shortLabel: string;
-  href: string;
-  georefCollection: "provincias" | "departamentos" | "municipios";
-  georefId: string | null;
-  coverage: string;
-  mapCaption: string;
-}> = {
-  country: {
-    label: "Argentina",
-    shortLabel: "Country",
-    href: "/ar/nacion/argentina",
-    georefCollection: "provincias",
-    georefId: null,
-    coverage: "National operating context for Argentina.",
-    mapCaption: "National boundary view using Argentina province polygons.",
-  },
-  province: {
-    label: "Provincia de Buenos Aires",
-    shortLabel: "Province",
-    href: "/ar/provincia/buenos-aires",
-    georefCollection: "provincias",
-    georefId: "06",
-    coverage: "Provincial scope containing Tandil and the surrounding Buenos Aires jurisdictions.",
-    mapCaption: "Province boundary from Georef province geometry.",
-  },
-  partido: {
-    label: "Partido de Tandil",
-    shortLabel: "Partido",
-    href: "/ar/partido/7000-tandil",
-    georefCollection: "departamentos",
-    georefId: "06791",
-    coverage: "Partido scope for Tandil in Provincia de Buenos Aires.",
-    mapCaption: "Partido boundary from Georef departamento/partido geometry.",
-  },
-  municipio: {
-    label: "Municipio de Tandil",
-    shortLabel: "Municipio",
-    href: TANDIL_CANONICAL_PATH,
-    georefCollection: "municipios",
-    georefId: "060791",
-    coverage: "Municipal scope for public requests, attendance, and service routing in Tandil.",
-    mapCaption: "Municipal boundary from Georef municipio geometry.",
-  },
-};
-
-const TANDIL_PATH_TO_SCOPE = new Map(
-  Object.entries(TANDIL_SCOPE_ROUTES).map(([scope, config]) => [config.href, scope as CivicScopeKey]),
-);
-
-function scopeForPathPrefix(pathPrefix: string): CivicScopeKey | null {
-  return TANDIL_PATH_TO_SCOPE.get(pathPrefix) ?? null;
-}
-
-async function lookupTenant(db: D1Database, pathPrefix: string): Promise<TenantRecord | null> {
-  const result = await db
-    .prepare(`
-      SELECT
-        id,
-        city_slug AS slug,
-        name,
-        hostname AS domain,
-        path_prefix AS pathPrefix,
-        notes AS settings
-      FROM tenant_instances
-      WHERE path_prefix = ?
-        AND status = 'active'
-      LIMIT 1
-    `)
-    .bind(pathPrefix)
-    .first<TenantRecord>();
-
-  return result || null;
-}
-
-async function lookupTenantById(db: D1Database, tenantId: string): Promise<TenantRecord | null> {
-  const result = await db
-    .prepare(`
-      SELECT
-        id,
-        city_slug AS slug,
-        name,
-        hostname AS domain,
-        path_prefix AS pathPrefix,
-        notes AS settings
-      FROM tenant_instances
-      WHERE id = ?
-        AND status = 'active'
-      LIMIT 1
-    `)
-    .bind(tenantId)
-    .first<TenantRecord>();
-
-  return result || null;
-}
-
-async function resolveTenant(env: Env, tenantRoute: TenantRoute): Promise<{
-  tenant: TenantRecord | null;
-  selectedScope: CivicScopeKey;
-}> {
-  const selectedScope = scopeForPathPrefix(tenantRoute.pathPrefix) ?? "municipio";
-  const cached = await env.ROUTING_CACHE.get(tenantRoute.pathPrefix, "json") as { tenantId: string } | null;
-
-  let tenant: TenantRecord | null = null;
-  if (cached?.tenantId) {
-    tenant = await lookupTenantById(env.DB, cached.tenantId);
-  }
-
-  if (!tenant) {
-    tenant = await lookupTenant(env.DB, tenantRoute.pathPrefix);
-  }
-
-  if (!tenant && scopeForPathPrefix(tenantRoute.pathPrefix)) {
-    tenant = await lookupTenant(env.DB, TANDIL_CANONICAL_PATH);
-  }
-
-  if (tenant) {
-    await env.ROUTING_CACHE.put(
-      tenantRoute.pathPrefix,
-      JSON.stringify({ tenantId: tenant.id, pathPrefix: tenant.pathPrefix }),
-      { expirationTtl: 300 },
-    );
-  }
-
-  return { tenant, selectedScope };
+async function resolveTenant(env: Env, tenantRoute: TenantRoute) {
+  return resolveTenantRoute(env, {
+    pathPrefix: tenantRoute.pathPrefix,
+    jurisdictionType: "jurisdictionType" in tenantRoute ? tenantRoute.jurisdictionType : null,
+    countryCode: tenantRoute.countryCode,
+  });
 }
 
 function toNumber(value: unknown) {
@@ -261,8 +136,8 @@ function normalizeScope(value: string | undefined): CivicScopeKey | null {
   return null;
 }
 
-async function loadBoundaryPayload(env: Env, scope: CivicScopeKey) {
-  const scopeConfig = TANDIL_SCOPE_ROUTES[scope];
+async function loadBoundaryPayload(env: Env, scope: CivicScopeKey, scopes: ScopeRouteMap) {
+  const scopeConfig = scopes[scope];
   const cacheKey = `georef-boundary:${scope}:${scopeConfig.georefCollection}:${scopeConfig.georefId ?? "all"}`;
   const cached = await env.TENANT_CACHE.get(cacheKey);
   if (cached) {
@@ -312,14 +187,14 @@ async function loadBoundaryPayload(env: Env, scope: CivicScopeKey) {
   return payload;
 }
 
-async function handleBoundaryRequest(env: Env, scopeValue: string | undefined) {
+async function handleBoundaryRequest(env: Env, scopeValue: string | undefined, scopes: ScopeRouteMap) {
   const scope = normalizeScope(scopeValue);
   if (!scope) {
     return Response.json({ error: "Unknown civic scope" }, { status: 404 });
   }
 
   try {
-    const payload = await loadBoundaryPayload(env, scope);
+    const payload = await loadBoundaryPayload(env, scope, scopes);
     return Response.json(payload, {
       headers: {
         "cache-control": "public, max-age=3600",
@@ -339,10 +214,11 @@ async function handleTenantRequest(
   tenant: TenantRecord,
   tenantRoute: TenantRoute,
   selectedScope: CivicScopeKey,
+  scopes: ScopeRouteMap,
 ): Promise<Response> {
   const boundaryMatch = /^\/__tenant\/boundary\/([a-z-]+)$/.exec(tenantRoute.remainderPath);
   if (boundaryMatch) {
-    return handleBoundaryRequest(env, boundaryMatch[1]);
+    return handleBoundaryRequest(env, boundaryMatch[1], scopes);
   }
 
   if (tenantRoute.remainderPath === "/__tenant/health") {
@@ -361,6 +237,7 @@ async function handleTenantRequest(
   const html = renderTandilTenantPage({
     tenant,
     selectedScope,
+    scopes,
     metrics,
     currentPath: new URL(request.url).pathname,
   });
@@ -391,8 +268,8 @@ function formatNumber(value: number) {
   return new Intl.NumberFormat("en-US").format(value);
 }
 
-function renderBreadcrumbs(selectedScope: CivicScopeKey) {
-  return (Object.entries(TANDIL_SCOPE_ROUTES) as Array<[CivicScopeKey, typeof TANDIL_SCOPE_ROUTES[CivicScopeKey]]>)
+function renderBreadcrumbs(selectedScope: CivicScopeKey, scopes: ScopeRouteMap) {
+  return (Object.entries(scopes) as Array<[CivicScopeKey, ScopeRouteMap[CivicScopeKey]]>)
     .map(([scope, item], index) => {
       const active = scope === selectedScope ? "true" : "false";
       const separator = index === 0 ? "" : `<span class="crumb-separator" aria-hidden="true">/</span>`;
@@ -404,14 +281,15 @@ function renderBreadcrumbs(selectedScope: CivicScopeKey) {
 function renderTandilTenantPage(args: {
   tenant: TenantRecord;
   selectedScope: CivicScopeKey;
+  scopes: ScopeRouteMap;
   metrics: TenantMetrics;
   currentPath: string;
 }) {
-  const scopeConfig = TANDIL_SCOPE_ROUTES[args.selectedScope];
+  const scopeConfig = args.scopes[args.selectedScope];
   const state = {
     selectedScope: args.selectedScope,
     currentPath: args.currentPath,
-    scopes: TANDIL_SCOPE_ROUTES,
+    scopes: args.scopes,
     portalInstitutionSlug: TANDIL_PORTAL_INSTITUTION_SLUG,
     tenantPathPrefix: args.tenant.pathPrefix,
   };
@@ -1052,7 +930,7 @@ function renderTandilTenantPage(args: {
               publishes public request forms, shows live civic-routing metrics, and maps the exact operating boundary used by Ciutatis.
             </p>
             <nav class="breadcrumbs" aria-label="Administrative levels">
-              ${renderBreadcrumbs(args.selectedScope)}
+              ${renderBreadcrumbs(args.selectedScope, args.scopes)}
             </nav>
             <div class="facts" aria-label="Tandil facts">
               <div class="fact"><span class="label">Postal Code</span><strong>7000</strong></div>
@@ -1547,11 +1425,18 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
   // pages. No per-page whitelist is maintained in this worker.
   const tenantRoute = parseTenantRoutePathname(url.pathname);
   if (tenantRoute && tenantRoute.remainderPath.startsWith("/__tenant/")) {
-    const { tenant, selectedScope } = await resolveTenant(env, tenantRoute);
-    if (!tenant) {
+    const resolved = await resolveTenant(env, tenantRoute);
+    if (!resolved) {
       return new Response("Tenant not found", { status: 404 });
     }
-    return handleTenantRequest(request, env, tenant, tenantRoute, selectedScope);
+    return handleTenantRequest(
+      request,
+      env,
+      resolved.tenant,
+      tenantRoute,
+      resolved.selectedScope,
+      resolved.scopes,
+    );
   }
 
   return proxyToLanding(env, request, url.pathname);
