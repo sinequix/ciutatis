@@ -43,7 +43,7 @@ export function InfoButton({ widget, title, context, className }: { widget: Widg
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
-        <button type="button" className={className} aria-label={`${t.info.open}: ${title}`} title={t.info.open}>
+        <button type="button" className={`no-print ${className}`} aria-label={`${t.info.open}: ${title}`} title={t.info.open}>
           <Info className="h-3.5 w-3.5" />
         </button>
       </Popover.Trigger>

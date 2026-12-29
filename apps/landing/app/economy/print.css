@@ -1,0 +1,95 @@
+/* Print and Save as PDF of the economy panel. Screen layout stays unchanged. */
+
+.print-only {
+  display: none;
+}
+
+@media print {
+  @page {
+    margin: 12mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #1c1917 !important;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  .no-print,
+  .skip-link,
+  header.sticky,
+  footer,
+  [data-print-hide],
+  [role="dialog"][aria-modal="true"] {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .print-report-header,
+  .print-report-appendix {
+    color: #1c1917;
+    background: #ffffff;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .print-report-header {
+    margin: 0 0 1rem;
+    padding: 0 0 0.75rem;
+    border-bottom: 1px solid #1c1917;
+  }
+
+  .print-report-appendix {
+    margin-top: 1.5rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid #1c1917;
+    break-before: page;
+    page-break-before: always;
+  }
+
+  .print-card,
+  article.print-card,
+  .print-card article {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    background: #ffffff !important;
+    color: #1c1917 !important;
+    box-shadow: none !important;
+    overflow: visible !important;
+    position: static !important;
+    inset: auto !important;
+  }
+
+  .print-card .line-clamp-2 {
+    display: block;
+    overflow: visible;
+    -webkit-line-clamp: unset;
+  }
+
+  .print-card button,
+  .print-card [role="menu"] {
+    display: none !important;
+  }
+
+  .print-card svg,
+  .print-report-header svg,
+  .print-report-appendix svg {
+    max-width: 100% !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  .print-card [data-chart-height] {
+    max-width: 100%;
+    overflow: visible !important;
+  }
+
+  a[href]::after {
+    content: none !important;
+  }
+}

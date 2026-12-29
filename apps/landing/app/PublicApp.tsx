@@ -882,8 +882,8 @@ export default function PublicApp({ initialRouteState }: { initialRouteState: Ro
 
   return (
     <div className="min-h-screen bg-[var(--page)] text-[var(--ink)] font-sans selection:bg-[var(--accent-soft)] selection:text-slate-900">
-      <div className="h-1 w-full bg-[var(--ink)]" />
-      <div className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(circle_at_top,rgba(196,169,98,0.05),transparent_40%),linear-gradient(180deg,rgba(255,255,255,0)_0%,#fdfcfb_100%)]" />
+      <div className="no-print h-1 w-full bg-[var(--ink)]" />
+      <div className="no-print pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(circle_at_top,rgba(196,169,98,0.05),transparent_40%),linear-gradient(180deg,rgba(255,255,255,0)_0%,#fdfcfb_100%)]" />
       <Header locale={locale} route={route} alternatePath={altPath} />
       {/* The economy panel lays out its own full-width columns: timeline, widgets and guide. */}
       <main
@@ -952,7 +952,7 @@ function Header({ locale, route, alternatePath }: { locale: Locale; route: Publi
   }, []);
 
   return (
-    <header className="sticky top-0 z-40 border-b border-[var(--border)] bg-[var(--page)]/95 backdrop-blur-sm">
+    <header className="no-print sticky top-0 z-40 border-b border-[var(--border)] bg-[var(--page)]/95 backdrop-blur-sm">
       <div className={`${shellFor(route)} flex items-center justify-between gap-4 py-3 lg:py-4`}>
         <a href={routePath(locale, "home")} className="flex shrink-0 items-center gap-2.5 text-sm uppercase tracking-[0.2em] text-[var(--ink)] font-serif">
           <Landmark className="h-5 w-5 text-[var(--accent)]" aria-hidden="true" />
@@ -1154,7 +1154,7 @@ function SiteFooter({ locale, route }: { locale: Locale; route: PublicRoute }) {
     "economy",
   ];
   return (
-    <footer className="w-full border-t border-[var(--border)]">
+    <footer className="no-print w-full border-t border-[var(--border)]">
       <div className={`${shellFor(route)} flex flex-col gap-6 py-10`}>
         <nav className="flex flex-wrap items-center justify-center gap-x-6 gap-y-3 text-sm text-[var(--muted-strong)]" aria-label={navLandmarkLabels(locale).footer}>
           {core.map((r) => (

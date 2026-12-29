@@ -3,7 +3,7 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, rectSortingStrategy, sortableKeyboardCoordinates } from "@dnd-kit/sortable";
-import { Check, Download, Link2, MessageSquareText, Plus, Redo2, RotateCcw, Undo2 } from "lucide-react";
+import { Check, Download, Link2, MessageSquareText, Plus, Printer, Redo2, RotateCcw, Undo2 } from "lucide-react";
 import { FreshnessMark, SourceFreshnessDrawer } from "./Info";
 import { calendarToday, panelFreshness } from "./freshness";
 import { compareOf, shareFragment, type CompareSpec, type DashboardAction, type DashboardState, type PresetId, type WidgetSpec } from "@ciutatis/economy";
@@ -28,6 +28,9 @@ import { loadSnapshot, shiftMonths, type Snapshot } from "./snapshot";
 import { readKey } from "./usePanelList";
 import { openAtStart, useSavedPanels } from "./useSavedPanels";
 import { applyPanelQuery, hasPanelQuery, hasSharedPanel, isModified, openPanel, panelHistoryReducer, panelRules, panelSearch, readPanelQuery, readSaved, readView, shownInstead, type PanelRules } from "./views";
+import { PrintReportAppendix, PrintReportHeader } from "./PrintReportHeader";
+import { PRINT_COPY, printAppendix, printPermalink, printReportMeta } from "./print-report";
+import "./print.css";
 
 type Range = { from: string; to: string };
 type Loaded = Snapshot & { rules: PanelRules };
@@ -540,11 +543,26 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
   const tool = `inline-flex h-8 items-center gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--panel)] px-2.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--panel-strong)] disabled:opacity-40 ${FOCUS_RING}`;
   const instead = kept ? shownInstead(kept, view) : null;
   const resetLabel = saved.panel ? saved.t.revert : view ? s.viewResetNamed(t.presets[view]) : t.reset;
+  const printCopy = PRINT_COPY[locale];
+  const published = view != null && loaded.rules.viewOf(present.widgets) === view;
+  const printMeta = printReportMeta({
+    locale,
+    viewTitle: saved.panel?.title ?? (view ? t.presets[view] : t.title),
+    from: present.range.from,
+    to: present.range.to,
+    vintage: loaded.index.vintage,
+    generatedAt: new Date().toISOString(),
+    permalink: printPermalink(locale, panelSearch("", { view, panel: panelId, state: present, published }, locale)),
+  });
+  const appendix = printAppendix(locale, present.widgets, loaded.index);
 
   return (
-    <div className="w-full pb-16">
+    <div className="economy-print-root w-full pb-16">
+      <div className={shell}>
+        <PrintReportHeader locale={locale} meta={printMeta} />
+      </div>
       {/* One line: the title and what the data is as of, and the panel's own tools on the right. */}
-      <div className={`${shell} flex flex-wrap items-center justify-between gap-x-6 gap-y-2 py-3 md:flex-nowrap`}>
+      <div className={`${shell} no-print flex flex-wrap items-center justify-between gap-x-6 gap-y-2 py-3 md:flex-nowrap`}>
         <div className="flex w-full min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5 md:w-auto md:flex-1">
           <h1 className="font-serif text-xl leading-tight text-[var(--ink)] [overflow-wrap:anywhere] sm:text-2xl">{saved.panel?.title ?? t.title}</h1>
           <p className="text-[11px] tabular-nums text-[var(--muted)]">
@@ -571,6 +589,10 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
           </button>
           <button type="button" className={tool} onClick={() => send({ type: "redo" })} disabled={history?.future.length === 0} aria-label={t.redo} title={t.redo}>
             <Redo2 className="h-3.5 w-3.5" />
+          </button>
+          <button type="button" className={tool} onClick={() => window.print()} title={printCopy.button} aria-label={printCopy.button}>
+            <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="hidden sm:inline">{printCopy.button}</span>
           </button>
           <button type="button" className={tool} onClick={() => void share()} title={t.share}>
             {copied === "ok" ? <Check className="h-3.5 w-3.5" /> : <Link2 className="h-3.5 w-3.5" />}
@@ -635,6 +657,7 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
         </div>
       </div>
 
+      <div className="no-print">
       <TimelineBar top={headerHeight} locale={locale} extent={loaded.extent} range={liveRange} compare={liveCompare} onCompare={onCompare} onResting={setBarHeight}>
         <Timeline
           index={loaded.index}
@@ -648,15 +671,20 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
           onCompare={onCompare}
         />
       </TimelineBar>
+      </div>
 
       <div className={`${shell} flex items-start gap-4 pt-3`}>
         <div className="@container min-w-0 flex-1">
-          <ViewsBar locale={locale} t={t} view={view} modified={modified} onView={openView} onReset={resetView} />
+          <div className="no-print">
+            <ViewsBar locale={locale} t={t} view={view} modified={modified} onView={openView} onReset={resetView} />
+          </div>
 
-          <Calculator index={loaded.index} locale={locale} today={loaded.today} />
+          <div className="no-print">
+            <Calculator index={loaded.index} locale={locale} today={loaded.today} />
+          </div>
 
           {kept ? (
-            <div role="status" className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-[var(--border-strong)] bg-[var(--panel)] px-3 py-2 text-xs text-[var(--ink)]">
+            <div role="status" className="no-print mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-[var(--border-strong)] bg-[var(--panel)] px-3 py-2 text-xs text-[var(--ink)]">
               <p className="min-w-0 flex-1 basis-64 leading-relaxed">{instead === "panel" ? t.sharedNotice : instead ? s.viewOver(t.presets[instead]) : s.otherOver}</p>
               <button type="button" className={tool} onClick={backToOwnPanel}>
                 {t.sharedBack}
@@ -666,7 +694,11 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
               </button>
             </div>
           ) : null}
-          {SAVING ? <SavedStrips saved={saved} onClose={letGo} onBack={(id) => (history?.panels[id] ? send({ type: "panel", id, rules: loaded.rules }) : void openSaved(id))} /> : null}
+          {SAVING ? (
+            <div className="no-print">
+              <SavedStrips saved={saved} onClose={letGo} onBack={(id) => (history?.panels[id] ? send({ type: "panel", id, rules: loaded.rules }) : void openSaved(id))} />
+            </div>
+          ) : null}
 
           {present.widgets.length === 0 ? (
             <div className="grid min-h-56 place-items-center rounded-md border border-dashed border-[var(--border-strong)] px-6 py-12 text-center text-sm text-[var(--muted-strong)]">
@@ -675,7 +707,7 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
           ) : (
             <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
               <SortableContext items={present.widgets.map((item) => item.id)} strategy={rectSortingStrategy}>
-                <div className={CARD_GRID}>
+                <div className={`${CARD_GRID} print-card`}>
                   {present.widgets.map((widget) => (
                     <WidgetCard key={widget.id} widget={widget} context={context} onEdit={(item) => setBuilder({ widget: item })} />
                   ))}
@@ -683,19 +715,20 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
               </SortableContext>
             </DndContext>
           )}
+          <PrintReportAppendix locale={locale} appendix={appendix} />
         </div>
 
         {/* Behind the drawer. A press closes it; the keyboard has Escape and the chat's own button. */}
         <div
           aria-hidden="true"
           onClick={closeDrawer}
-          className={`fixed inset-0 z-40 bg-[rgba(28,25,23,0.35)] transition-opacity duration-300 motion-reduce:transition-none lg:hidden ${drawer ? "opacity-100" : "pointer-events-none opacity-0"}`}
+          className={`no-print fixed inset-0 z-40 bg-[rgba(28,25,23,0.35)] transition-opacity duration-300 motion-reduce:transition-none lg:hidden ${drawer ? "opacity-100" : "pointer-events-none opacity-0"}`}
         />
         {/* The column is at least as tall as the chat ever gets, so the page keeps its length while the chat fits itself to the window. */}
         <div
           ref={setColumnEl}
           style={{ "--chat-top": `${chatTop}px` } as CSSProperties}
-          className={`contents ${dockOpen ? "lg:block" : "lg:hidden"} lg:min-h-[calc(100dvh-var(--chat-top)-4rem)] lg:w-80 lg:shrink-0 lg:self-stretch xl:w-[23rem]`}
+          className={`no-print contents ${dockOpen ? "lg:block" : "lg:hidden"} lg:min-h-[calc(100dvh-var(--chat-top)-4rem)] lg:w-80 lg:shrink-0 lg:self-stretch xl:w-[23rem]`}
         >
           <aside
             ref={chat}
@@ -732,17 +765,31 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
           type="button"
           onClick={() => setDrawerOpen(true)}
           // Below an open card menu (z-30) and an expanded card (z-40), which it would otherwise cover on a phone.
-          className="fixed bottom-20 right-4 z-20 inline-flex h-11 items-center gap-2 rounded-full bg-[var(--ink)] px-4 text-sm font-medium text-white shadow-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)] lg:hidden"
+          className="no-print fixed bottom-20 right-4 z-20 inline-flex h-11 items-center gap-2 rounded-full bg-[var(--ink)] px-4 text-sm font-medium text-white shadow-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)] lg:hidden"
         >
           <MessageSquareText className="h-4 w-4" />
           {t.chatTitle}
         </button>
       ) : null}
 
-      {builder ? <Builder context={context} initial={builder.widget} onClose={() => setBuilder(null)} /> : null}
-      {sourcesOpen ? <SourceFreshnessDrawer context={context} today={calendarToday()} onClose={() => setSourcesOpen(false)} /> : null}
-      {SAVING ? <SavedDialogs saved={saved} locale={locale} today={loaded.today} name={view ? t.presets[view] : null} context={context} /> : null}
-      <SavedNotice saved={saved} />
+      {builder ? (
+        <div className="no-print">
+          <Builder context={context} initial={builder.widget} onClose={() => setBuilder(null)} />
+        </div>
+      ) : null}
+      {sourcesOpen ? (
+        <div className="no-print">
+          <SourceFreshnessDrawer context={context} today={calendarToday()} onClose={() => setSourcesOpen(false)} />
+        </div>
+      ) : null}
+      {SAVING ? (
+        <div className="no-print">
+          <SavedDialogs saved={saved} locale={locale} today={loaded.today} name={view ? t.presets[view] : null} context={context} />
+        </div>
+      ) : null}
+      <div className="no-print">
+        <SavedNotice saved={saved} />
+      </div>
     </div>
   );
 }

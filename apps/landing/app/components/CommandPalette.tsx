@@ -254,7 +254,7 @@ export default function CommandPalette() {
 
   return createPortal(
     open ? (
-      <div className="fixed inset-0 z-[80] flex items-start justify-center bg-[var(--ink)]/40 px-4 pt-[12vh]" onMouseDown={close}>
+      <div className="no-print fixed inset-0 z-[80] flex items-start justify-center bg-[var(--ink)]/40 px-4 pt-[12vh]" onMouseDown={close}>
         <div
           role="dialog"
           aria-modal="true"
