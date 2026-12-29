@@ -58,7 +58,7 @@ export default function AccountPanels({
   return (
     <section>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-        <h3 className="font-serif text-lg font-medium text-[var(--ink)]">{t.myPanels}</h3>
+        <h2 className="font-serif text-lg font-medium text-[var(--ink)]">{t.myPanels}</h2>
         <a className="ghost-button" href={economy}>
           {t.goToPanel}
           <ArrowRight className="h-4 w-4" />

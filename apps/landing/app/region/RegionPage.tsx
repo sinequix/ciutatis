@@ -394,7 +394,7 @@ export default function RegionPage({
         <div className="relative">
           <Search className="absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-[var(--muted)]" />
           <input
-            className="w-full rounded-xl border border-[var(--border-strong)] bg-white py-4 pl-12 pr-4 text-base outline-none transition focus:border-[var(--accent)]"
+            className="w-full rounded-xl border border-[var(--border-strong)] bg-white py-4 pl-12 pr-4 text-base transition focus:border-[var(--accent)]"
             placeholder={t.searchPlaceholder}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -488,7 +488,7 @@ function Breadcrumb({
   crumbs.push({ label: current });
 
   return (
-    <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-2 text-sm">
+    <nav aria-label={locale === "es" ? "Migas de pan" : "Breadcrumb"} className="flex flex-wrap items-center gap-2 text-sm">
       <a href={routePath(locale, "home")} className="flex items-center gap-1 text-[var(--muted-strong)] transition-colors hover:text-[var(--ink)]">
         <ArrowLeft className="h-3.5 w-3.5" />
         {copy[locale].home}

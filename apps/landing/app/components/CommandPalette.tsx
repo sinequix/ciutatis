@@ -279,7 +279,7 @@ export default function CommandPalette() {
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={onInputKeyDown}
               placeholder={t.placeholder}
-              className="h-12 w-full bg-transparent text-sm text-[var(--ink)] outline-none placeholder:text-[var(--muted)]"
+              className="h-12 w-full bg-transparent text-sm text-[var(--ink)] placeholder:text-[var(--muted)]"
             />
           </div>
           <ul id={listId} role="listbox" aria-label={t.dialog} className="max-h-80 overflow-y-auto py-2">

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { ArrowRight, Landmark } from "lucide-react";
 import { CommandPaletteTrigger } from "../components/CommandPalette";
+import { MAIN_CONTENT_ID, navLandmarkLabels } from "../../lib/a11y";
 import { routePath, type Locale } from "../../lib/routes";
 import { SHARED_COPY, type SharedCopy } from "./shared-copy";
 import { ECONOMY_SHELL, FOCUS_RING } from "./shell";
@@ -17,9 +18,9 @@ export function SharedFrame({ locale, other, children }: { locale: Locale; /** T
             <Landmark aria-hidden="true" className="h-5 w-5 text-[var(--accent)]" />
             Ciutatis
           </a>
-          <nav aria-label="Ciutatis" className="flex items-center gap-4 text-sm text-[var(--muted-strong)]">
+          <nav aria-label={navLandmarkLabels(locale).primary} className="flex items-center gap-4 text-sm text-[var(--muted-strong)]">
             <CommandPaletteTrigger locale={locale} />
-            <a href={routePath(locale, "economy")} className={`rounded hover:text-[var(--ink)] ${FOCUS_RING}`}>
+            <a href={routePath(locale, "economy")} aria-current="page" className={`rounded hover:text-[var(--ink)] ${FOCUS_RING}`}>
               {t.panelLink}
             </a>
             <a href={other} hrefLang={locale === "es" ? "en" : "es"} lang={locale === "es" ? "en" : "es"} className={`rounded hover:text-[var(--ink)] ${FOCUS_RING}`}>
@@ -28,7 +29,17 @@ export function SharedFrame({ locale, other, children }: { locale: Locale; /** T
           </nav>
         </div>
       </header>
-      <main className={`${ECONOMY_SHELL} flex-1 pb-16 pt-6 sm:pt-8`}>{children}</main>
+      <main id={MAIN_CONTENT_ID} tabIndex={-1} className={`${ECONOMY_SHELL} flex-1 pb-16 pt-6 sm:pt-8`}>{children}</main>
+      <footer className="border-t border-[var(--border)]">
+        <nav aria-label={navLandmarkLabels(locale).footer} className={`${ECONOMY_SHELL} flex flex-wrap items-center justify-between gap-3 py-4 text-sm text-[var(--muted-strong)]`}>
+          <a href={routePath(locale, "home")} className={`rounded hover:text-[var(--ink)] ${FOCUS_RING}`}>
+            Ciutatis
+          </a>
+          <a href={routePath(locale, "economy")} className={`rounded hover:text-[var(--ink)] ${FOCUS_RING}`}>
+            {t.panelLink}
+          </a>
+        </nav>
+      </footer>
     </div>
   );
 }

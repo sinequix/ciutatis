@@ -231,7 +231,7 @@ export function InstitutionPortalView({
 
 function PortalBreadcrumb({ locale, current }: { locale: Locale; current?: string }) {
   return (
-    <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-2 text-sm">
+    <nav aria-label={locale === "es" ? "Migas de pan" : "Breadcrumb"} className="flex flex-wrap items-center gap-2 text-sm">
       <a href={routePath(locale, "portal")} className="flex items-center gap-1 text-[var(--muted-strong)] transition-colors hover:text-[var(--ink)]">
         <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
         {copy[locale].portal}

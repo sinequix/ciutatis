@@ -122,10 +122,10 @@ export function CardFrame({
       <header className="flex flex-wrap-reverse items-end gap-x-1 px-2 pt-2">
         <div className="flex min-w-0 flex-1 basis-40 items-start gap-1">
           {expanded ? null : handle}
-          <h3 className={`min-w-0 flex-1 font-serif leading-snug text-[var(--ink)] ${expanded ? "pl-1 text-xl" : `py-0.5 text-[15px] ${handle ? "" : "pl-1"}`}`} title={title}>
+          <h2 className={`min-w-0 flex-1 font-serif leading-snug text-[var(--ink)] ${expanded ? "pl-1 text-xl" : `py-0.5 text-[15px] ${handle ? "" : "pl-1"}`}`} title={title}>
             <span className="line-clamp-2">{title}</span>
             {drawnRefs(widget).some((item) => refUnofficial(context.index, item)) ? <UnofficialBadge context={context} /> : null}
-          </h3>
+          </h2>
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-0.5">
           <InfoButton widget={widget} title={title} context={context} className={CARD_BUTTON} />

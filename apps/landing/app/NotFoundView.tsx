@@ -1,3 +1,4 @@
+import { MAIN_CONTENT_ID } from "../lib/a11y";
 import { routePath } from "../lib/routes";
 
 const links = [
@@ -11,7 +12,7 @@ const links = [
 
 export function NotFoundView() {
   return (
-    <main className="mx-auto flex min-h-[70vh] max-w-xl flex-col justify-center gap-8 px-6 py-16">
+    <main id={MAIN_CONTENT_ID} tabIndex={-1} className="mx-auto flex min-h-[70vh] max-w-xl flex-col justify-center gap-8 px-6 py-16">
       <div className="flex flex-col gap-3">
         <p className="text-sm font-medium tracking-wide text-[var(--muted)]">404</p>
         <h1 className="font-serif text-3xl text-[var(--ink)]">Página no encontrada</h1>

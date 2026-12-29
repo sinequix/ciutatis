@@ -6,13 +6,14 @@
   --panel: #ffffff;
   --panel-strong: #f9f8f5;
   --border: rgba(28, 25, 23, 0.08);
-  --border-strong: rgba(28, 25, 23, 0.16);
+  --border-strong: #8a847c;
   --ink: #1c1917;
   --muted: #78716c;
   --muted-strong: #57534e;
-  --accent: #b39b56;
+  --accent: #6f5c30;
   --accent-soft: #e2dabc;
   --success: #285e4b;
+  --focus: #1c1917;
 }
 
 @layer base {
@@ -28,6 +29,55 @@
     -moz-osx-font-smoothing: grayscale;
   }
   a { color: inherit; text-decoration: none; }
+
+  .skip-link {
+    position: absolute;
+    left: 0.75rem;
+    top: 0.75rem;
+    z-index: 100;
+    padding: 0.625rem 1rem;
+    border-radius: 0.25rem;
+    background: var(--ink);
+    color: #ffffff;
+    font-size: 0.875rem;
+    font-weight: 600;
+    text-decoration: none;
+    transform: translateY(-200%);
+  }
+
+  .skip-link:focus,
+  .skip-link:focus-visible {
+    transform: none;
+    outline: 2px solid #ffffff;
+    outline-offset: 2px;
+  }
+
+  #main-content:focus:not(:focus-visible) {
+    outline: none;
+  }
+}
+
+/* Unlayered so a utility cannot hide keyboard focus on buttons, links, or fields. */
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+#main-content:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 @layer components {

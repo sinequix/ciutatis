@@ -121,7 +121,7 @@ export function MyShares({
 
   return (
     <section ref={root} aria-labelledby={heading} className="space-y-3 text-sm text-[var(--ink)]">
-      <h3 id={heading} data-focus="shares" tabIndex={-1} className="font-serif text-lg font-medium focus:outline-none">
+      <h3 id={heading} data-focus="shares" tabIndex={-1} className="font-serif text-lg font-medium">
         {t.mine}
       </h3>
       {failure ? (

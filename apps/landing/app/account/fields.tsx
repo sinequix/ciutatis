@@ -17,7 +17,7 @@ export function Field({
     <label className="block">
       <span className="mb-1 block text-xs font-semibold uppercase tracking-[0.12em] text-[var(--muted)]">{label}</span>
       <input
-        className="w-full rounded-lg border border-[var(--border-strong)] bg-white/60 px-3 py-2 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+        className="w-full rounded-lg border border-[var(--border-strong)] bg-white/60 px-3 py-2 text-sm text-[var(--ink)] focus:border-[var(--accent)]"
         type={type}
         value={value}
         onChange={(event) => onChange(event.target.value)}
