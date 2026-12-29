@@ -23,6 +23,7 @@ import {
   indicatorValue,
   legendCaption,
   medianOf,
+  ownResourcesOf,
   quantile,
   quantileBreaks,
   rankChoroplethRows,
@@ -171,6 +172,23 @@ test("choropleth rows use census 2022, leave missing figures blank, and rank val
   assert.equal(tordillo?.rank, null);
   assert.equal(tandil?.of, 3);
   assert.equal(tandil?.pathPrefix, "/ar/municipio/060791-tandil");
+});
+
+test("tributos stand in for own resources only when both comparison years match", () => {
+  const entry = { geoId: "ar:1", name: "A", partidoCode: "1", totals: { transferencias: 100, tributos: 25 } };
+  assert.equal(ownResourcesOf(entry, 2025, 2024), null);
+  assert.equal(ownResourcesOf(entry, 2025, 2025), 25);
+  assert.equal(ownResourcesOf({ ...entry, ownResources: 40 }, 2025, 2024), 40);
+  const mismatched = choroplethRowsFromIndex(
+    { comparisonYears: { transferencias: 2025, tributos: 2024 }, municipios: [entry] },
+    { "ar:1": 10 },
+  );
+  assert.equal(mismatched[0]?.autonomy, null);
+  const matched = choroplethRowsFromIndex(
+    { comparisonYears: { transferencias: 2025, tributos: 2025 }, municipios: [entry] },
+    { "ar:1": 10 },
+  );
+  assert.equal(matched[0]?.autonomy, 0.25);
 });
 
 test("tied indicator values share a rank", () => {

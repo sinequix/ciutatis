@@ -60,6 +60,7 @@ const CHOROPLETH_COPY = {
     max: "Máx.",
     loading: "Cargando indicadores de los municipios…",
     unavailable: "No se pudieron cargar los indicadores fiscales.",
+    censusNote: "Los valores per cápita usan la población del Censo 2022.",
   },
   en: {
     indicator: "Indicator",
@@ -69,6 +70,7 @@ const CHOROPLETH_COPY = {
     max: "Max.",
     loading: "Loading municipio indicators…",
     unavailable: "Fiscal indicators could not be loaded.",
+    censusNote: "Per-capita values use the 2022 census population.",
   },
 } as const;
 
@@ -111,6 +113,7 @@ export default function CivicMap({
   const markersLayerRef = useRef<LayerGroup | null>(null);
   const boundaryLayerRef = useRef<LeafletGeoJSON | null>(null);
   const choroplethLayerRef = useRef<LeafletGeoJSON | null>(null);
+  const choroplethFittedRef = useRef(false);
   const leafletRef = useRef<typeof import("leaflet") | null>(null);
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
@@ -175,6 +178,7 @@ export default function CivicMap({
       markersLayerRef.current = null;
       boundaryLayerRef.current = null;
       choroplethLayerRef.current = null;
+      choroplethFittedRef.current = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -192,7 +196,7 @@ export default function CivicMap({
       fetchJson<unknown>(PBA_PARTIDOS_GEOJSON_PATH),
     ]).then(([nextIndex, nextCensus, nextPartidos]) => {
       if (cancelled) return;
-      if (!nextIndex?.municipios || !nextPartidos) {
+      if (!nextIndex?.municipios || !nextCensus || !nextPartidos) {
         setChoroplethState("error");
         return;
       }
@@ -255,11 +259,16 @@ export default function CivicMap({
     }
   }
 
+  function openMunicipio(row: ChoroplethRow) {
+    onSelectRef.current?.(row.geoId);
+    window.location.assign(geoPath(locale, row.pathPrefix));
+  }
+
   function bindKeyboard(path: Path, row: ChoroplethRow) {
     const element = path.getElement();
     if (!(element instanceof Element)) return;
     element.setAttribute("tabindex", "0");
-    element.setAttribute("role", "button");
+    element.setAttribute("role", "link");
     element.setAttribute("aria-label", choroplethAriaLabel(row, indicator, locale));
     const open = () => path.openTooltip();
     const close = () => path.closeTooltip();
@@ -269,7 +278,7 @@ export default function CivicMap({
       if (!(event instanceof KeyboardEvent)) return;
       if (event.key === "Enter" || event.key === " ") {
         event.preventDefault();
-        path.openTooltip();
+        openMunicipio(row);
       }
     });
   }
@@ -282,7 +291,10 @@ export default function CivicMap({
       choroplethLayerRef.current.remove();
       choroplethLayerRef.current = null;
     }
-    if (!choropleth || !partidos) return;
+    if (!choropleth || !partidos) {
+      choroplethFittedRef.current = false;
+      return;
+    }
     try {
       const layer = L.geoJSON(partidos as Parameters<typeof L.geoJSON>[0], {
         style: (feature) => {
@@ -314,13 +326,16 @@ export default function CivicMap({
           featureLayer.on("mouseout", () => {
             (featureLayer as Path).setStyle({ weight: 1, color: "#57534e" });
           });
-          featureLayer.on("click", () => onSelectRef.current?.(row.geoId));
+          featureLayer.on("click", () => openMunicipio(row));
           featureLayer.on("add", () => bindKeyboard(featureLayer as Path, row));
         },
       }).addTo(map);
       choroplethLayerRef.current = layer;
-      const bounds = layer.getBounds();
-      if (bounds.isValid()) map.fitBounds(bounds, { padding: [24, 24] });
+      if (!choroplethFittedRef.current) {
+        const bounds = layer.getBounds();
+        if (bounds.isValid()) map.fitBounds(bounds, { padding: [24, 24] });
+        choroplethFittedRef.current = true;
+      }
     } catch {
       // Malformed GeoJSON — leave the map without the choropleth overlay.
     }
@@ -443,6 +458,9 @@ function ChoroplethLegend({
         <span className="inline-block h-3 w-3 rounded-sm border border-[var(--border)]" style={{ background: scale.missingColor }} />
         {missingValueLabel(locale)}
       </p>
+      {indicator === "transfersPerCapita" || indicator === "ownResourcesPerCapita" ? (
+        <p className="mt-1 text-xs text-[var(--muted)]">{copy.censusNote}</p>
+      ) : null}
     </div>
   );
 }

@@ -210,15 +210,29 @@ export function censusPopulationOf(census: Census2022File | Record<string, numbe
   return usablePopulation((table as Record<string, number>)[geoId]);
 }
 
+/** Own resources for autonomy. Tributos stand in only when both series share the comparison year. */
+export function ownResourcesOf(
+  entry: MunicipioIndexLike["municipios"][number],
+  transferYear: number | null | undefined,
+  taxYear: number | null | undefined,
+): number | null {
+  const own = usableNumber(entry.ownResources);
+  if (own != null) return own;
+  if (transferYear != null && taxYear === transferYear) return usableNumber(entry.totals?.tributos);
+  return null;
+}
+
 export function choroplethRowsFromIndex(
   index: MunicipioIndexLike,
   census: Census2022File | Record<string, number> | null | undefined,
   paths: Record<string, string> = {},
 ): ChoroplethRow[] {
+  const transferYear = index.comparisonYears?.transferencias;
+  const taxYear = index.comparisonYears?.tributos;
   return index.municipios.map((entry) => {
     const population = censusPopulationOf(census, entry.geoId);
     const transfers = usableNumber(entry.totals?.transferencias);
-    const own = usableNumber(entry.ownResources) ?? usableNumber(entry.totals?.tributos);
+    const own = ownResourcesOf(entry, transferYear, taxYear);
     return {
       geoId: entry.geoId,
       name: entry.name,
