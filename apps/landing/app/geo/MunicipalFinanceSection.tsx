@@ -11,8 +11,14 @@ import { useEffect, useMemo, useState } from "react";
 import { Download, ExternalLink, Landmark, ScrollText, Users } from "lucide-react";
 
 import type { Locale } from "../../lib/routes";
+import {
+  buildMunicipalFiscalExport,
+  fiscalExportFilename,
+  municipalFiscalCsv,
+  municipalFiscalJson,
+  type MunicipalFiscalExport,
+} from "../../lib/municipal-fiscal-export";
 import MunicipioComparison from "./MunicipioComparison";
-import { annualCsv } from "./municipioCompare";
 import {
   fiscalAutonomyOfYear,
   ownResourcesOfYear,
@@ -62,6 +68,8 @@ export interface MunicipioFinance {
   schema: string;
   geoId: string;
   name: string;
+  province?: string;
+  partidoCode?: string;
   currency: string;
   amounts: "nominal";
   series: Partial<Record<SeriesKey, Series>>;
@@ -120,8 +128,10 @@ const copy = {
     license: "License",
     coverage: "Data from",
     retrieved: "Retrieved",
-    download: "Download data (JSON)",
-    downloadCsv: "Download yearly totals (CSV)",
+    downloadCsv: "Download CSV",
+    downloadJson: "Download JSON",
+    dictionarySummary: "Data dictionary and license",
+    dictionaryIntro: "The CSV and JSON files include these fields, the official source, and the open license.",
     dataset: "Open the dataset",
     to: "to",
     ipcSource: "IPC",
@@ -171,8 +181,10 @@ const copy = {
     license: "Licencia",
     coverage: "Datos de",
     retrieved: "Consultado",
-    download: "Descargar datos (JSON)",
-    downloadCsv: "Descargar totales anuales (CSV)",
+    downloadCsv: "Descargar CSV",
+    downloadJson: "Descargar JSON",
+    dictionarySummary: "Diccionario de datos y licencia",
+    dictionaryIntro: "Los archivos CSV y JSON incluyen estos campos, la fuente oficial y la licencia abierta.",
     dataset: "Abrir el conjunto de datos",
     to: "a",
     ipcSource: "IPC",
@@ -262,6 +274,7 @@ export default function MunicipalFinanceSection({ locale, geoId }: { locale: Loc
   if (keys.length === 0 && !data.population?.census.length) return null;
   const people = populationForYear(data.population);
   const activeMode: AmountMode = mode === "real" && !ipc ? "nominal" : mode;
+  const fiscalExport = keys.length > 0 ? buildMunicipalFiscalExport(data, { locale, ipc }) : null;
 
   return (
     <section className="rounded-2xl border border-[var(--border)] bg-white/80 p-6 shadow-sm sm:p-8" aria-labelledby="municipal-data-title">
@@ -355,32 +368,78 @@ export default function MunicipalFinanceSection({ locale, geoId }: { locale: Loc
         </div>
       ) : null}
 
-      <div className="mt-8 flex flex-wrap gap-3">
-        <a href={financeDataPath(geoId)} download className="ghost-button inline-flex">
-          <Download className="h-4 w-4" />
-          {t.download}
-        </a>
-        {keys.length > 0 ? (
-          <button type="button" className="ghost-button inline-flex" onClick={() => downloadCsv(data)}>
-            <Download className="h-4 w-4" />
-            {t.downloadCsv}
-          </button>
-        ) : null}
-      </div>
+      {fiscalExport ? (
+        <div className="mt-8 space-y-4">
+          <div className="flex flex-wrap gap-3">
+            <button type="button" className="ghost-button inline-flex" onClick={() => downloadCsv(data, locale, ipc)}>
+              <Download className="h-4 w-4" />
+              {t.downloadCsv}
+            </button>
+            <button type="button" className="ghost-button inline-flex" onClick={() => downloadJson(data, locale, ipc)}>
+              <Download className="h-4 w-4" />
+              {t.downloadJson}
+            </button>
+          </div>
+          <FiscalExportNotes locale={locale} payload={fiscalExport} />
+        </div>
+      ) : null}
     </section>
   );
 }
 
-function downloadCsv(data: MunicipioFinance) {
-  const blob = new Blob(["\ufeff", annualCsv(data.geoId, data.name, data.series)], { type: "text/csv;charset=utf-8" });
+function downloadBlob(filename: string, blob: Blob) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `${data.geoId.replace(":", "-")}-anual.csv`;
+  link.download = filename;
   document.body.appendChild(link);
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+function downloadCsv(data: MunicipioFinance, locale: Locale, ipc: IpcIndex | null) {
+  const csv = municipalFiscalCsv(data, { locale, ipc });
+  if (!csv) return;
+  downloadBlob(fiscalExportFilename(data, "csv"), new Blob(["\ufeff", csv], { type: "text/csv;charset=utf-8" }));
+}
+
+function downloadJson(data: MunicipioFinance, locale: Locale, ipc: IpcIndex | null) {
+  const json = municipalFiscalJson(data, { locale, ipc });
+  if (!json) return;
+  downloadBlob(fiscalExportFilename(data, "json"), new Blob([json], { type: "application/json;charset=utf-8" }));
+}
+
+function FiscalExportNotes({ locale, payload }: { locale: Locale; payload: MunicipalFiscalExport }) {
+  const t = copy[locale];
+  return (
+    <details className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-4">
+      <summary className="cursor-pointer text-sm font-medium text-[var(--ink)]">{t.dictionarySummary}</summary>
+      <p className="mt-3 max-w-3xl text-sm leading-relaxed text-[var(--muted-strong)]">{t.dictionaryIntro}</p>
+      <p className="mt-2 text-xs leading-relaxed text-[var(--muted)]">
+        {t.source}: {payload.meta.source.publisher}. {t.license}: {payload.meta.license.id}. {payload.meta.license.attribution}{" "}
+        <a href={payload.meta.source.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 underline hover:text-[var(--ink)]">
+          {t.dataset}
+          <ExternalLink className="h-3 w-3" />
+        </a>
+      </p>
+      <ul className="mt-3 space-y-2 text-sm leading-relaxed text-[var(--muted-strong)]">
+        {payload.meta.methodologyNotes.map((note) => (
+          <li key={note}>{note}</li>
+        ))}
+      </ul>
+      <dl className="mt-4 grid gap-3 sm:grid-cols-2">
+        {payload.dataDictionary.map((field) => (
+          <div key={field.key}>
+            <dt className="text-sm font-medium text-[var(--ink)]">
+              {field.label} <span className="font-normal text-[var(--muted)]">({field.unit})</span>
+            </dt>
+            <dd className="mt-1 text-xs leading-relaxed text-[var(--muted-strong)]">{field.description}</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  );
 }
 
 function PopulationBlock({ locale, population }: { locale: Locale; population: Population }) {
