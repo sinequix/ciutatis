@@ -570,6 +570,15 @@ pnpm test:release-smoke
 
 These browser suites are intended for targeted local verification and CI, not the default agent/human test command.
 
+Post-deploy HTTP smoke for `ciutatis.com` and `status.ciutatis.com`:
+
+```sh
+pnpm smoke:prod
+pnpm test:smoke-prod
+```
+
+`pnpm smoke:prod` checks the critical public routes, security headers on `/`, and 5xx absence. A missing route that still returns 200 prints a warning until `ciutatis-web` is redeployed. Pass `--strict-404` to fail that case.
+
 The default E2E configuration builds the UI into `server/ui-dist` before starting
 its throwaway instance and serves that build with
 `PAPERCLIP_UI_DEV_MIDDLEWARE=false`. This exercises the
