@@ -15,8 +15,11 @@ export type PublicRoute =
   | "account"
   | "region";
 
-/** `regionPath` is the map page of a "region" route; `portalSlug` is the institution whose portal a "portal" route shows. */
-export type RouteState = { locale: Locale; route: PublicRoute; regionPath?: string; portalSlug?: string };
+/**
+ * `regionPath` is the map page of a "region" route; `portalSlug` is the institution whose portal a "portal" route shows;
+ * `portalPublicId` is the public request whose tracking page that portal shows.
+ */
+export type RouteState = { locale: Locale; route: PublicRoute; regionPath?: string; portalSlug?: string; portalPublicId?: string };
 
 /** The language of an address that names none: the root, the map pages and whatever the site does not know. */
 export const DEFAULT_LOCALE: Locale = "es";
@@ -235,6 +238,30 @@ export function portalPath(locale: Locale, slug: string): string {
   return `${ROUTES.portal[locale]}/${slug}`;
 }
 
+/** The public id of a request: letters, digits and hyphens, in one segment. The API stores it in lowercase. */
+export function isPublicRequestId(value: string): boolean {
+  return /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(value) && value.length <= 80;
+}
+
+/** The permanent tracking page of one public request. */
+export function portalRequestPath(locale: Locale, slug: string, publicId: string): string {
+  return `${portalPath(locale, slug)}/r/${publicId.toLowerCase()}`;
+}
+
+/** The Atom feed of one institution. */
+export function institutionFeedPath(slug: string): string {
+  return `/api/public/institutions/${encodeURIComponent(slug)}/feed.xml`;
+}
+
+/** `/<slug>/r/<publicId>` when that is what follows `/portal/`. */
+export function parsePortalRequestPath(rest: string): { slug: string; publicId: string } | null {
+  const match = /^([^/]+)\/r\/([^/]+)$/.exec(rest);
+  if (!match) return null;
+  const slug = match[1]!;
+  const publicId = match[2]!;
+  return isPortalSlug(slug) && isPublicRequestId(publicId) ? { slug, publicId: publicId.toLowerCase() } : null;
+}
+
 // Build an exact path -> {locale, route} lookup from the table.
 const EXACT_LOOKUP: Record<string, { locale: Locale; route: Exclude<PublicRoute, "region"> }> = (() => {
   const map: Record<string, { locale: Locale; route: Exclude<PublicRoute, "region"> }> = {};
@@ -265,11 +292,13 @@ export function resolveRoute(pathname: string): RouteState {
   if (/^\/es\/economia\/p\/[^/]+$/.test(path)) return { locale: "es", route: "economy" };
 
   // Portal sub-paths keep the portal route. They are read before the map pages: "/es/portal/<slug>" has the
-  // shape of one. One segment is the portal of an institution; anything deeper (/portal/requests/:publicId)
-  // is the portal page itself.
+  // shape of one. One segment is the portal of an institution. `/<slug>/r/<publicId>` is the tracking page
+  // of one request. Anything else deeper (/portal/requests/:publicId) is the portal page itself.
   for (const [prefix, locale] of PORTAL_PREFIXES) {
     if (!path.startsWith(prefix)) continue;
     const rest = path.slice(prefix.length);
+    const request = parsePortalRequestPath(rest);
+    if (request) return { locale, route: "portal", portalSlug: request.slug, portalPublicId: request.publicId };
     return isPortalSlug(rest) ? { locale, route: "portal", portalSlug: rest } : { locale, route: "portal" };
   }
 
@@ -307,9 +336,16 @@ export function langScript(): string {
 }
 
 // The alternate-locale path for a given route (used for hreflang + the language switch).
-export function alternatePath(locale: Locale, route: PublicRoute, regionPath?: string, portalSlug?: string): string {
+export function alternatePath(
+  locale: Locale,
+  route: PublicRoute,
+  regionPath?: string,
+  portalSlug?: string,
+  portalPublicId?: string,
+): string {
   const other: Locale = locale === "en" ? "es" : "en";
   if (route === "region") return regionPath ? geoPath(other, regionPath) : routePath(other, "home");
+  if (route === "portal" && portalSlug && portalPublicId) return portalRequestPath(other, portalSlug, portalPublicId);
   if (route === "portal" && portalSlug) return portalPath(other, portalSlug);
   return routePath(other, route);
 }

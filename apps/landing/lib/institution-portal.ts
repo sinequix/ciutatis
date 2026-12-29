@@ -5,12 +5,30 @@ import type {
   PublicIntakeMode,
   PublicRequestCategory,
   PublicRequestCreateInput,
+  PublicRequestDetail,
+  PublicRequestMetrics,
   PublicRequestStatus,
   PublicRequestSummary,
+  PublicRequestTimelineEvent,
+  PublicRequestUpdate,
 } from "@ciutatis/civic-shared";
 import type { Locale } from "./routes";
 
-export type { PublicInstitutionSummary, PublicIntakeMode, PublicRequestSummary };
+export type {
+  PublicInstitutionSummary,
+  PublicIntakeMode,
+  PublicRequestDetail,
+  PublicRequestMetrics,
+  PublicRequestSummary,
+  PublicRequestTimelineEvent,
+  PublicRequestUpdate,
+};
+
+/** "missing" is the API saying there is no such request; "failed" is not having been able to ask. */
+export type RequestLookup =
+  | { status: "found"; request: PublicRequestDetail }
+  | { status: "missing" }
+  | { status: "failed" };
 
 /** "missing" is the API saying there is no such institution; "failed" is not having been able to ask. */
 export type InstitutionLookup =
@@ -30,6 +48,29 @@ function isRequest(value: unknown): value is PublicRequestSummary {
   return typeof row.publicId === "string" && typeof row.publicTitle === "string" && typeof row.publicStatus === "string";
 }
 
+function isTimelineEvent(value: unknown): value is PublicRequestTimelineEvent {
+  if (!value || typeof value !== "object") return false;
+  const row = value as Record<string, unknown>;
+  return typeof row.id === "string" && typeof row.kind === "string" && typeof row.at === "string" && typeof row.body === "string";
+}
+
+function isMetrics(value: unknown): value is PublicRequestMetrics {
+  if (!value || typeof value !== "object") return false;
+  const row = value as Record<string, unknown>;
+  return typeof row.elapsedMs === "number";
+}
+
+function asRequestDetail(value: unknown): PublicRequestDetail | null {
+  if (!isRequest(value)) return null;
+  const row = value as unknown as Record<string, unknown>;
+  if (typeof row.publicDescription !== "string" || !Array.isArray(row.updates)) return null;
+  const timeline = Array.isArray(row.timeline) ? row.timeline.filter(isTimelineEvent) : [];
+  const metrics = isMetrics(row.metrics)
+    ? row.metrics
+    : { elapsedMs: 0, firstResponseMs: null, resolvedMs: null };
+  return { ...(value as PublicRequestDetail), timeline, metrics };
+}
+
 /** `base` is the origin to ask: none in the browser, the API's own on the server. */
 export async function fetchInstitution(slug: string, options?: { base?: string; signal?: AbortSignal }): Promise<InstitutionLookup> {
   try {
@@ -41,6 +82,28 @@ export async function fetchInstitution(slug: string, options?: { base?: string; 
     if (!response.ok) return { status: "failed" };
     const body: unknown = await response.json();
     return isInstitution(body) ? { status: "found", institution: body } : { status: "failed" };
+  } catch {
+    return { status: "failed" };
+  }
+}
+
+/** One public request, with its timeline. The slug of the page must be the institution of the request. */
+export async function fetchPublicRequest(
+  publicId: string,
+  options?: { slug?: string; base?: string; signal?: AbortSignal },
+): Promise<RequestLookup> {
+  try {
+    const response = await fetch(`${options?.base ?? ""}/api/public/requests/${encodeURIComponent(publicId)}`, {
+      headers: { accept: "application/json" },
+      credentials: "include",
+      signal: options?.signal,
+    });
+    if (response.status === 404) return { status: "missing" };
+    if (!response.ok) return { status: "failed" };
+    const body = asRequestDetail(await response.json());
+    if (!body) return { status: "failed" };
+    if (options?.slug && body.institutionSlug !== options.slug) return { status: "missing" };
+    return { status: "found", request: body };
   } catch {
     return { status: "failed" };
   }

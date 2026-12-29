@@ -453,7 +453,7 @@ function RequestsPanel({
                   {request.institutionName} · {requestStatusLabel(request.publicStatus)}
                   {isPendingHumanTriage(request.publicStatus) ? " · pendiente de triaje humano" : ""}
                 </p>
-                <a className="text-sm underline" href={`/es/portal/requests/${encodeURIComponent(request.publicId)}`}>
+                <a className="text-sm underline" href={`/es/portal/${encodeURIComponent(request.institutionSlug)}/r/${encodeURIComponent(request.publicId)}`}>
                   {request.publicId}
                 </a>
               </li>

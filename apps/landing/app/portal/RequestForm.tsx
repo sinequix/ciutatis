@@ -100,6 +100,7 @@ export default function RequestForm({
   return (
     <RequestFormView
       locale={locale}
+      slug={slug}
       institutionName={institutionName}
       intakeMode={intakeMode ?? null}
       draft={draft}

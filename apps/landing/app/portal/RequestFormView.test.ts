@@ -14,6 +14,7 @@ const { RequestFormView } = await import("./RequestFormView");
 function draw(over: Partial<RequestFormViewProps> = {}) {
   const props: RequestFormViewProps = {
     locale: "es",
+    slug: "tan-municipalidad-de-tandil",
     institutionName: "Municipalidad de Tandil",
     intakeMode: null,
     draft: EMPTY_REQUEST_DRAFT,
@@ -169,6 +170,8 @@ test("a request that was sent shows its reference and where it is, and the form 
   assert.ok(html.includes("Pedido enviado"));
   assert.ok(html.includes("TAN-12"));
   assert.ok(html.includes("Ya está en la lista de pedidos de esta institución."));
+  assert.ok(html.includes('href="/es/portal/tan-municipalidad-de-tandil/r/tan-12"'));
+  assert.ok(html.includes("Ver el seguimiento"));
   assert.ok(!html.includes("<form"));
   assert.ok(html.includes("Enviar otro pedido"));
   assert.ok(!html.includes("También lo vas a ver en tu cuenta."));

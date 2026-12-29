@@ -8,7 +8,7 @@ import {
   ogImageUrl,
   type OgCard,
 } from "./og-image";
-import { CONTENT_ROUTES, ROUTE_PATHS, geoPath, isIndexableRoute, portalPath, routePath, type Locale, type PublicRoute } from "./routes";
+import { CONTENT_ROUTES, ROUTE_PATHS, geoPath, isIndexableRoute, portalPath, portalRequestPath, routePath, type Locale, type PublicRoute } from "./routes";
 
 export const SITE_URL = "https://ciutatis.com";
 export const SITE_NAME = "Ciutatis";
@@ -252,6 +252,75 @@ export function institutionMetadata(
       ? `Portal público de ${institution.name} en Ciutatis: los pedidos públicos que recibió y en qué estado está cada uno.`
       : `Public portal of ${institution.name} on Ciutatis: the public requests it has received and the status of each one.`;
   const description = about ? `${lead} ${about.length > 160 ? `${about.slice(0, 159).trimEnd()}…` : about}` : lead;
+  return {
+    title,
+    description,
+    alternates,
+    openGraph: {
+      type: "website",
+      siteName: SITE_NAME,
+      url: `${SITE_URL}${canonical}`,
+      title,
+      description,
+      locale: OG_LOCALE[locale],
+      images: socialImages(ogCardForPath(canonical, title, description)),
+    },
+    twitter: {
+      card: "summary_large_image",
+      title,
+      description,
+      images: [ogImageUrl(ogCardForPath(canonical, title, description)), ogFallbackImageUrl()],
+    },
+  };
+}
+
+/** The tracking page of one public request. A missing request is kept out of the index. */
+export function requestMetadata(
+  locale: Locale,
+  slug: string,
+  publicId: string,
+  lookup:
+    | { status: "found"; request: { publicTitle: string; publicSummary: string; institutionName: string } }
+    | { status: "missing" }
+    | { status: "failed" },
+): Metadata {
+  const canonical = portalRequestPath(locale, slug, publicId);
+  const alternates = {
+    canonical,
+    languages: {
+      en: portalRequestPath("en", slug, publicId),
+      es: portalRequestPath("es", slug, publicId),
+      "x-default": portalRequestPath("es", slug, publicId),
+    },
+  };
+  if (lookup.status !== "found") {
+    const title = locale === "es" ? "Seguimiento de un pedido público" : "Tracking of a public request";
+    const description =
+      locale === "es" ? "Seguimiento de un pedido público en Ciutatis." : "Tracking of a public request on Ciutatis.";
+    const social = socialFields(ogCardForPath(canonical, title, description));
+    return {
+      ...(lookup.status === "missing" ? { robots: { index: false, follow: false } } : {}),
+      title,
+      description,
+      alternates,
+      openGraph: {
+        type: "website",
+        siteName: SITE_NAME,
+        url: `${SITE_URL}${canonical}`,
+        title,
+        description,
+        locale: OG_LOCALE[locale],
+        images: social.openGraph?.images,
+      },
+      twitter: { card: "summary_large_image", title, description, images: social.twitter?.images },
+    };
+  }
+  const request = lookup.request;
+  const title =
+    locale === "es"
+      ? `${request.publicTitle} — ${request.institutionName}`
+      : `${request.publicTitle} — ${request.institutionName}`;
+  const description = request.publicSummary.replace(/\s+/g, " ").trim() || title;
   return {
     title,
     description,

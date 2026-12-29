@@ -413,8 +413,8 @@ export const PUBLIC_OPENAPI_DOCUMENT = {
         operationId: "getPublicRequest",
         summary: "Detalle de una solicitud / Request detail",
         description: bilingual(
-          "Devuelve el texto publicado, el estado y las actualizaciones de una solicitud.",
-          "Returns the published text, status and updates of a request.",
+          "Devuelve el texto publicado, el estado, las actualizaciones, la línea de tiempo verificable y las métricas de tiempo de una solicitud.",
+          "Returns the published text, status, updates, verifiable timeline and time metrics of a request.",
           "curl -sS https://ciutatis.com/api/public/requests/TAN-1-abc",
         ),
         parameters: [{ $ref: "#/components/parameters/publicId" }],
@@ -1116,6 +1116,31 @@ export const PUBLIC_OPENAPI_DOCUMENT = {
               updates: { type: "array", items: { type: "object" } },
               replyMode: { type: "string", enum: ["account", "guest", "none"] },
               viewerCanReply: { type: "boolean" },
+              timeline: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    id: { type: "string" },
+                    kind: {
+                      type: "string",
+                      enum: ["received", "human_triage", "triage", "status_change", "comment", "responded", "closed"],
+                    },
+                    at: { type: "string" },
+                    actorLabel: { type: "string" },
+                    body: { type: "string" },
+                    status: { type: ["string", "null"] },
+                  },
+                },
+              },
+              metrics: {
+                type: "object",
+                properties: {
+                  elapsedMs: { type: "integer" },
+                  firstResponseMs: { type: ["integer", "null"] },
+                  resolvedMs: { type: ["integer", "null"] },
+                },
+              },
             },
           },
         ],

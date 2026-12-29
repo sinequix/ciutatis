@@ -1,5 +1,5 @@
 // What the form to send a public request draws. It holds no state: `RequestForm` does.
-import type { Locale } from "../../lib/routes";
+import { portalRequestPath, type Locale } from "../../lib/routes";
 import {
   REQUEST_CATEGORIES,
   REQUEST_LIMITS,
@@ -68,6 +68,7 @@ const copy = {
       title: "Pedido enviado",
       reference: "Referencia",
       listed: "Ya está en la lista de pedidos de esta institución.",
+      track: "Ver el seguimiento",
       humanTriage: "Una persona de la institución lo va a revisar. Guardá este número de seguimiento.",
       inAccount: "También lo vas a ver en tu cuenta.",
       account: "Ir a mi cuenta",
@@ -125,6 +126,7 @@ const copy = {
       title: "Request sent",
       reference: "Reference",
       listed: "It is now in the list of requests of this institution.",
+      track: "See the tracking page",
       humanTriage: "A person of the institution will review it. Keep this tracking number.",
       inAccount: "You will also see it in your account.",
       account: "Go to my account",
@@ -139,6 +141,7 @@ const inputClass =
 
 export interface RequestFormViewProps {
   locale: Locale;
+  slug: string;
   institutionName: string;
   intakeMode?: PublicIntakeMode | null;
   draft: RequestDraft;
@@ -158,7 +161,7 @@ export interface RequestFormViewProps {
 }
 
 export function RequestFormView(props: RequestFormViewProps) {
-  const { locale, draft, errors, mode, account, status, failure, sent } = props;
+  const { locale, slug, draft, errors, mode, account, status, failure, sent } = props;
   const t = copy[locale];
   const busy = status === "sending";
   const humanTriage = props.intakeMode === "human_triage";
@@ -175,6 +178,9 @@ export function RequestFormView(props: RequestFormViewProps) {
           {sent.mode === "account" ? ` ${t.sent.inAccount}` : ""}
         </Message>
         <div className="flex flex-wrap items-center gap-4">
+          <a className="text-sm font-medium text-[var(--ink)] underline hover:text-[var(--accent)]" href={portalRequestPath(locale, slug, sent.reference)}>
+            {t.sent.track}
+          </a>
           <TextButton onClick={props.onAnother}>{t.sent.another}</TextButton>
           {sent.mode === "account" ? (
             <a className="text-sm font-medium text-[var(--ink)] underline hover:text-[var(--accent)]" href={props.accountHref}>

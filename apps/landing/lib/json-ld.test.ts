@@ -158,6 +158,8 @@ test("the requests portal is a WebPage with a BreadcrumbList", () => {
     ["/en/portal", "en", /Portal|Home/i],
     ["/es/portal/requests/abc-123", "es", /Portal|pedido/i],
     ["/portal/requests/abc-123", "en", /Portal|request/i],
+    ["/es/portal/ciu-ciutatis/r/tan-1", "es", /Portal|pedido/i],
+    ["/portal/ciu-ciutatis/r/tan-1", "en", /Portal|request/i],
   ] as const) {
     const graph = pageJsonLd(path);
     assert.ok(graph, path);

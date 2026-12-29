@@ -49,6 +49,9 @@ export type {
   PublicSearchResult,
   PublicRequestSummary,
   PublicRequestUpdate,
+  PublicRequestTimelineKind,
+  PublicRequestTimelineEvent,
+  PublicRequestMetrics,
   PublicRequestDetail,
   PublicRequestCreateInput,
   PublicRequestCreateResult,
@@ -77,6 +80,8 @@ export type {
   InstitutionPortabilityImportResult,
   InstitutionPortabilityExportRequest,
 } from "./types/index.js";
+
+export { PUBLIC_REQUEST_TIMELINE_KINDS } from "./types/public-portal.js";
 
 export {
   INSTITUTION_STATUSES,

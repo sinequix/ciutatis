@@ -146,8 +146,8 @@ describe("public Atom feeds", () => {
     expect(feed.text).toContain("<title>Luminaria rota</title>");
     expect(feed.text).toContain("<title>Bache viejo</title>");
     expect(feed.text).toContain("<title>Pedido de otra institucion</title>");
-    expect(feed.text.indexOf(newer)).toBeLessThan(feed.text.indexOf(older));
-    expect(feed.text).toContain(`https://ciutatis.com/portal/requests/${newer}`);
+    expect(feed.text.indexOf(newer.toLowerCase())).toBeLessThan(feed.text.indexOf(older.toLowerCase()));
+    expect(feed.text).toContain(`https://ciutatis.com/es/portal/${SLUG}/r/${newer.toLowerCase()}`);
   });
 
   it("escapes XML special characters in titles and summaries", async () => {
@@ -195,7 +195,8 @@ describe("public Atom feeds", () => {
     assertWellFormedXml(feed.text);
     expect(feed.text).toContain(`<feed ${ATOM_NS}>`);
     expect(feed.text).toContain("Bache de Tandil");
-    expect(feed.text).toContain(own);
+    expect(feed.text).toContain(own.toLowerCase());
+    expect(feed.text).toContain(`https://ciutatis.com/es/portal/${SLUG}/r/${own.toLowerCase()}`);
     expect(feed.text).not.toContain("Pedido de Balcarce");
 
     const missing = await get("/api/public/institutions/institucion-inexistente/feed.xml");

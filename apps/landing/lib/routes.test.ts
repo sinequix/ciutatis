@@ -11,9 +11,11 @@ import {
   geoPath,
   isPortalSlug,
   isPublicPath,
+  isPublicRequestId,
   langScript,
   navItemHref,
   portalPath,
+  portalRequestPath,
   resolveRoute,
   routePath,
   sharePath,
@@ -57,6 +59,9 @@ test("only a real public address is a page; anything else is not found", () => {
     "/en/portal/ciu-ciutatis",
     "/portal/requests/abc-123",
     "/es/portal/requests/abc-123",
+    "/portal/ciu-ciutatis/r/tan-1",
+    "/es/portal/ciu-ciutatis/r/tan-1",
+    "/en/portal/ciu-ciutatis/r/tan-1",
     "/account",
     "/es/cuenta",
   ];
@@ -134,6 +139,38 @@ test("a page of an institution in the portal is the portal of that institution, 
   assert.equal(portalPath("es", "ciu-ciutatis"), "/es/portal/ciu-ciutatis");
 });
 
+test("the tracking page of a request is the portal of its institution, with the public id", () => {
+  assert.deepEqual(resolveRoute("/es/portal/ciu-ciutatis/r/tan-1"), {
+    locale: "es",
+    route: "portal",
+    portalSlug: "ciu-ciutatis",
+    portalPublicId: "tan-1",
+  });
+  assert.deepEqual(resolveRoute("/portal/ciu-ciutatis/r/tan-1"), {
+    locale: "en",
+    route: "portal",
+    portalSlug: "ciu-ciutatis",
+    portalPublicId: "tan-1",
+  });
+  assert.deepEqual(resolveRoute("/en/portal/ciu-ciutatis/r/tan-1"), {
+    locale: "en",
+    route: "portal",
+    portalSlug: "ciu-ciutatis",
+    portalPublicId: "tan-1",
+  });
+  assert.equal(portalRequestPath("es", "ciu-ciutatis", "tan-1"), "/es/portal/ciu-ciutatis/r/tan-1");
+  assert.equal(portalRequestPath("en", "ciu-ciutatis", "tan-1"), "/portal/ciu-ciutatis/r/tan-1");
+  assert.equal(isPublicRequestId("tan-1"), true);
+  assert.equal(isPublicRequestId("TAN-1"), true);
+  assert.deepEqual(resolveRoute("/es/portal/ciu-ciutatis/r/TAN-1"), {
+    locale: "es",
+    route: "portal",
+    portalSlug: "ciu-ciutatis",
+    portalPublicId: "tan-1",
+  });
+  assert.equal(portalRequestPath("es", "ciu-ciutatis", "TAN-1"), "/es/portal/ciu-ciutatis/r/tan-1");
+});
+
 test("what follows /portal/ and is not the slug of an institution is the portal page", () => {
   // A request has its own address under the portal; "requests" is never an institution.
   assert.deepEqual(resolveRoute("/portal/requests/abc-123"), { locale: "en", route: "portal" });
@@ -193,6 +230,19 @@ test("the language switch keeps the institution of a portal", () => {
     const there = resolveRoute(alternatePath(here.locale, here.route, here.regionPath, here.portalSlug));
     assert.equal(there.route, "portal", path);
     assert.equal(there.portalSlug, "ciu-ciutatis", path);
+    assert.notEqual(there.locale, here.locale, path);
+  }
+});
+
+test("the language switch keeps the request of a tracking page", () => {
+  assert.equal(alternatePath("en", "portal", undefined, "ciu-ciutatis", "tan-1"), "/es/portal/ciu-ciutatis/r/tan-1");
+  assert.equal(alternatePath("es", "portal", undefined, "ciu-ciutatis", "tan-1"), "/portal/ciu-ciutatis/r/tan-1");
+  for (const path of ["/portal/ciu-ciutatis/r/tan-1", "/en/portal/ciu-ciutatis/r/tan-1", "/es/portal/ciu-ciutatis/r/tan-1"]) {
+    const here = resolveRoute(path);
+    const there = resolveRoute(alternatePath(here.locale, here.route, here.regionPath, here.portalSlug, here.portalPublicId));
+    assert.equal(there.route, "portal", path);
+    assert.equal(there.portalSlug, "ciu-ciutatis", path);
+    assert.equal(there.portalPublicId, "tan-1", path);
     assert.notEqual(there.locale, here.locale, path);
   }
 });
@@ -263,8 +313,11 @@ test("the script of the layout says the language that resolveRoute() reads", () 
     "/es/economia/p/x1",
     "/portal/ciutatis",
     "/portal/requests/abc-123",
+    "/portal/ciutatis/r/tan-1",
     "/en/portal/ciutatis",
+    "/en/portal/ciutatis/r/tan-1",
     "/es/portal/ciutatis",
+    "/es/portal/ciutatis/r/tan-1",
     "/es/portal/requests/abc-123",
     "/no-such-page",
     "/en/no-such-page",

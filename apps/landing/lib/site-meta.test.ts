@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { OG_IMAGE_HEIGHT, OG_IMAGE_WIDTH } from "./og-image";
-import { buildMetadata, geoMetadata, SITE_URL } from "./site-meta";
+import { buildMetadata, geoMetadata, requestMetadata, SITE_URL } from "./site-meta";
 
 function imageUrl(value: unknown): string {
   if (typeof value === "string") return value;
@@ -77,4 +77,16 @@ test("a province and a municipio get their own card title", () => {
   assert.match(String(firstImage(province.twitter && "images" in province.twitter ? province.twitter.images : undefined).url), /\/og\?/);
   assert.equal(province.alternates?.canonical, "/ar/provincia/buenos-aires");
   assert.equal(municipio.alternates?.canonical, "/en/ar/municipio/7000-tandil");
+});
+
+test("the tracking page of a request names the request, and a missing one is kept out of the index", () => {
+  const found = requestMetadata("es", "ciu-ciutatis", "tan-1", {
+    status: "found",
+    request: { publicTitle: "Bache en la esquina", publicSummary: "Hay un bache.", institutionName: "Ciutatis" },
+  });
+  assert.equal(found.alternates?.canonical, "/es/portal/ciu-ciutatis/r/tan-1");
+  assert.match(String(found.title), /Bache en la esquina/);
+  const missing = requestMetadata("en", "ciu-ciutatis", "tan-1", { status: "missing" });
+  assert.equal(missing.alternates?.canonical, "/portal/ciu-ciutatis/r/tan-1");
+  assert.deepEqual(missing.robots, { index: false, follow: false });
 });

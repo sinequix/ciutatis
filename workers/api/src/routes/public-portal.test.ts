@@ -195,6 +195,11 @@ describe("sending a public request", () => {
     const detail = await call("GET", `/requests/${sent.json.publicId}`);
     expect(detail.json.locationLabel).toBeNull();
     expect(detail.json.piiDetected).toBe(false);
+    expect(detail.json.updates.length).toBeGreaterThan(0);
+    expect(detail.json.timeline.map((event: { kind: string }) => event.kind)).toEqual(["received", "triage"]);
+    expect(detail.json.metrics.elapsedMs).toBe(0);
+    expect(detail.json.metrics.firstResponseMs).toBeNull();
+    expect(detail.json.metrics.resolvedMs).toBeNull();
   });
 
   it("a follow-up on a request also hands the wake of the agent to the worker", async () => {
@@ -439,6 +444,8 @@ describe("an institution takes requests while the worker can wake an agent, or f
     expect(shown.json.updates.map((update: { body: string }) => update.body)).toContain(
       "The request is waiting for a person of the institution to review it.",
     );
+    expect(shown.json.timeline.map((event: { kind: string }) => event.kind)).toEqual(["received", "human_triage"]);
+    expect(shown.json.metrics.firstResponseMs).toBeNull();
 
     expect(enqueueHostedHeartbeatRun).not.toHaveBeenCalled();
     expect(keptAlive).toHaveLength(0);

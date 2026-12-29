@@ -257,11 +257,13 @@ function municipioJsonLd(locale: Locale, regionPath: string, geo?: JsonLdGeo | n
 function portalJsonLd(locale: Locale, path: string): JsonLdGraph {
   const meta = getRouteMeta(locale, "portal");
   const portal = routePath(locale, "portal");
-  const request = /\/(?:requests|solicitudes|pedidos)\/[^/]+$/.test(path);
+  const state = resolveRoute(path);
+  const request = Boolean(state.portalPublicId) || /\/(?:requests|solicitudes|pedidos)\/[^/]+$/.test(path);
   const crumbs = [
     { name: HOME_CRUMB[locale], path: routePath(locale, "home") },
     { name: PORTAL_CRUMB[locale], path: portal },
   ];
+  if (state.portalSlug) crumbs.push({ name: state.portalSlug, path: `${portal}/${state.portalSlug}` });
   if (request) crumbs.push({ name: REQUEST_CRUMB[locale], path });
   return {
     "@context": "https://schema.org",

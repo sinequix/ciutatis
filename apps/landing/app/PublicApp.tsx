@@ -82,6 +82,7 @@ import { ECONOMY_SHELL } from "./economy/shell";
 const EconomyDashboard = dynamic(() => import("./economy/EconomyDashboard"));
 const AccountPanels = dynamic(() => import("./economy/AccountPanels"));
 const InstitutionPortal = dynamic(() => import("./portal/InstitutionPortal"));
+const RequestDetail = dynamic(() => import("./portal/RequestDetail"));
 
 /** The site's container. The economy panel has a wider one, and the header and the footer take it there. */
 const SITE_SHELL = "mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-12";
@@ -844,7 +845,7 @@ const copy = {
 } as const;
 
 export default function PublicApp({ initialRouteState }: { initialRouteState: RouteState }) {
-  const [{ locale, route, regionPath, portalSlug }, setRouteState] = useState<RouteState>(initialRouteState);
+  const [{ locale, route, regionPath, portalSlug, portalPublicId }, setRouteState] = useState<RouteState>(initialRouteState);
 
   useEffect(() => {
     setRouteState(resolveRoute(window.location.pathname));
@@ -860,7 +861,7 @@ export default function PublicApp({ initialRouteState }: { initialRouteState: Ro
     return () => window.cancelAnimationFrame(frame);
   }, [route]);
 
-  const altPath = alternatePath(locale, route, regionPath, portalSlug);
+  const altPath = alternatePath(locale, route, regionPath, portalSlug, portalPublicId);
 
   return (
     <div className="min-h-screen bg-[var(--page)] text-[var(--ink)] font-sans selection:bg-[var(--accent-soft)] selection:text-slate-900">
@@ -880,7 +881,8 @@ export default function PublicApp({ initialRouteState }: { initialRouteState: Ro
         {route === "scrutiny" ? <ScrutinyPage locale={locale} /> : null}
         {route === "explore" ? <ExplorePage locale={locale} /> : null}
         {route === "portal" && !portalSlug ? <PortalPage locale={locale} /> : null}
-        {route === "portal" && portalSlug ? <InstitutionPortal locale={locale} slug={portalSlug} /> : null}
+        {route === "portal" && portalSlug && portalPublicId ? <RequestDetail locale={locale} slug={portalSlug} publicId={portalPublicId} /> : null}
+        {route === "portal" && portalSlug && !portalPublicId ? <InstitutionPortal locale={locale} slug={portalSlug} /> : null}
         {route === "collaborate" ? <CollaboratePage locale={locale} /> : null}
         {route === "account" ? <AccountPage locale={locale} /> : null}
         {route === "region" && regionPath ? <GeoRegionRouter locale={locale} pathPrefix={regionPath} /> : null}

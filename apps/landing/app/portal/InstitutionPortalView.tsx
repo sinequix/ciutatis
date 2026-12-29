@@ -2,7 +2,7 @@
 // It holds no state: `InstitutionPortal` reads the API and hands it what was read.
 import { AlertCircle, ArrowLeft, ArrowRight, ChevronRight, Landmark, MapPin, ScrollText, ShieldCheck } from "lucide-react";
 
-import { routePath, type Locale } from "../../lib/routes";
+import { portalRequestPath, routePath, type Locale } from "../../lib/routes";
 import {
   brandColor,
   isRequestFinished,
@@ -185,7 +185,7 @@ export function InstitutionPortalView({
           ) : (
             <ul className="space-y-3">
               {requests.map((request) => (
-                <RequestRow key={request.publicId} locale={locale} request={request} />
+                <RequestRow key={request.publicId} locale={locale} slug={institution.slug} request={request} />
               ))}
             </ul>
           )}
@@ -279,14 +279,19 @@ function InstitutionHeader({ locale, institution }: { locale: Locale; institutio
   );
 }
 
-function RequestRow({ locale, request }: { locale: Locale; request: PublicRequestSummary }) {
+function RequestRow({ locale, slug, request }: { locale: Locale; slug: string; request: PublicRequestSummary }) {
   const t = copy[locale];
   const finished = isRequestFinished(request.publicStatus);
   const updated = formatDate(request.updatedAt, locale);
+  const href = portalRequestPath(locale, slug, request.publicId);
   return (
     <li className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <h3 className="min-w-0 text-lg font-medium text-[var(--ink)] font-serif">{request.publicTitle}</h3>
+        <h3 className="min-w-0 text-lg font-medium text-[var(--ink)] font-serif">
+          <a className="hover:text-[var(--accent)]" href={href}>
+            {request.publicTitle}
+          </a>
+        </h3>
         <span
           className={`shrink-0 rounded-full border px-3 py-0.5 text-xs font-semibold ${
             finished ? "border-[var(--border-strong)] text-[var(--muted-strong)]" : "border-[var(--accent)] text-[var(--ink)]"
@@ -310,7 +315,10 @@ function RequestRow({ locale, request }: { locale: Locale; request: PublicReques
           </span>
         ) : null}
         <span>
-          {t.reference}: <span className="font-mono">{request.publicId}</span>
+          {t.reference}:{" "}
+          <a className="font-mono underline hover:text-[var(--ink)]" href={href}>
+            {request.publicId}
+          </a>
         </span>
       </p>
     </li>
