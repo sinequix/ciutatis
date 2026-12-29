@@ -6,6 +6,7 @@ import { OG_IMAGE_HEIGHT, OG_IMAGE_WIDTH, ogCardForRoute, ogFallbackImageUrl, og
 import { layoutJsonLd, serializeJsonLd } from "../lib/json-ld";
 import { OG_LOCALE, SITE_NAME, SITE_URL, getRouteMeta } from "../lib/site-meta";
 import { MAIN_CONTENT_ID, skipLinkLabel } from "../lib/a11y";
+import { CRITICAL_FONT_PRELOADS } from "../lib/critical-assets";
 
 /**
  * The document of every page, and its default metadata. There are two root layouts, because the
@@ -54,6 +55,18 @@ export const siteViewport: Viewport = {
 export function SiteDocument({ lang, langScript, children }: { lang: "en" | "es"; /** Corrects `lang` in the browser, where the server could not know it. */ langScript?: string; children: ReactNode }) {
   return (
     <html lang={lang} suppressHydrationWarning={langScript != null}>
+      <head>
+        {CRITICAL_FONT_PRELOADS.map((font) => (
+          <link
+            key={font.href}
+            rel="preload"
+            href={font.href}
+            as="font"
+            type={font.type}
+            crossOrigin="anonymous"
+          />
+        ))}
+      </head>
       <body>
         <a className="skip-link" href={`#${MAIN_CONTENT_ID}`}>
           {skipLinkLabel(lang)}

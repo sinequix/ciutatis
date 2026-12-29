@@ -2,6 +2,7 @@
 // It holds no state: `InstitutionPortal` reads the API and hands it what was read.
 import { AlertCircle, ArrowLeft, ArrowRight, ChevronRight, Landmark, MapPin, ScrollText, ShieldCheck } from "lucide-react";
 
+import { INSTITUTION_LOGO_SIZE } from "../../lib/critical-assets";
 import { portalRequestPath, routePath, type Locale } from "../../lib/routes";
 import {
   brandColor,
@@ -260,7 +261,15 @@ function InstitutionHeader({ locale, institution }: { locale: Locale; institutio
       >
         {logo ? (
           // The logo is a file of the institution served by the API, of unknown size: a plain image.
-          <img src={logo} alt="" className="h-full w-full object-contain" />
+          <img
+            src={logo}
+            alt=""
+            width={INSTITUTION_LOGO_SIZE}
+            height={INSTITUTION_LOGO_SIZE}
+            decoding="async"
+            fetchPriority="high"
+            className="h-full w-full object-contain"
+          />
         ) : (
           <Landmark className="h-7 w-7 text-[var(--muted-strong)]" style={color ? { color } : undefined} aria-hidden="true" />
         )}
