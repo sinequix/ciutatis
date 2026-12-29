@@ -7,6 +7,7 @@ This folder holds the current Ciutatis operator docs.
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Live Cloudflare workers, routes, bindings, and Workers AI state |
 | [DEPLOY.md](DEPLOY.md) | Deploy commands, data-refresh workflows, and post-deploy smoke tests |
 | [economy-dashboard/](economy-dashboard/) | Design notes for the public Argentina economy panel |
+| [civic-data-schema.md](civic-data-schema.md) | Subnational finance schema v3, adapters, validation and source tracing |
 
 The repository [README](../README.md) is the public product overview.
 
