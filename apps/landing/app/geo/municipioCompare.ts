@@ -234,12 +234,15 @@ export function compareAmount(
   }
 }
 
-function modeHeader(locale: CompareLocale, mode: CompareAmountMode): string {
+function modeHeader(locale: CompareLocale, mode: CompareAmountMode, ipc: CompareIpc | null | undefined): string {
   switch (mode) {
     case "nominal":
-      return locale === "es" ? "nominal" : "nominal";
+      return locale === "es" ? "pesos corrientes" : "current pesos";
     case "real":
-      return locale === "es" ? "real" : "real";
+      if (ipc?.baseYear != null) {
+        return locale === "es" ? `pesos constantes de ${ipc.baseYear}` : `constant pesos of ${ipc.baseYear}`;
+      }
+      return locale === "es" ? "pesos constantes" : "constant pesos";
     case "per_capita":
       return locale === "es" ? "por habitante" : "per inhabitant";
     default: {
@@ -247,6 +250,15 @@ function modeHeader(locale: CompareLocale, mode: CompareAmountMode): string {
       return exhaustive;
     }
   }
+}
+
+function csvAmount(value: number | null): string | number {
+  if (value == null) return "";
+  return Math.round(value * 100) / 100;
+}
+
+function csvCode(code: string): string {
+  return /^\d+$/.test(code) ? `"${code}"` : csvCell(code);
 }
 
 export function comparisonCsv(
@@ -258,7 +270,7 @@ export function comparisonCsv(
 ): string {
   const transferYear = index.comparisonYears.transferencias;
   const taxYear = index.comparisonYears.tributos;
-  const modeLabel = modeHeader(locale, mode);
+  const modeLabel = modeHeader(locale, mode, ipc);
   const header =
     locale === "es"
       ? [
@@ -269,7 +281,7 @@ export function comparisonCsv(
           taxYear != null ? `Tributos provinciales ${taxYear} (${modeLabel})` : `Tributos provinciales (${modeLabel})`,
         ]
       : [
-          "Municipio",
+          "Municipality",
           "Code",
           "Population",
           transferYear != null ? `Provincial transfers ${transferYear} (${modeLabel})` : `Provincial transfers (${modeLabel})`,
@@ -280,16 +292,10 @@ export function comparisonCsv(
     const entry = entries.find((item) => item.geoId === geoId)!;
     const transfers = compareAmount(entry, "transferencias", mode, transferYear, ipc);
     const taxes = compareAmount(entry, "tributos", mode, taxYear, ipc);
-    return [
-      entry.name,
-      compareCodeOf(entry),
-      entry.population?.value ?? "",
-      transfers ?? "",
-      taxes ?? "",
-    ];
+    return [csvCell(entry.name), csvCode(compareCodeOf(entry)), csvCell(entry.population?.value ?? ""), csvCell(csvAmount(transfers)), csvCell(csvAmount(taxes))].join(",");
   });
 
-  return [header, ...rows].map((row) => row.map(csvCell).join(",")).join("\n") + "\n";
+  return [header.map(csvCell).join(","), ...rows].join("\n") + "\n";
 }
 
 // One row per series, year and concept, in nominal pesos as published.

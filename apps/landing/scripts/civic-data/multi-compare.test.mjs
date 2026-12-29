@@ -113,16 +113,20 @@ test("exports the comparison table with locale headers and safe CSV quoting", ()
     csvEs.split("\n")[0],
     "Municipio,Código,Población,Transferencias provinciales 2025 (por habitante),Tributos provinciales 2024 (por habitante)",
   );
-  assert.equal(csvEs.split("\n")[1], '"Tandil, ciudad",060791,100,10,0.5');
-  assert.equal(csvEs.split("\n")[2], "'=La Matanza,060427,400,5,0.05");
+  assert.equal(csvEs.split("\n")[1], '"Tandil, ciudad","060791",100,10,0.5');
+  assert.equal(csvEs.split("\n")[2], "'=La Matanza,\"060427\",400,5,0.05");
 
   const csvEn = comparisonCsv("en", "nominal", index, [index.municipios[0]], ipc);
   assert.equal(
     csvEn,
-    "Municipio,Code,Population,Provincial transfers 2025 (nominal),Provincial taxes 2024 (nominal)\n" +
-      "Tandil,060791,100,1000,50\n",
+    "Municipality,Code,Population,Provincial transfers 2025 (current pesos),Provincial taxes 2024 (current pesos)\n" +
+      'Tandil,"060791",100,1000,50\n',
   );
 
   const csvReal = comparisonCsv("en", "real", index, [index.municipios[0]], ipc);
-  assert.equal(csvReal.split("\n")[1], "Tandil,060791,100,1000,100");
+  assert.equal(
+    csvReal.split("\n")[0],
+    "Municipality,Code,Population,Provincial transfers 2025 (constant pesos of 2025),Provincial taxes 2024 (constant pesos of 2025)",
+  );
+  assert.equal(csvReal.split("\n")[1], 'Tandil,"060791",100,1000,100');
 });

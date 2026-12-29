@@ -5,7 +5,7 @@
 // amounts. Reads the small index that scripts/civic-data writes next to the
 // municipio files. The selection and the amount mode live in the address.
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Copy, Download, Scale, X } from "lucide-react";
 
 import type { Locale } from "../../lib/routes";
@@ -47,7 +47,7 @@ const copy = {
     populationPlain: "Population",
     noteNominal: "Amounts in current pesos, as published.",
     noteReal: (year: number) => `Amounts in constant pesos of ${year}, adjusted with the national CPI (INDEC).`,
-    notePerCapita: "Per-inhabitant figures divide by the latest population figure available.",
+    notePerCapita: "Per-inhabitant figures divide current pesos by the latest population figure available.",
     realUnavailable: "Constant-peso figures need the national CPI file. Those amounts stay blank.",
     taxesNote:
       "Decentralized provincial taxes vary widely between municipios, depending on which taxes each one collects; rural property tax, for example, weighs little where there is little farmland.",
@@ -80,7 +80,7 @@ const copy = {
     populationPlain: "Población",
     noteNominal: "Montos en pesos corrientes, tal como se publican.",
     noteReal: (year: number) => `Montos en pesos constantes de ${year}, ajustados con el IPC nacional (INDEC).`,
-    notePerCapita: "Los valores por habitante dividen por el último dato de población disponible.",
+    notePerCapita: "Los valores por habitante dividen pesos corrientes por el último dato de población disponible.",
     realUnavailable: "Los pesos constantes necesitan el archivo del IPC nacional. Esos montos quedan en blanco.",
     taxesNote:
       "Los tributos provinciales descentralizados varían mucho de un municipio a otro según qué impuestos cobra cada uno; por ejemplo, el inmobiliario rural pesa poco donde hay poco campo.",
@@ -134,7 +134,9 @@ function amountLabel(locale: Locale, key: CompareKey, year: number, mode: Compar
 function writeCompareAddress(geoIds: string[], mode: CompareAmountMode, index: MunicipioIndex) {
   const { pathname, search, hash } = window.location;
   const next = serializeCompareQuery(search, geoIds, mode, index);
-  window.history.replaceState(null, "", `${pathname}${next}${hash}`);
+  const url = `${pathname}${next}${hash}`;
+  if (`${pathname}${search}${hash}` === url) return;
+  window.history.replaceState(window.history.state, "", url);
 }
 
 function downloadComparisonCsv(filename: string, csv: string) {
@@ -157,10 +159,19 @@ export default function MunicipioComparison({ locale, geoId }: { locale: Locale;
   const [mode, setMode] = useState<CompareAmountMode>(DEFAULT_COMPARE_MODE);
   const [ready, setReady] = useState(false);
   const [copied, setCopied] = useState(false);
+  const syncAddress = useRef(false);
+  const copiedTimer = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimer.current != null) window.clearTimeout(copiedTimer.current);
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
     setReady(false);
+    syncAddress.current = false;
     fetch(INDEX_PATH, { headers: { Accept: "application/json" } })
       .then(async (response) => {
         if (!response.ok || !(response.headers.get("content-type") ?? "").includes("json")) return null;
@@ -176,7 +187,10 @@ export default function MunicipioComparison({ locale, geoId }: { locale: Locale;
         setSelectedIds(selected);
         setMode(query.mode ?? DEFAULT_COMPARE_MODE);
         setReady(true);
-        if (query.codes.length || query.mode) writeCompareAddress(selected, query.mode ?? DEFAULT_COMPARE_MODE, payload);
+        if (query.codes.length || query.mode) {
+          syncAddress.current = true;
+          writeCompareAddress(selected, query.mode ?? DEFAULT_COMPARE_MODE, payload);
+        }
       })
       .catch(() => undefined);
     return () => {
@@ -202,7 +216,7 @@ export default function MunicipioComparison({ locale, geoId }: { locale: Locale;
   }, []);
 
   useEffect(() => {
-    if (!ready || !index) return;
+    if (!ready || !index || !syncAddress.current) return;
     writeCompareAddress(selectedIds, mode, index);
   }, [ready, index, selectedIds, mode]);
 
@@ -250,11 +264,13 @@ export default function MunicipioComparison({ locale, geoId }: { locale: Locale;
 
   const addMunicipio = (nextId: string) => {
     if (!nextId || atLimit) return;
+    syncAddress.current = true;
     setSelectedIds((current) => (current.includes(nextId) || current.length >= MAX_COMPARE_MUNICIPIOS ? current : [...current, nextId]));
   };
 
   const removeMunicipio = (removeId: string) => {
     if (removeId === geoId) return;
+    syncAddress.current = true;
     setSelectedIds((current) => current.filter((id) => id !== removeId));
   };
 
@@ -263,7 +279,8 @@ export default function MunicipioComparison({ locale, geoId }: { locale: Locale;
     try {
       await navigator.clipboard.writeText(href);
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
+      if (copiedTimer.current != null) window.clearTimeout(copiedTimer.current);
+      copiedTimer.current = window.setTimeout(() => setCopied(false), 2000);
     } catch {
       window.prompt(t.copyLink, href);
     }
@@ -300,7 +317,10 @@ export default function MunicipioComparison({ locale, geoId }: { locale: Locale;
             key={option}
             type="button"
             aria-pressed={mode === option}
-            onClick={() => setMode(option)}
+            onClick={() => {
+              syncAddress.current = true;
+              setMode(option);
+            }}
             className={`rounded-lg border px-3 py-1.5 text-sm ${
               mode === option ? "border-[var(--ink)] bg-[var(--ink)] text-white" : "border-[var(--border)] bg-white text-[var(--ink)]"
             }`}
@@ -348,7 +368,7 @@ export default function MunicipioComparison({ locale, geoId }: { locale: Locale;
       <div className="mt-4 flex flex-wrap gap-3">
         <button type="button" className="ghost-button inline-flex" onClick={() => void copyLink()}>
           <Copy className="h-4 w-4" />
-          {copied ? t.copied : t.copyLink}
+          <span aria-live="polite">{copied ? t.copied : t.copyLink}</span>
         </button>
         <button
           type="button"
