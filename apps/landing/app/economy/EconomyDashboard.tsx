@@ -3,13 +3,14 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, rectSortingStrategy, sortableKeyboardCoordinates } from "@dnd-kit/sortable";
-import { Check, Link2, MessageSquareText, Plus, Redo2, RotateCcw, Undo2 } from "lucide-react";
+import { Check, Download, Link2, MessageSquareText, Plus, Redo2, RotateCcw, Undo2 } from "lucide-react";
 import { FreshnessMark, SourceFreshnessDrawer } from "./Info";
 import { calendarToday, panelFreshness } from "./freshness";
 import { compareOf, shareFragment, type CompareSpec, type DashboardAction, type DashboardState, type PresetId, type WidgetSpec } from "@ciutatis/economy";
 import type { Locale } from "../../lib/routes";
 import { Builder } from "./Builder";
-import { CARD_GRID } from "./Card";
+import { CARD_GRID, titleFor } from "./Card";
+import { downloadCsv, downloadJson, panelCsv, panelExportOf, panelFilename, panelJson } from "./export";
 import { ChatPanel } from "./Chat";
 import { Timeline } from "./Timeline";
 import { TimelineBar } from "./TimelineBar";
@@ -61,6 +62,8 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [copied, setCopied] = useState<"" | "ok" | "failed" | "tooLong">("");
+  const [exportOpen, setExportOpen] = useState(false);
+  const exportMenu = useRef<HTMLDivElement>(null);
   const [headerHeight, setHeaderHeight] = useState(0);
   /** What the timeline's bar covers while the page is scrolled: its folded row, and nothing where it does not stick. */
   const [barHeight, setBarHeight] = useState(0);
@@ -492,6 +495,29 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
     window.setTimeout(() => setCopied(""), fragment ? 2200 : 5000);
   }
 
+  useEffect(() => {
+    if (!exportOpen) return;
+    function close(event: MouseEvent | KeyboardEvent) {
+      if (event instanceof KeyboardEvent ? event.key === "Escape" : !exportMenu.current?.contains(event.target as Node)) {
+        setExportOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", close);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", close);
+    };
+  }, [exportOpen]);
+
+  function exportView(kind: "csv" | "json") {
+    if (!present || !context) return;
+    const panel = panelExportOf(present.widgets, context, (widget) => titleFor(widget, context), saved.panel?.title ?? t.title);
+    if (kind === "csv") downloadCsv(panelFilename(panel.meta, "csv"), panelCsv(panel));
+    else downloadJson(panelFilename(panel.meta, "json"), panelJson(panel));
+    setExportOpen(false);
+  }
+
   if (loadFailed) {
     return <p className={`${ECONOMY_SHELL} py-24 text-center text-sm text-[var(--muted-strong)]`}>{t.loadFailed}</p>;
   }
@@ -551,6 +577,41 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
               {copied === "ok" ? t.shared : copied === "failed" ? t.shareFailed : copied === "tooLong" ? t.shareTooLong : t.share}
             </span>
           </button>
+          <div ref={exportMenu} className="relative">
+            <button
+              type="button"
+              className={tool}
+              onClick={() => setExportOpen((value) => !value)}
+              title={t.exportPanel}
+              aria-label={t.exportPanel}
+              aria-expanded={exportOpen}
+              aria-haspopup="menu"
+              disabled={present.widgets.length === 0}
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">{t.exportPanel}</span>
+            </button>
+            {exportOpen ? (
+              <div role="menu" className="absolute right-0 z-30 mt-1 min-w-44 rounded border border-[var(--border-strong)] bg-[var(--panel)] py-1 shadow-md">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="flex w-full px-2 py-1.5 text-left text-xs text-[var(--ink)] hover:bg-[var(--panel-strong)]"
+                  onClick={() => exportView("csv")}
+                >
+                  {t.exportPanelCsv}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="flex w-full px-2 py-1.5 text-left text-xs text-[var(--ink)] hover:bg-[var(--panel-strong)]"
+                  onClick={() => exportView("json")}
+                >
+                  {t.exportPanelJson}
+                </button>
+              </div>
+            ) : null}
+          </div>
           <button type="button" className={tool} onClick={resetView} disabled={saved.panel ? !saved.unsaved : view != null && !modified} title={resetLabel} aria-label={resetLabel}>
             <RotateCcw className="h-3.5 w-3.5" />
           </button>

@@ -1,9 +1,24 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
-import { ChartLine, Check, Code2, Maximize2, Minimize2, Table2 } from "lucide-react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { ChartLine, Check, Code2, Download, Maximize2, Minimize2, Table2 } from "lucide-react";
 import { seriesRefIds, widgetTitle, type WidgetSpan, type WidgetSpec } from "@ciutatis/economy";
 import { ChartScale, useChartScale } from "./Chart";
 import { isCompared } from "./Compare";
 import { iframeSnippet, toYearMonth } from "./embed";
+import {
+  cardCsv,
+  cardExportOf,
+  cardFilename,
+  cardJson,
+  downloadCsv,
+  downloadJson,
+  downloadSvg,
+  downloadBlob,
+  findChartSvg,
+  rasterizeSvgToPng,
+  serializeChartSvg,
+  wrapChartSvg,
+  wrappedChartSize,
+} from "./export";
 import { InfoButton } from "./Info";
 import { HighlightRing } from "./Motion";
 import { drawnRefs, refUnofficial, type PanelContext } from "./lib";
@@ -85,11 +100,16 @@ export function CardFrame({
   const [table, setTable] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [embedCopy, setEmbedCopy] = useState<"" | "ok" | "failed">("");
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exportFailed, setExportFailed] = useState(false);
+  const exportMenu = useRef<HTMLDivElement>(null);
+  const cardNode = useRef<HTMLElement | null>(null);
   const [body, scale] = useChartScale<HTMLDivElement>(expanded);
   const view: CardView = { table, expanded, setTable, setExpanded };
   const embedSeries = widget.series[0] ? seriesRefIds(widget.series[0])[0] : undefined;
   // The kinds that have a second reading as rows. With a comparison on, all but the chart have their figures in the card already.
   const hasTable = widget.kind === "chart" || (!isCompared(widget, context.compare) && ["scatter", "regression", "event", "sankey"].includes(widget.kind));
+  const exportable = cardExportOf(widget, context, titleFor(widget, context));
 
   useEffect(() => {
     if (!expanded) return;
@@ -100,12 +120,80 @@ export function CardFrame({
     return () => document.removeEventListener("keydown", close);
   }, [expanded]);
 
+  useEffect(() => {
+    if (!exportOpen) return;
+    function close(event: MouseEvent | KeyboardEvent) {
+      if (event instanceof KeyboardEvent ? event.key === "Escape" : !exportMenu.current?.contains(event.target as Node)) {
+        setExportOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", close);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", close);
+    };
+  }, [exportOpen]);
+
+  function failExport() {
+    setExportFailed(true);
+    window.setTimeout(() => setExportFailed(false), 2200);
+  }
+
+  function downloadCard(kind: "csv" | "json" | "svg" | "png") {
+    if (!exportable) return;
+    try {
+      if (kind === "csv") {
+        downloadCsv(cardFilename(exportable.meta, "csv"), cardCsv(exportable));
+        setExportOpen(false);
+        return;
+      }
+      if (kind === "json") {
+        downloadJson(cardFilename(exportable.meta, "json"), cardJson(exportable));
+        setExportOpen(false);
+        return;
+      }
+      const svg = cardNode.current ? findChartSvg(cardNode.current) : null;
+      if (!svg) {
+        failExport();
+        return;
+      }
+      const serialized = serializeChartSvg(svg);
+      const wrapped = wrapChartSvg({
+        svg: serialized.markup,
+        width: serialized.width,
+        height: serialized.height,
+        title: exportable.meta.title,
+        source: exportable.meta.source,
+        attribution: exportable.meta.attribution,
+      });
+      if (kind === "svg") {
+        downloadSvg(cardFilename(exportable.meta, "svg"), wrapped);
+        setExportOpen(false);
+        return;
+      }
+      const size = wrappedChartSize(serialized.width, serialized.height);
+      void rasterizeSvgToPng(wrapped, size.width, size.height).then(
+        (blob) => {
+          downloadBlob(cardFilename(exportable.meta, "png"), blob);
+          setExportOpen(false);
+        },
+        () => failExport(),
+      );
+    } catch {
+      failExport();
+    }
+  }
+
   const title = titleFor(widget, context);
   const asking = context.askingId === widget.id;
 
   return (
     <article
-      ref={move?.setNodeRef}
+      ref={(node) => {
+        cardNode.current = node;
+        move?.setNodeRef(node);
+      }}
       id={`economy-widget-${widget.id}`}
       data-widget-id={widget.id}
       style={expanded ? undefined : move?.style}
@@ -158,6 +246,46 @@ export function CardFrame({
             >
               {embedCopy === "ok" ? <Check className="h-3.5 w-3.5" /> : <Code2 className="h-3.5 w-3.5" />}
             </button>
+          ) : null}
+          {exportable ? (
+            <div ref={exportMenu} className="relative">
+              <button
+                type="button"
+                onClick={() => setExportOpen((value) => !value)}
+                className={CARD_BUTTON}
+                aria-label={exportFailed ? t.exportFailed : t.exportMenu}
+                title={exportFailed ? t.exportFailed : t.exportMenu}
+                aria-expanded={exportOpen}
+                aria-haspopup="menu"
+              >
+                <Download className="h-3.5 w-3.5" />
+              </button>
+              {exportOpen ? (
+                <div
+                  role="menu"
+                  className="absolute right-0 z-30 mt-1 min-w-44 rounded border border-[var(--border-strong)] bg-[var(--panel)] py-1 shadow-md"
+                >
+                  {(
+                    [
+                      ["csv", t.exportCsv],
+                      ["json", t.exportJson],
+                      ["svg", t.exportSvg],
+                      ["png", t.exportPng],
+                    ] as const
+                  ).map(([kind, label]) => (
+                    <button
+                      key={kind}
+                      type="button"
+                      role="menuitem"
+                      className="flex w-full px-2 py-1.5 text-left text-xs text-[var(--ink)] hover:bg-[var(--panel-strong)] focus:outline-none focus-visible:bg-[var(--panel-strong)]"
+                      onClick={() => downloadCard(kind)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
           ) : null}
           {hasTable ? (
             <button
