@@ -1,0 +1,168 @@
+# Ciutatis deploy
+
+Deploy is manual. No GitHub Action publishes a Cloudflare Worker. After a merge that changes a worker, deploy that worker, then run the production smoke test.
+
+Read [ARCHITECTURE.md](ARCHITECTURE.md) for routes and bindings. Use Node 24.11 or newer. Run the commands from the repository root unless a step says otherwise.
+
+## Before you deploy
+
+1. Confirm the working tree is the revision you intend to publish.
+2. Confirm Workers AI stays off in the Wrangler files you are about to deploy:
+   - `CLOUDFLARE_WORKERS_AI_ENABLED="false"` in `workers/api/wrangler.toml` and `workers/api/wrangler.public.toml`
+   - `ECONOMY_DECIDE_ENABLED="false"`, `ECONOMY_DECIDE_DAILY_CAP="0"`, and `ECONOMY_INGEST_ENABLED="false"` in `workers/economy/wrangler.toml`
+3. Authenticate Wrangler against the Ciutatis account (`b9f5ebc6c05975fab56f056782461b77`).
+4. If the change includes D1 migrations, apply them before the workers that need the new schema:
+
+```sh
+cd workers/api
+pnpm exec wrangler d1 migrations apply ciutatis-db --remote
+```
+
+Secrets stay out of git. Set them with `wrangler secret put` as described in `workers/api/README.md`.
+
+## Why some deploys pass `--env=""`
+
+`workers/api/wrangler.toml` and `apps/landing/wrangler.toml` declare named environments `[env.production]` and `[env.staging]`. Those named blocks set only the worker name. They do not repeat D1, R2, KV, vars, or service bindings.
+
+Wrangler does not inherit those bindings into a named environment. A deploy with `--env production` would publish a worker without `DB`, `ASSETS`, `CIUTATIS_SESSIONS`, or `ECONOMY`.
+
+`--env=""` selects the top-level config, which has the live bindings. Use it for `ciutatis-admin-api` and `ciutatis-web`.
+
+The other live workers have no named environments. Deploy them without `--env`.
+
+## Deploy each worker
+
+Deploy only the workers whose code or config changed. When several workers change, use this order so service bindings point at workers that already exist:
+
+1. `ciutatis-admin-api`
+2. `ciutatis-api`
+3. `ciutatis-economy`
+4. `ciutatis-web`
+5. `ciutatis-dispatcher`
+6. `ciutatis-status`
+
+### `ciutatis-admin-api`
+
+```sh
+cd workers/api
+pnpm exec wrangler deploy --env=""
+```
+
+This publishes `workers/api/wrangler.toml`: `admin.ciutatis.com/api/*` and `ciutatis.com/api/public/*`.
+
+### `ciutatis-api`
+
+```sh
+cd workers/api
+pnpm exec wrangler deploy --config wrangler.public.toml
+```
+
+This publishes `ciutatis.com/api/*` and `www.ciutatis.com/api/*`. Do not pass `--config wrangler.toml` here: that file is the admin API.
+
+### `ciutatis-economy`
+
+```sh
+cd workers/economy
+pnpm exec wrangler deploy
+```
+
+Confirm the deploy output still shows `ECONOMY_DECIDE_ENABLED="false"`, `ECONOMY_DECIDE_DAILY_CAP="0"`, and `ECONOMY_INGEST_ENABLED="false"`.
+
+### `ciutatis-web`
+
+```sh
+pnpm --filter @ciutatis/landing exec opennextjs-cloudflare build
+pnpm --filter @ciutatis/landing exec wrangler deploy --env=""
+```
+
+`pnpm --filter @ciutatis/landing deploy` builds and deploys, but it does not pass `--env=""`. Prefer the two commands above so Wrangler uses the top-level bindings, including the `ECONOMY` service binding.
+
+### `ciutatis-dispatcher`
+
+```sh
+cd workers/dispatcher
+pnpm exec wrangler deploy
+```
+
+Deploy the dispatcher after `ciutatis-web` when both changed. The dispatcher binds `LANDING` to `ciutatis-web`.
+
+### `ciutatis-status`
+
+```sh
+cd workers/status
+pnpm exec wrangler deploy
+```
+
+## Data refresh workflows
+
+These workflows open a pull request. They do not deploy.
+
+### Civic data
+
+Workflow: `.github/workflows/civic-data-refresh.yml`
+
+- Schedule: Mondays at 12:00 UTC
+- Manual run: GitHub Actions → Civic data refresh → Run workflow
+- Local equivalent:
+
+```sh
+node --test apps/landing/scripts/civic-data/pba-municipios.test.mjs apps/landing/scripts/civic-data/compare.test.mjs
+node apps/landing/scripts/civic-data/pba-municipios.mjs
+```
+
+The job tests the scripts, rebuilds `apps/landing/public/data/municipios/`, and opens or updates `civic-data/refresh` when the numbers changed. Review and merge that pull request, then deploy `ciutatis-web`.
+
+### Economy snapshot
+
+Workflow: `.github/workflows/economy-data-refresh.yml`
+
+- Schedule: weekdays at 12:00 UTC
+- Manual run: GitHub Actions → Economy data refresh → Run workflow
+- The job sets `ECONOMY_DECIDE_ENABLED=false`
+- Local equivalent:
+
+```sh
+pnpm --filter @ciutatis/economy snapshot-check
+pnpm --filter @ciutatis/economy typecheck
+pnpm --filter @ciutatis/economy test
+pnpm --filter @ciutatis/economy refresh
+```
+
+The job opens or updates `economy-data/refresh` when `packages/economy/snapshots/` changed. Review and merge that pull request, then deploy `ciutatis-economy` if the worker reads the new snapshot from the repo or from R2 as your change requires.
+
+## Post-deploy smoke tests
+
+After the workers are live:
+
+```sh
+pnpm run smoke:prod
+```
+
+That runs `node scripts/smoke-prod.mjs`. It checks:
+
+- `https://ciutatis.com/`, `/en`, `/economy`, `/es/economia`, `/ar`
+- `https://ciutatis.com/api/health`
+- `https://ciutatis.com/api/economy/health`
+- `https://ciutatis.com/api/public/openapi.json`
+- `https://status.ciutatis.com/api/status`
+- a missing public route
+- security headers on `/`
+
+Useful variants:
+
+```sh
+pnpm run test:smoke-prod
+pnpm run smoke:prod -- --strict-404
+```
+
+`pnpm run test:smoke-prod` runs the smoke unit tests. `--strict-404` fails when a missing route does not return 404.
+
+`.github/workflows/post-deploy-smoke.yml` runs the same production probe every six hours and on manual dispatch.
+
+If smoke fails, do not raise Workers AI flags to "make the panel answer". Read the failing route, the worker that owns it, and `https://status.ciutatis.com/api/status`.
+
+## Rollback
+
+Wrangler keeps previous Worker versions. Roll back the worker that failed, then run `pnpm run smoke:prod` again.
+
+D1 rollback is a separate data operation. See `doc/ROLLBACK-PLAN.md` for export and restore commands. Do not drop production tables as a first response to a Worker error.

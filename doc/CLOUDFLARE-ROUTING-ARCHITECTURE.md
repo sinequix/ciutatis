@@ -1,6 +1,6 @@
 # Cloudflare Multi-App Routing Architecture Research
 
-> Current-state note (April 2026): this document is architecture research for the multi-app direction. The live public site at `ciutatis.com` is currently served from the main `ui` app, not from a separate landing worker.
+> Current-state note: this file is historical routing research. The live public site is `ciutatis-dispatcher` → `ciutatis-web`. See [`docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md).
 
 **Date**: April 3, 2026  
 **Scope**: Path-based vs subdomain-based routing for Ciudatis (public landing, admin, tenant instances)  

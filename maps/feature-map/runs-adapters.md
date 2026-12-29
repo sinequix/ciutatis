@@ -242,7 +242,7 @@ directory; it must remain unchanged, and the uploaded runtime must contain a
 real plugins directory with the guard and existing plugins. Under controlled memory pressure, record
 the cgroup OOM counters and verify that a killed tool can return an error while
 the agent continues. Local and SSH execution must keep their original shell
-environment. See the [adapter contract](../../docs/adapters/overview.md#opencode-sandbox-memory-pressure).
+environment. See the OpenCode sandbox memory-pressure notes in this section.
 These controls do not guarantee that every memory exhaustion preserves the agent.
 
 An explicit runner change starts a configuration revision and invalidates the

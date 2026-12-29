@@ -51,7 +51,7 @@
     "test:check-no-git-push": "node --test scripts/check-no-git-push.test.mjs",
     "test:install-sh-docker": "./scripts/test-install-sh-docker.sh",
     "test:hermes-gateway-smoke": "node --test scripts/smoke/hermes-gateway-smoke.test.mjs",
-    "docs:dev": "cd docs && npx mintlify dev",
+    "docs:dev": "node -e \"console.log('Read docs/README.md, docs/ARCHITECTURE.md and docs/DEPLOY.md')\"",
     "smoke:hermes-gateway-join": "./scripts/smoke/hermes-gateway-join.sh",
     "smoke:hermes-gateway-e2e": "./scripts/smoke/hermes-gateway-e2e.sh",
     "smoke:openclaw-join": "./scripts/smoke/openclaw-join.sh",

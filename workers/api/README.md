@@ -115,7 +115,11 @@ pnpm exec vitest run --root workers/api
 ## Deployment
 
 ```sh
-wrangler deploy
+# ciutatis-admin-api: use the top-level config, not --env production
+pnpm exec wrangler deploy --env=""
+
+# ciutatis-api
+pnpm exec wrangler deploy --config wrangler.public.toml
 ```
 
-See [doc/DEPLOYMENT-MODES.md](../../doc/DEPLOYMENT-MODES.md) for full deployment mode documentation.
+See [docs/DEPLOY.md](../../docs/DEPLOY.md) for the full worker deploy order, data-refresh workflows, and `pnpm run smoke:prod`.

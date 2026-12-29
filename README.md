@@ -58,6 +58,8 @@ The repository asks for Node 24.11 or newer. The data scripts alone also run on 
 | `apps/landing` | The public site at ciutatis.com (Next.js on Cloudflare) |
 | `apps/landing/scripts/civic-data` | Data download and validation scripts |
 | `workers/` | Cloudflare Workers behind the site: API, dispatcher, status and tenant runtime |
+| `docs/ARCHITECTURE.md` | Live workers, routes, and bindings |
+| `docs/DEPLOY.md` | Deploy, data refresh, and smoke tests |
 | `server/`, `ui/` | Internal operations panel, inherited from Paperclip |
 
 ## Roadmap

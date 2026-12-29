@@ -715,9 +715,8 @@ bootstrap credentials in Ciutatis secrets.
 Per-company provider vaults (multiple vault instances per provider, default
 vault selection, coming-soon GCP/Vault) can be configured from the board UI under
 `Organization Settings → Secrets → Vaults` or through the provider-config CLI
-commands above. See the
-[secrets deploy guide](../docs/deploy/secrets.md#provider-vaults) and
-[API reference](../docs/api/secrets.md#provider-vaults) for the contract.
+commands above. See [SECRETS-AWS-PROVIDER.md](SECRETS-AWS-PROVIDER.md) for the
+vault trust model.
 
 ## Approval Commands
 

@@ -347,7 +347,7 @@ CLI configuration support:
 Per-company provider vaults are configured in the board UI under
 `Company Settings → Secrets → Vaults`, backed by
 `/api/companies/{companyId}/secret-provider-configs`. The CLI does not own
-vault lifecycle today. See `docs/deploy/secrets.md` (`Provider Vaults` section)
+vault lifecycle today. See [SECRETS-AWS-PROVIDER.md](SECRETS-AWS-PROVIDER.md)
 for the operator model.
 
 Migration helper for existing inline env secrets:
