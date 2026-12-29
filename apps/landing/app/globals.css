@@ -159,6 +159,18 @@
     padding: 1.25rem;
   }
 
+  .civic-map-choropleth-tooltip {
+    border: 1px solid var(--border-strong);
+    background: white;
+    color: var(--ink);
+    box-shadow: 0 8px 20px rgb(28 25 23 / 0.12);
+  }
+
+  .leaflet-interactive:focus {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+
   @media (width >= 40rem) {
     .service-card {
       padding: 2rem;

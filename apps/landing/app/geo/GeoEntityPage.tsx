@@ -227,7 +227,15 @@ function GeoEntityPage({ locale, detail }: { locale: Locale; detail: GeoEntityDe
           )}
         </div>
 
-        <CivicMap locale={locale} className="h-[400px]" center={center} zoom={detail.level === "pais" ? 4 : detail.level === "provincia" ? 6 : 10} markers={markers} boundary={boundary} />
+        <CivicMap
+          locale={locale}
+          className={isBuenosAiresProvince(detail) ? "h-[560px]" : "h-[400px]"}
+          center={center}
+          zoom={detail.level === "pais" ? 4 : detail.level === "provincia" ? 6 : 10}
+          markers={markers}
+          boundary={boundary}
+          choropleth={isBuenosAiresProvince(detail)}
+        />
       </section>
 
       {detail.level === "municipio" ? <MunicipalFinanceSection locale={locale} geoId={detail.id} /> : null}
