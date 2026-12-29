@@ -8,7 +8,6 @@ import {
   BarChart3,
   Building2,
   CheckCircle2,
-  Check,
   ChevronDown,
   ChevronRight,
   FileSignature,
@@ -82,7 +81,12 @@ import { accountCopy } from "./account/copy";
 import { Message } from "./account/fields";
 import CivicMap from "./components/CivicMap";
 import { CommandPaletteTrigger } from "./components/CommandPalette";
-import { COUNTRIES, DEFAULT_COUNTRY } from "../lib/countries";
+import {
+  CollaborateCountryNotice,
+  CountryCoveragePanel,
+  CountrySelector,
+} from "./components/CountryCoverage";
+import { countryFromSearch, type Country } from "../lib/countries";
 import { jurisdictionLabel } from "../lib/geo-labels";
 import { SITE_REPOSITORY } from "../lib/site-meta";
 import { MAIN_CONTENT_ID, ariaCurrentPage, navLandmarkLabels } from "../lib/a11y";
@@ -129,10 +133,6 @@ const copy = {
       langSwitchLabel: "Ver esta página en español",
       menu: "Menu",
       close: "Close",
-      country: "Country",
-      countryCurrent: (name: string) => `Country: ${name}`,
-      countryOpen: "Provinces and municipios",
-      comingSoon: "Coming soon",
     },
     home: {
       eyebrow: "Open source GovOps",
@@ -507,10 +507,6 @@ const copy = {
       langSwitchLabel: "View this page in English",
       menu: "Menú",
       close: "Cerrar",
-      country: "País",
-      countryCurrent: (name: string) => `País: ${name}`,
-      countryOpen: "Provincias y municipios",
-      comingSoon: "Próximamente",
     },
     home: {
       eyebrow: "GovOps de código abierto",
@@ -1146,95 +1142,6 @@ function NavDropdown({
   );
 }
 
-/**
- * The country whose data the site shows. Argentina is the only one with data: it is the one chosen, and its
- * row opens its map of provinces and municipios. The others are listed as coming and cannot be chosen.
- */
-function CountrySelector({ locale }: { locale: Locale }) {
-  const t = copy[locale].nav;
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  const current = DEFAULT_COUNTRY;
-
-  useEffect(() => {
-    if (!open) return;
-    function onPointerDown(event: MouseEvent) {
-      if (!ref.current?.contains(event.target as Node)) setOpen(false);
-    }
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") setOpen(false);
-    }
-    document.addEventListener("mousedown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open]);
-
-  return (
-    // On a phone the button sits mid-row, so a panel hung from it would run off
-    // the screen: there the panel hangs from the header and spans its width.
-    <div ref={ref} className="sm:relative">
-      <button
-        type="button"
-        className="inline-flex items-center gap-1.5 rounded border border-[var(--border-strong)] px-2.5 py-1.5 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls="country-menu"
-        aria-label={t.countryCurrent(current.name[locale])}
-        onClick={() => setOpen((value) => !value)}
-      >
-        <Globe2 className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
-        <span className="hidden sm:inline">{current.name[locale]}</span>
-        <span className="uppercase tracking-widest sm:hidden">{current.code}</span>
-        <ChevronDown className={`h-3.5 w-3.5 text-[var(--muted-strong)] transition-transform ${open ? "rotate-180" : ""}`} aria-hidden="true" />
-      </button>
-      <div
-        id="country-menu"
-        role="menu"
-        aria-label={t.country}
-        aria-hidden={!open}
-        className={`absolute left-4 right-4 top-full z-50 mt-1 rounded sm:left-auto sm:right-0 sm:w-64 border border-[var(--border)] bg-white py-1.5 shadow-sm ${open ? "" : "invisible pointer-events-none"}`}
-      >
-        <p className="px-3.5 pb-1.5 pt-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--muted-strong)]">{t.country}</p>
-        {COUNTRIES.map((country) =>
-          country.available ? (
-            <a
-              key={country.code}
-              role="menuitemradio"
-              aria-checked={country.code === current.code}
-              href={geoPath(locale, `/${country.code}`)}
-              tabIndex={open ? 0 : -1}
-              className="flex items-center justify-between gap-3 px-3.5 py-2 text-sm font-semibold text-[var(--ink)] transition-colors hover:bg-[var(--panel-strong)]"
-              onClick={() => setOpen(false)}
-            >
-              <span className="flex items-center gap-2">
-                <Check className={`h-3.5 w-3.5 text-[var(--accent)] ${country.code === current.code ? "" : "invisible"}`} aria-hidden="true" />
-                {country.name[locale]}
-              </span>
-              <span className="text-[11px] font-medium text-[var(--muted-strong)]">{t.countryOpen}</span>
-            </a>
-          ) : (
-            <div
-              key={country.code}
-              role="menuitemradio"
-              aria-checked={false}
-              aria-disabled="true"
-              className="flex cursor-not-allowed items-center justify-between gap-3 px-3.5 py-2 text-sm text-[var(--muted-strong)]"
-            >
-              <span className="pl-[1.375rem]">{country.name[locale]}</span>
-              <span className="rounded-full border border-[var(--border-strong)] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--muted-strong)]">
-                {t.comingSoon}
-              </span>
-            </div>
-          ),
-        )}
-      </div>
-    </div>
-  );
-}
-
 function SiteFooter({ locale, route }: { locale: Locale; route: PublicRoute }) {
   const t = copy[locale];
   const core: Array<Exclude<PublicRoute, "region" | "home" | "account">> = [
@@ -1291,6 +1198,8 @@ function HomePage({ locale }: { locale: Locale }) {
       />
       <Divider />
       <EconomyHighlight locale={locale} />
+      <Divider />
+      <CountryCoveragePanel locale={locale} />
       <Divider />
       <PublicSurfaces locale={locale} />
       <Divider />
@@ -1730,6 +1639,7 @@ function ExplorePage({ locale }: { locale: Locale }) {
   return (
     <section className="space-y-12">
       <Hero eyebrow={t.eyebrow} title={t.title} subtitle={t.subtitle} icon={<MapPin className="h-3.5 w-3.5 text-[var(--accent)]" />} />
+      <CountryCoveragePanel locale={locale} />
       {/* Mobile flow: search → map → results. On lg the map moves to a sticky
           right column spanning both left-column cards. Base grid-cols-1 keeps
           the implicit column from stretching to intrinsic content width. */}
@@ -1968,6 +1878,11 @@ function CollaboratePage({ locale }: { locale: Locale }) {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<CollaborateResult | null>(null);
+  const [proposedCountry, setProposedCountry] = useState<Country | null>(null);
+
+  useEffect(() => {
+    setProposedCountry(countryFromSearch(window.location.search));
+  }, []);
 
   async function upload(file: File) {
     setError(null);
@@ -2018,6 +1933,8 @@ function CollaboratePage({ locale }: { locale: Locale }) {
         subtitle={t.subtitle}
         icon={<UploadCloud className="h-3.5 w-3.5 text-[var(--accent)]" />}
       />
+
+      {proposedCountry ? <CollaborateCountryNotice locale={locale} country={proposedCountry} /> : null}
 
       <div className="grid gap-8 lg:grid-cols-3">
         {t.steps.map((step, index) => (
