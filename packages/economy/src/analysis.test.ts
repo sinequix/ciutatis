@@ -998,6 +998,7 @@ describe("chat grammar for crosses, events, auctions and routes", () => {
     // What the communiqués add: how much was bid, and the rate each auction cut at. "Tasa de corte" is not "tasas".
     assert.deepEqual(added(ask("cuánto se ofertó en las licitaciones del tesoro").actions).map((draft) => draft.view), ["demand"]);
     assert.deepEqual(added(ask("las tasas de corte de las licitaciones").actions).map((draft) => draft.view), ["cuts"]);
+    assert.deepEqual(added(ask("el calendario de licitaciones del tesoro").actions).map((draft) => draft.view), ["calendar"]);
     assert.deepEqual(added(ask("la demanda y la curva de las licitaciones").actions).map((draft) => draft.view), ["demand", "cuts"]);
     assert.deepEqual(added(ask("Treasury auctions: bid to cover and cut-off rates", blank, "en").actions).map((draft) => draft.view), ["demand", "cuts"]);
     assert.deepEqual(added(ask("licitaciones del tesoro").actions).map((draft) => [draft.kind, draft.view]), [["auctions", undefined]]);

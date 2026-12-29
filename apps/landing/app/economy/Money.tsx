@@ -1066,7 +1066,7 @@ export function AuctionsBody({ widget, context, tall = false }: { widget: Widget
   const ratio = treasury.totals.repaid > 0 ? treasury.totals.borrowed / treasury.totals.repaid : null;
   // Demand and cut rates come from the result communiqués, not from the placements file: the placements'
   // channel filter, figures and notes do not apply to them.
-  const results = view === "demand" || view === "cuts";
+  const results = view === "demand" || view === "cuts" || view === "calendar";
   // A range that ends before the first placement has no placements to sum: say so rather than show zeros.
   const before = first != null && range.to < first;
   // The placements' own charts start at the first placement: a range back to 2017 (the communiqués) would leave years blank.
@@ -1119,7 +1119,7 @@ export function AuctionsBody({ widget, context, tall = false }: { widget: Widget
       </div>
 
       <div className="mt-2">
-        {results ? <AuctionResultsView view={view} currency={currency} context={context} tall={tall} /> : null}
+        {results ? <AuctionResultsView view={view as "demand" | "cuts" | "calendar"} currency={currency} context={context} tall={tall} /> : null}
 
         {view === "placed" ? (
           placed.series.length === 0 ? (

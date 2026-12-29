@@ -3,6 +3,7 @@ import {
   AUCTION_RESULT_KINDS,
   SERIES,
   auctionChannel,
+  auctionCalendarSummary,
   auctionDemand,
   auctionSummary,
   compareFlow,
@@ -299,7 +300,7 @@ export function CompareAuctions({ widget, comparing }: { widget: WidgetSpec; com
   const stretches = useStretches(comparing);
   const [currency, setCurrency] = useState<PaymentCurrency>("ARS");
   const view = widget.view ?? "placed";
-  const communiques = view === "demand" || view === "cuts";
+  const communiques = view === "demand" || view === "cuts" || view === "calendar";
   const { data, error } = useLoaded(
     async () => (view === "rollover" ? {} : communiques ? { cuts: await loadResults() } : { records: await loadPlacements() }) as { cuts?: AuctionCut[]; records?: AuctionRecord[] },
     view === "rollover" ? "none" : communiques ? "results" : "placements",
@@ -353,6 +354,33 @@ export function CompareAuctions({ widget, comparing }: { widget: WidgetSpec; com
       const first = all.reduce<string | null>((low, cut) => (low == null || cut.date < low ? cut.date : low), null);
       if (!first) return { sections: [], first: null, corner: "", notes: [], ids: [] };
       const parts = stretches.map((stretch) => ({ months: coveredMonths(stretch, first), cuts: all.filter((cut) => within(cut.date, stretch)) }));
+      if (view === "calendar") {
+        // The stretch bounds, not the first and last auction inside it: a month with no auction still has maturities.
+        const byStretch = stretches.map((stretch) => auctionCalendarSummary(data.cuts ?? [], { currency, from: stretch.from, to: stretch.to }));
+        return {
+          sections: [
+            {
+              id: "calendar",
+              rows: [
+                percent("rate", r.effectiveRate, byStretch.map((sum) => (sum.effectiveRate == null ? null : sum.effectiveRate * 100))),
+                percent("rollover", r.rolloverRatio, byStretch.map((sum) => (sum.rollover == null ? null : sum.rollover * 100))),
+              ],
+            },
+            {
+              id: "money",
+              title: c.perMonth,
+              rows: scaled([
+                amount("awarded", r.awardedAmount, byStretch.map((sum) => sum.awarded)),
+                amount("maturing", r.amountDue, byStretch.map((sum) => sum.maturing)),
+              ]),
+            },
+          ],
+          first,
+          corner: r.faceValue(currency),
+          notes: [r.calendarNote, r.sourceCalendar],
+          ids: [],
+        };
+      }
       if (view === "demand") {
         const sums = parts.map(({ months, cuts }) => {
           if (months == null) return null;

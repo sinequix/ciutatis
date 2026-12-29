@@ -69,7 +69,7 @@ export type FlowId = (typeof FLOW_IDS)[number];
  * the placements, and as cut in each auction), what was rolled over, the swaps between instruments, and each
  * placement with whether it was a new issue.
  */
-export const AUCTION_VIEWS = ["placed", "demand", "rates", "cuts", "rollover", "routes", "table"] as const;
+export const AUCTION_VIEWS = ["placed", "demand", "rates", "cuts", "calendar", "rollover", "routes", "table"] as const;
 export type AuctionView = (typeof AUCTION_VIEWS)[number];
 
 export const MAX_WIDGETS = 24;
