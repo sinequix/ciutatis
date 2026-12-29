@@ -1,7 +1,7 @@
 import type { NextConfig } from "next";
 import { withSentryConfig } from "@sentry/nextjs";
 import { LEGACY_REDIRECTS } from "./lib/routes";
-import { adminSecurityHeaders, publicSecurityHeaders } from "./lib/security-headers";
+import { adminSecurityHeaders, embedSecurityHeaders, publicSecurityHeaders } from "./lib/security-headers";
 
 // Public API origin for local `next dev`. Production apex routes /api via the
 // dispatcher; landing-only local runs need this rewrite or /api/* falls through
@@ -29,12 +29,36 @@ const nextConfig: NextConfig = {
         headers: adminSecurityHeaders(),
       },
       {
-        source: "/((?!admin).*)",
+        source: "/((?!admin|economy/embed|en/economy/embed|es/economia/embed).*)",
         headers: publicSecurityHeaders(),
       },
       {
         source: "/",
         headers: publicSecurityHeaders(),
+      },
+      {
+        source: "/economy/embed",
+        headers: embedSecurityHeaders(),
+      },
+      {
+        source: "/economy/embed/",
+        headers: embedSecurityHeaders(),
+      },
+      {
+        source: "/en/economy/embed",
+        headers: embedSecurityHeaders(),
+      },
+      {
+        source: "/en/economy/embed/",
+        headers: embedSecurityHeaders(),
+      },
+      {
+        source: "/es/economia/embed",
+        headers: embedSecurityHeaders(),
+      },
+      {
+        source: "/es/economia/embed/",
+        headers: embedSecurityHeaders(),
       },
     ];
   },

@@ -1,8 +1,9 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
-import { ChartLine, Maximize2, Minimize2, Table2 } from "lucide-react";
-import { widgetTitle, type WidgetSpan, type WidgetSpec } from "@ciutatis/economy";
+import { ChartLine, Check, Code2, Maximize2, Minimize2, Table2 } from "lucide-react";
+import { seriesRefIds, widgetTitle, type WidgetSpan, type WidgetSpec } from "@ciutatis/economy";
 import { ChartScale, useChartScale } from "./Chart";
 import { isCompared } from "./Compare";
+import { iframeSnippet, toYearMonth } from "./embed";
 import { InfoButton } from "./Info";
 import { HighlightRing } from "./Motion";
 import { drawnRefs, refUnofficial, type PanelContext } from "./lib";
@@ -83,8 +84,10 @@ export function CardFrame({
   const { t } = context;
   const [table, setTable] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [embedCopy, setEmbedCopy] = useState<"" | "ok" | "failed">("");
   const [body, scale] = useChartScale<HTMLDivElement>(expanded);
   const view: CardView = { table, expanded, setTable, setExpanded };
+  const embedSeries = widget.series[0] ? seriesRefIds(widget.series[0])[0] : undefined;
   // The kinds that have a second reading as rows. With a comparison on, all but the chart have their figures in the card already.
   const hasTable = widget.kind === "chart" || (!isCompared(widget, context.compare) && ["scatter", "regression", "event", "sankey"].includes(widget.kind));
 
@@ -127,6 +130,35 @@ export function CardFrame({
         <div className="ml-auto flex shrink-0 items-center gap-0.5">
           <InfoButton widget={widget} title={title} context={context} className={CARD_BUTTON} />
           {before?.(view)}
+          {embedSeries ? (
+            <button
+              type="button"
+              onClick={() => {
+                const snippet = iframeSnippet({
+                  locale: context.locale,
+                  seriesId: embedSeries,
+                  from: toYearMonth(context.range.from),
+                  to: toYearMonth(context.range.to),
+                  title: titleFor(widget, context),
+                });
+                void navigator.clipboard.writeText(snippet).then(
+                  () => {
+                    setEmbedCopy("ok");
+                    window.setTimeout(() => setEmbedCopy(""), 2200);
+                  },
+                  () => {
+                    setEmbedCopy("failed");
+                    window.setTimeout(() => setEmbedCopy(""), 2200);
+                  },
+                );
+              }}
+              className={CARD_BUTTON}
+              aria-label={embedCopy === "ok" ? t.embedCopied : embedCopy === "failed" ? t.embedCopyFailed : t.copyEmbed}
+              title={embedCopy === "ok" ? t.embedCopied : embedCopy === "failed" ? t.embedCopyFailed : t.copyEmbed}
+            >
+              {embedCopy === "ok" ? <Check className="h-3.5 w-3.5" /> : <Code2 className="h-3.5 w-3.5" />}
+            </button>
+          ) : null}
           {hasTable ? (
             <button
               type="button"

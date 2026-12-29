@@ -65,10 +65,23 @@ export function publicContentSecurityPolicy(nodeEnv = process.env.NODE_ENV): str
   return nodeEnv === "production" ? PUBLIC_CONTENT_SECURITY_POLICY : DEV_CONTENT_SECURITY_POLICY;
 }
 
+/** Same public policy, with framing open so a news site can host the chart. */
+export function embedContentSecurityPolicy(nodeEnv = process.env.NODE_ENV): string {
+  return publicContentSecurityPolicy(nodeEnv).replace("frame-ancestors 'self'", "frame-ancestors *");
+}
+
 export function publicSecurityHeaders(nodeEnv = process.env.NODE_ENV): Array<{ key: string; value: string }> {
   return [
     { key: "Content-Security-Policy", value: publicContentSecurityPolicy(nodeEnv) },
     ...BASE_SECURITY_HEADERS,
+  ];
+}
+
+/** Embed routes omit X-Frame-Options: DENY and SAMEORIGIN both block a third-party iframe. */
+export function embedSecurityHeaders(nodeEnv = process.env.NODE_ENV): Array<{ key: string; value: string }> {
+  return [
+    { key: "Content-Security-Policy", value: embedContentSecurityPolicy(nodeEnv) },
+    ...BASE_SECURITY_HEADERS.filter((header) => header.key !== "X-Frame-Options"),
   ];
 }
 

@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CONTENT_SECURITY_POLICY, SECURITY_HEADERS, withSecurityHeaders } from "./security-headers.ts";
+import {
+  CONTENT_SECURITY_POLICY,
+  EMBED_CONTENT_SECURITY_POLICY,
+  SECURITY_HEADERS,
+  isEmbedPath,
+  withSecurityHeaders,
+} from "./security-headers.ts";
 
 test("public security headers include the required browser protections", () => {
   assert.equal(SECURITY_HEADERS["X-Frame-Options"], "SAMEORIGIN");
@@ -37,4 +43,19 @@ test("withSecurityHeaders writes the policy onto an existing response", async ()
   assert.equal(secured.headers.get("Referrer-Policy"), "strict-origin-when-cross-origin");
   assert.equal(secured.headers.get("X-Frame-Options"), "SAMEORIGIN");
   assert.equal(secured.headers.get("Content-Security-Policy"), CONTENT_SECURITY_POLICY);
+});
+
+test("economy embed paths allow any ancestor and drop X-Frame-Options", async () => {
+  assert.equal(isEmbedPath("/economy/embed"), true);
+  assert.equal(isEmbedPath("/es/economia/embed"), true);
+  assert.equal(isEmbedPath("/economy"), false);
+  assert.match(EMBED_CONTENT_SECURITY_POLICY, /frame-ancestors \*/);
+  const upstream = new Response("chart", {
+    status: 200,
+    headers: { "x-frame-options": "SAMEORIGIN", "content-security-policy": CONTENT_SECURITY_POLICY },
+  });
+  const secured = withSecurityHeaders(upstream, "/es/economia/embed");
+  assert.equal(secured.headers.get("X-Frame-Options"), null);
+  assert.equal(secured.headers.get("Content-Security-Policy"), EMBED_CONTENT_SECURITY_POLICY);
+  assert.equal(await secured.text(), "chart");
 });

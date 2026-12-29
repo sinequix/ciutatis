@@ -1453,6 +1453,6 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    return withSecurityHeaders(await handleRequest(request, env));
+    return withSecurityHeaders(await handleRequest(request, env), new URL(request.url).pathname);
   },
 };

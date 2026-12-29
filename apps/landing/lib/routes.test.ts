@@ -46,6 +46,9 @@ test("only a real public address is a page; anything else is not found", () => {
     "/economy",
     "/en/economy",
     "/es/economia",
+    "/economy/embed",
+    "/en/economy/embed",
+    "/es/economia/embed",
     "/ar",
     "/en/ar",
     "/ar/municipio/7000-tandil",
@@ -108,6 +111,9 @@ test("the addresses that existed keep their page and their language", () => {
   assert.deepEqual(resolveRoute("/economy/p/x1"), { locale: "en", route: "economy" });
   assert.deepEqual(resolveRoute("/en/economy/p/x1"), { locale: "en", route: "economy" });
   assert.deepEqual(resolveRoute("/es/economia/p/x1"), { locale: "es", route: "economy" });
+  assert.deepEqual(resolveRoute("/economy/embed"), { locale: "en", route: "economy" });
+  assert.deepEqual(resolveRoute("/en/economy/embed"), { locale: "en", route: "economy" });
+  assert.deepEqual(resolveRoute("/es/economia/embed"), { locale: "es", route: "economy" });
 });
 
 test("the Spanish home is the root, and /es stays as another address of it", () => {
@@ -311,6 +317,9 @@ test("the script of the layout says the language that resolveRoute() reads", () 
     "/economy/p/x1",
     "/en/economy/p/x1",
     "/es/economia/p/x1",
+    "/economy/embed",
+    "/en/economy/embed",
+    "/es/economia/embed",
     "/portal/ciutatis",
     "/portal/requests/abc-123",
     "/portal/ciutatis/r/tan-1",
