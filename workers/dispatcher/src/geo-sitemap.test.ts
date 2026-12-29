@@ -12,4 +12,6 @@ test("geo sitemap lastmod prefers the municipios dataset date when it is newer",
   );
   assert.match(xml, /<lastmod>2026-12-21<\/lastmod>/);
   assert.doesNotMatch(xml, /2026-07-10/);
+  const undated = buildGeoSitemapXml([{ path_prefix: "/ar/municipio/060427-la-matanza", updated_at: 0 }], null);
+  assert.doesNotMatch(undated, /<lastmod>/);
 });

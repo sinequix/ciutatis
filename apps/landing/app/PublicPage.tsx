@@ -18,10 +18,13 @@ export function pathFromPrefixedSlug(prefix: string, slug?: string[]): string {
   return slug?.length ? `${prefix}/${slug.join("/")}` : prefix;
 }
 
+// Entity metadata from the geo reference layer, fetched server-side (region
+// pages render dynamically on the worker; the two SSG samples fetch at build).
 async function loadGeoMetadata(path: string, locale: Locale): Promise<Metadata | null> {
   const lookup = await lookupGeoEntity(path);
   if (lookup.status !== "found") return null;
   const kind = jurisdictionLabel(locale, lookup.entity.jurisdictionType).toLowerCase();
+  // Id-based aliases canonicalize to the entity's real path.
   return geoMetadata(locale, path, lookup.entity, kind);
 }
 
@@ -43,12 +46,15 @@ export async function publicPageMetadata(path: string, searchParams?: GeoSearchP
     return requestMetadata(state.locale, state.portalSlug, state.portalPublicId, lookup);
   }
   if (state.route === "portal" && state.portalSlug) {
+    // The portal of an institution is read on the server for its name. One that is missing is still a page,
+    // with status 200, that says so, and is kept out of the index. A failure of ours says nothing of it.
     const lookup = await fetchInstitution(state.portalSlug, {
       base: process.env.API_INTERNAL_BASE || "https://admin.ciutatis.com",
       signal: AbortSignal.timeout(4000),
     });
     return institutionMetadata(state.locale, state.portalSlug, lookup);
   }
+  // Non-indexable routes (e.g. account) get robots noindex via the registry.
   return buildMetadata(state.locale, state.route);
 }
 

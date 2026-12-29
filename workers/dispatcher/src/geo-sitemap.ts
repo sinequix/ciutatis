@@ -23,7 +23,8 @@ export function buildGeoSitemapXml(
   const urls = rows
     .map((row) => {
       const lastmod = geoSitemapLastmod(Number(row.updated_at), datasetUpdatedAt);
-      return `<url><loc>${origin}${row.path_prefix}</loc><lastmod>${lastmod}</lastmod></url>`;
+      const lastmodTag = lastmod ? `<lastmod>${lastmod}</lastmod>` : "";
+      return `<url><loc>${origin}${row.path_prefix}</loc>${lastmodTag}</url>`;
     })
     .join("");
   return `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls}</urlset>`;

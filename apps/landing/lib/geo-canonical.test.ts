@@ -139,6 +139,8 @@ test("sitemap lastmod uses the later of the geo row and the municipios dataset d
   assert.match(xml, /<loc>https:\/\/ciutatis.com\/ar\/municipio\/060427-la-matanza<\/loc>/);
   assert.match(xml, /<lastmod>2026-12-21<\/lastmod>/);
   assert.doesNotMatch(xml, /<lastmod>2026-07-10<\/lastmod>/);
+  const undated = buildGeoSitemapXml([{ pathPrefix: "/ar/municipio/060427-la-matanza", updatedAt: 0 }], null);
+  assert.doesNotMatch(undated, /<lastmod>/);
 });
 
 test("the committed municipios index exposes the dataset retrievedAt used as sitemap lastmod", async () => {
