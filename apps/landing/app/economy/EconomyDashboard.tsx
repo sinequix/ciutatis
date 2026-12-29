@@ -9,6 +9,7 @@ import { calendarToday, panelFreshness } from "./freshness";
 import { compareOf, shareFragment, type CompareSpec, type DashboardAction, type DashboardState, type PresetId, type WidgetSpec } from "@ciutatis/economy";
 import type { Locale } from "../../lib/routes";
 import { Builder } from "./Builder";
+import { Calculator } from "./Calculator";
 import { CARD_GRID } from "./Card";
 import { ChatPanel } from "./Chat";
 import { Timeline } from "./Timeline";
@@ -590,6 +591,8 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
       <div className={`${shell} flex items-start gap-4 pt-3`}>
         <div className="@container min-w-0 flex-1">
           <ViewsBar locale={locale} t={t} view={view} modified={modified} onView={openView} onReset={resetView} />
+
+          <Calculator index={loaded.index} locale={locale} today={loaded.today} />
 
           {kept ? (
             <div role="status" className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-[var(--border-strong)] bg-[var(--panel)] px-3 py-2 text-xs text-[var(--ink)]">

@@ -203,6 +203,34 @@ export {
   reservesBridge,
   retailWholesaleGap,
 } from "./derive.js";
+export {
+  CALCULATOR_IPC_ID,
+  CALCULATOR_MEP_FX_ID,
+  CALCULATOR_OFFICIAL_FX_ID,
+  CALCULATOR_US_CPI_IDS,
+  calculateEconomy,
+  convertByFx,
+  updateByIpc,
+} from "./calculator.js";
+export type {
+  CalculatorCurrency,
+  CalculatorFailure,
+  CalculatorFailureReason,
+  CalculatorMarket,
+  CalculatorMode,
+  CombinedInput,
+  CombinedResult,
+  CombinedSuccess,
+  FxInput,
+  FxResult,
+  FxSide,
+  FxSuccess,
+  IpcInput,
+  IpcResult,
+  IpcSuccess,
+  RealExchangeReading,
+  SeriesCitation,
+} from "./calculator.js";
 export { DEFAULT_VIEW, allowRequest, guide, viewFromUnknown } from "./guide.js";
 export { MILESTONES, TERMS } from "./milestones.js";
 export type { Milestone } from "./milestones.js";
