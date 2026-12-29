@@ -596,6 +596,8 @@ describe("buildBrowserSentryInitOptions", () => {
 
     expect(options.sendDefaultPii).toBe(false);
     expect(options.tracesSampleRate).toBe(0);
+    expect(options.replaysSessionSampleRate).toBe(0);
+    expect(options.replaysOnErrorSampleRate).toBe(0);
   });
 
   it("ignores only Firefox for iOS's injected-script errors", async () => {
