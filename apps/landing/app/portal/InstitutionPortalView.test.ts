@@ -128,6 +128,8 @@ test("each request shows its title, summary, status, category, place and referen
   }
   assert.ok(html.includes("2 pedidos, 1 abierto"));
   assert.equal([...html.matchAll(/<li/g)].length, 2);
+  assert.ok(html.includes('href="/es/portal/mun-municipalidad-de-tandil/r/mun-12-abcdef"'));
+  assert.ok(draw("en", found, list).includes('href="/portal/mun-municipalidad-de-tandil/r/mun-12-abcdef"'));
 
   const english = draw("en", found, list);
   for (const text of ["In progress", "Infrastructure", "Resolved", "Safety", "2 requests, 1 open"]) assert.ok(english.includes(text), text);

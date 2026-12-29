@@ -3,9 +3,9 @@ import { notFound } from "next/navigation";
 import PublicApp from "./PublicApp";
 import { isPublicPath, resolveRoute, type Locale } from "../lib/routes";
 import { jurisdictionLabel } from "../lib/geo-labels";
-import { fetchInstitution } from "../lib/institution-portal";
+import { fetchInstitution, fetchPublicRequest } from "../lib/institution-portal";
 import { pageJsonLd, serializeJsonLd, type JsonLdGeo } from "../lib/json-ld";
-import { buildMetadata, fallbackGeoMetadata, geoMetadata, institutionMetadata } from "../lib/site-meta";
+import { buildMetadata, fallbackGeoMetadata, geoMetadata, institutionMetadata, requestMetadata } from "../lib/site-meta";
 
 export function pathFromSlug(slug?: string[]): string {
   return `/${(slug ?? []).join("/")}`;
@@ -53,6 +53,14 @@ export async function publicPageMetadata(path: string): Promise<Metadata> {
     const geo = state.regionPath ? await loadGeoMetadata(state.regionPath, state.locale) : null;
     if (geo) return geo;
     return fallbackGeoMetadata(state.locale, state.regionPath);
+  }
+  if (state.route === "portal" && state.portalSlug && state.portalPublicId) {
+    const lookup = await fetchPublicRequest(state.portalPublicId, {
+      slug: state.portalSlug,
+      base: process.env.API_INTERNAL_BASE || "https://admin.ciutatis.com",
+      signal: AbortSignal.timeout(4000),
+    });
+    return requestMetadata(state.locale, state.portalSlug, state.portalPublicId, lookup);
   }
   if (state.route === "portal" && state.portalSlug) {
     // The portal of an institution is read on the server for its name. One that is missing is still a page,

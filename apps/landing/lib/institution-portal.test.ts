@@ -12,6 +12,7 @@ import {
   brandColor,
   fetchInstitution,
   fetchInstitutionRequests,
+  fetchPublicRequest,
   isRequestFinished,
   logoPath,
   requestBody,
@@ -276,4 +277,65 @@ test("the requests of an institution are a list, also an empty one, or null when
   asked = answer(() => Response.json([]));
   await fetchInstitutionRequests("a b&c");
   assert.deepEqual(asked, ["/api/public/requests?institutionSlug=a%20b%26c"]);
+});
+
+const requestDetail = {
+  ...request,
+  publicDescription: "Hay un bache.",
+  updates: [],
+  replyMode: "none" as const,
+  viewerCanReply: false,
+  timeline: [
+    {
+      id: "u1",
+      kind: "received" as const,
+      at: request.createdAt,
+      actorLabel: "Ciutatis Portal",
+      body: "Request received and published after privacy protection.",
+      status: "received" as const,
+    },
+  ],
+  metrics: { elapsedMs: 1000, firstResponseMs: null, resolvedMs: null },
+};
+
+test("one public request is read with its timeline, or said missing, or failed", async () => {
+  let asked = answer(() => Response.json(requestDetail));
+  assert.deepEqual(await fetchPublicRequest("ciu-12-abcdef", { slug: "ciu-ciutatis" }), {
+    status: "found",
+    request: requestDetail,
+  });
+  assert.deepEqual(asked, ["/api/public/requests/ciu-12-abcdef"]);
+
+  answer(() => new Response("missing", { status: 404 }));
+  assert.deepEqual(await fetchPublicRequest("no-such"), { status: "missing" });
+
+  answer(() => Response.json({ ...requestDetail, institutionSlug: "otra-institucion" }));
+  assert.deepEqual(await fetchPublicRequest("ciu-12-abcdef", { slug: "ciu-ciutatis" }), { status: "missing" });
+
+  // An older API that still answers without a timeline is accepted, with an empty one.
+  answer(() =>
+    Response.json({
+      ...request,
+      publicDescription: "Hay un bache.",
+      updates: [],
+      replyMode: "none",
+      viewerCanReply: false,
+    }),
+  );
+  const older = await fetchPublicRequest("ciu-12-abcdef");
+  assert.equal(older.status, "found");
+  if (older.status === "found") {
+    assert.deepEqual(older.request.timeline, []);
+    assert.deepEqual(older.request.metrics, { elapsedMs: 0, firstResponseMs: null, resolvedMs: null });
+  }
+
+  answer(() => new Response("upstream", { status: 502 }));
+  assert.deepEqual(await fetchPublicRequest("ciu-12-abcdef"), { status: "failed" });
+
+  answer(() => Response.json({ ok: true }));
+  assert.deepEqual(await fetchPublicRequest("ciu-12-abcdef"), { status: "failed" });
+
+  asked = answer(() => Response.json(requestDetail));
+  await fetchPublicRequest("a b&c");
+  assert.deepEqual(asked, ["/api/public/requests/a%20b%26c"]);
 });

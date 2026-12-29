@@ -29,6 +29,7 @@ import {
 import { conflict, forbidden, notFound } from "./errors.js";
 import { hashToken } from "./crypto.js";
 import { canWakeHostedAgent } from "./hosted-heartbeats.js";
+import { buildPublicRequestTimeline } from "./public-request-timeline.js";
 
 export interface NominatimResult {
   place_id: number;
@@ -631,6 +632,22 @@ export function publicPortalService(db: any) {
       .where(eq(publicRequestUpdates.publicRequestId, row.id))
       .orderBy(publicRequestUpdates.createdAt);
 
+    const publishedUpdates = updates.map((update: any) => ({
+      id: update.id,
+      kind: update.kind,
+      actorLabel: update.actorLabel,
+      body: update.body,
+      createdAt: update.createdAt,
+    }));
+    const built = buildPublicRequestTimeline({
+      publicId: row.publicId,
+      publicStatus: row.publicStatus,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+      updates: publishedUpdates,
+      now: new Date().toISOString(),
+    });
+
     return {
       publicId: row.publicId,
       issueId: row.issueId,
@@ -647,15 +664,11 @@ export function publicPortalService(db: any) {
       piiDetected: Boolean(row.piiDetected),
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
-      updates: updates.map((update: any) => ({
-        id: update.id,
-        kind: update.kind,
-        actorLabel: update.actorLabel,
-        body: update.body,
-        createdAt: update.createdAt,
-      })),
+      updates: publishedUpdates,
       replyMode: toReplyMode(row.submissionMode),
       viewerCanReply: row.submissionMode === "account" && Boolean(viewer?.userId) && viewer?.userId === row.ownerUserId,
+      timeline: built.timeline,
+      metrics: built.metrics,
     };
   }
 

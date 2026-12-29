@@ -42,12 +42,15 @@ function latestUpdated(requests: FeedRequest[], fallback: string) {
   return requests[0]?.updatedAt ?? fallback;
 }
 
-function requestUrl(site: URL, publicId: string) {
-  return new URL(`/portal/requests/${encodeURIComponent(publicId)}`, site).toString();
+function requestUrl(site: URL, request: FeedRequest) {
+  return new URL(
+    `/es/portal/${encodeURIComponent(request.institutionSlug)}/r/${encodeURIComponent(request.publicId.toLowerCase())}`,
+    site,
+  ).toString();
 }
 
 function renderEntry(site: URL, request: FeedRequest) {
-  const href = requestUrl(site, request.publicId);
+  const href = requestUrl(site, request);
   return [
     "  <entry>",
     `    <title>${escapeXml(request.publicTitle)}</title>`,

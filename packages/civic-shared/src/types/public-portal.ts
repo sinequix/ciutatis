@@ -108,11 +108,42 @@ export interface PublicRequestUpdate {
   createdAt: string;
 }
 
+/** A verifiable milestone of a public request, derived from its stored updates. */
+export const PUBLIC_REQUEST_TIMELINE_KINDS = [
+  "received",
+  "human_triage",
+  "triage",
+  "status_change",
+  "comment",
+  "responded",
+  "closed",
+] as const;
+export type PublicRequestTimelineKind = (typeof PUBLIC_REQUEST_TIMELINE_KINDS)[number];
+
+export interface PublicRequestTimelineEvent {
+  id: string;
+  kind: PublicRequestTimelineKind;
+  at: string;
+  actorLabel: string;
+  body: string;
+  status: PublicRequestStatus | null;
+}
+
+/** Times computed from the stored timestamps of a request. Null when that moment has not happened. */
+export interface PublicRequestMetrics {
+  elapsedMs: number;
+  firstResponseMs: number | null;
+  resolvedMs: number | null;
+}
+
 export interface PublicRequestDetail extends PublicRequestSummary {
   publicDescription: string;
   updates: PublicRequestUpdate[];
   replyMode: "account" | "guest" | "none";
   viewerCanReply: boolean;
+  /** Chronological milestones and public comments. Older clients can keep reading `updates`. */
+  timeline: PublicRequestTimelineEvent[];
+  metrics: PublicRequestMetrics;
 }
 
 export interface PublicRequestCreateInput {
