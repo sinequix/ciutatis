@@ -10,7 +10,7 @@ import { PUBLIC_VIEW_MODULES, publicViewId } from "./dispatch";
 
 const viewsRoot = dirname(fileURLToPath(import.meta.url));
 const appRoot = join(viewsRoot, "..");
-const ORIGINAL_PUBLIC_APP_BYTES = 121_398;
+const ORIGINAL_PUBLIC_APP_BYTES = 121_434;
 
 const VIEW_FILES = [
   "HomeView.tsx",
@@ -62,6 +62,7 @@ test("PublicApp loads each view with next/dynamic and keeps SSR on", async () =>
   assert.match(source, /dynamic\(\(\) => import\("\.\/economy\/EconomyDashboard"\), \{ ssr: true \}\)/);
   assert.match(source, /id=\{MAIN_CONTENT_ID\}/);
   assert.match(source, /tabIndex=\{-1\}/);
+  assert.match(source, /no-print h-1 w-full/);
 });
 
 test("the public shell keeps skip-target landmarks, nav, and the command palette", async () => {
@@ -74,6 +75,8 @@ test("the public shell keeps skip-target landmarks, nav, and the command palette
   assert.match(shell, /aria-controls="mobile-nav"/);
   assert.match(shell, /aria-label=\{t\.nav\.account\}/);
   assert.match(shell, /CommandPaletteTrigger/);
+  assert.match(shell, /<header className="no-print /);
+  assert.match(shell, /<footer className="no-print /);
 });
 
 test("route dispatch resolves every content view in Spanish and English", () => {

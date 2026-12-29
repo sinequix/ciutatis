@@ -65,7 +65,7 @@ export function Header({ locale, route, alternatePath }: { locale: Locale; route
   }, []);
 
   return (
-    <header className="sticky top-0 z-40 border-b border-[var(--border)] bg-[var(--page)]/95 backdrop-blur-sm">
+    <header className="no-print sticky top-0 z-40 border-b border-[var(--border)] bg-[var(--page)]/95 backdrop-blur-sm">
       <div className={`${shellFor(route)} flex items-center justify-between gap-4 py-3 lg:py-4`}>
         <a href={routePath(locale, "home")} className="flex shrink-0 items-center gap-2.5 text-sm uppercase tracking-[0.2em] text-[var(--ink)] font-serif">
           <Landmark className="h-5 w-5 text-[var(--accent)]" aria-hidden="true" />
@@ -267,7 +267,7 @@ export function SiteFooter({ locale, route }: { locale: Locale; route: PublicRou
     "economy",
   ];
   return (
-    <footer className="w-full border-t border-[var(--border)]">
+    <footer className="no-print w-full border-t border-[var(--border)]">
       <div className={`${shellFor(route)} flex flex-col gap-6 py-10`}>
         <nav className="flex flex-wrap items-center justify-center gap-x-6 gap-y-3 text-sm text-[var(--muted-strong)]" aria-label={navLandmarkLabels(locale).footer}>
           {core.map((r) => (
