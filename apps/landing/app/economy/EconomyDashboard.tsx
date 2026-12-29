@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useDeferredValue, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { flushSync } from "react-dom";
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, rectSortingStrategy, sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { Check, Download, Link2, MessageSquareText, Plus, Printer, Redo2, RotateCcw, Undo2 } from "lucide-react";
@@ -30,7 +31,6 @@ import { openAtStart, useSavedPanels } from "./useSavedPanels";
 import { applyPanelQuery, hasPanelQuery, hasSharedPanel, isModified, openPanel, panelHistoryReducer, panelRules, panelSearch, readPanelQuery, readSaved, readView, shownInstead, type PanelRules } from "./views";
 import { PrintReportAppendix, PrintReportHeader } from "./PrintReportHeader";
 import { PRINT_COPY, printAppendix, printPermalink, printReportMeta } from "./print-report";
-import "./print.css";
 
 type Range = { from: string; to: string };
 type Loaded = Snapshot & { rules: PanelRules };
@@ -69,6 +69,7 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
   const [exportOpen, setExportOpen] = useState(false);
   const exportMenu = useRef<HTMLDivElement>(null);
   const [headerHeight, setHeaderHeight] = useState(0);
+  const [printGeneratedAt, setPrintGeneratedAt] = useState(() => new Date().toISOString());
   /** What the timeline's bar covers while the page is scrolled: its folded row, and nothing where it does not stick. */
   const [barHeight, setBarHeight] = useState(0);
   // Set when the element is drawn: the panel renders a loading shell first, so a ref read on load would still be empty.
@@ -500,6 +501,14 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
   }
 
   useEffect(() => {
+    function stampPrintTime() {
+      flushSync(() => setPrintGeneratedAt(new Date().toISOString()));
+    }
+    window.addEventListener("beforeprint", stampPrintTime);
+    return () => window.removeEventListener("beforeprint", stampPrintTime);
+  }, []);
+
+  useEffect(() => {
     if (!exportOpen) return;
     function close(event: MouseEvent | KeyboardEvent) {
       if (event instanceof KeyboardEvent ? event.key === "Escape" : !exportMenu.current?.contains(event.target as Node)) {
@@ -551,7 +560,7 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
     from: present.range.from,
     to: present.range.to,
     vintage: loaded.index.vintage,
-    generatedAt: new Date().toISOString(),
+    generatedAt: printGeneratedAt,
     permalink: printPermalink(locale, panelSearch("", { view, panel: panelId, state: present, published }, locale)),
   });
   const appendix = printAppendix(locale, present.widgets, loaded.index);
@@ -590,7 +599,16 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
           <button type="button" className={tool} onClick={() => send({ type: "redo" })} disabled={history?.future.length === 0} aria-label={t.redo} title={t.redo}>
             <Redo2 className="h-3.5 w-3.5" />
           </button>
-          <button type="button" className={tool} onClick={() => window.print()} title={printCopy.button} aria-label={printCopy.button}>
+          <button
+            type="button"
+            className={tool}
+            onClick={() => {
+              flushSync(() => setPrintGeneratedAt(new Date().toISOString()));
+              window.print();
+            }}
+            title={printCopy.button}
+            aria-label={printCopy.button}
+          >
             <Printer className="h-3.5 w-3.5" aria-hidden="true" />
             <span className="hidden sm:inline">{printCopy.button}</span>
           </button>
@@ -657,7 +675,7 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
         </div>
       </div>
 
-      <div className="no-print">
+      <div className="no-print contents">
       <TimelineBar top={headerHeight} locale={locale} extent={loaded.extent} range={liveRange} compare={liveCompare} onCompare={onCompare} onResting={setBarHeight}>
         <Timeline
           index={loaded.index}
@@ -707,7 +725,7 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
           ) : (
             <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
               <SortableContext items={present.widgets.map((item) => item.id)} strategy={rectSortingStrategy}>
-                <div className={`${CARD_GRID} print-card`}>
+                <div className={CARD_GRID}>
                   {present.widgets.map((widget) => (
                     <WidgetCard key={widget.id} widget={widget} context={context} onEdit={(item) => setBuilder({ widget: item })} />
                   ))}

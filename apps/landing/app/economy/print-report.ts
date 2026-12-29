@@ -147,9 +147,13 @@ export function formatGeneratedAt(value: string, locale: Locale): string {
   const parsed = Date.parse(value);
   if (!Number.isFinite(parsed)) return value.trim();
   return new Intl.DateTimeFormat(locale === "es" ? "es-AR" : "en-GB", {
-    dateStyle: "long",
-    timeStyle: "short",
-    timeZone: "UTC",
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: "America/Argentina/Buenos_Aires",
+    timeZoneName: "short",
   }).format(parsed);
 }
 

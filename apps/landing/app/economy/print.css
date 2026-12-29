@@ -19,10 +19,10 @@
 
   .no-print,
   .skip-link,
-  header.sticky,
-  footer,
   [data-print-hide],
-  [role="dialog"][aria-modal="true"] {
+  [data-radix-portal],
+  [data-radix-popper-content-wrapper],
+  [role="dialog"] {
     display: none !important;
   }
 

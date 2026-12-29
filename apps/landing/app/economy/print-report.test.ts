@@ -24,6 +24,7 @@ const { PrintReportAppendix, PrintReportHeader } = await import("./PrintReportHe
 const here = dirname(fileURLToPath(import.meta.url));
 const printCss = readFileSync(join(here, "print.css"), "utf8");
 const globalsCss = readFileSync(join(here, "../globals.css"), "utf8");
+const dashboard = readFileSync(join(here, "EconomyDashboard.tsx"), "utf8");
 
 function meta(partial: Partial<SeriesMeta> & Pick<SeriesMeta, "id" | "title" | "unit" | "publisher" | "sourceId">): SeriesMeta {
   return {
@@ -121,9 +122,11 @@ test("printPermalink uses the canonical economy path of each language", () => {
   assert.equal(printPermalink("es", ""), "https://ciutatis.com/es/economia");
 });
 
-test("formatGeneratedAt keeps an invalid stamp and writes a UTC date otherwise", () => {
+test("formatGeneratedAt keeps an invalid stamp and writes an Argentina date otherwise", () => {
   assert.equal(formatGeneratedAt("ayer", "es"), "ayer");
-  assert.match(formatGeneratedAt("2026-12-29T18:17:00.000Z", "en"), /2026/);
+  const written = formatGeneratedAt("2026-12-29T18:17:00.000Z", "en");
+  assert.match(written, /2026/);
+  assert.match(written, /ART|GMT-3|UTC-3|-03|Argentina/i);
 });
 
 test("visibleSeriesIds keeps the first appearance of each series", () => {
@@ -177,15 +180,19 @@ test("print CSS hides chrome and paginates cards on a white page", () => {
   assert.match(printCss, /@media print/);
   assert.match(printCss, /\.no-print/);
   assert.match(printCss, /\.print-only/);
-  assert.match(printCss, /header\.sticky/);
-  assert.match(printCss, /footer/);
+  assert.match(printCss, /\.skip-link/);
+  assert.match(printCss, /\[role="dialog"\]/);
   assert.match(printCss, /break-inside:\s*avoid/);
+  assert.doesNotMatch(printCss, /^\s*footer,/m);
   assert.match(printCss, /page-break-inside:\s*avoid/);
   assert.match(printCss, /print-color-adjust:\s*exact/);
   assert.match(printCss, /background:\s*#ffffff\s*!important/);
   assert.match(printCss, /color:\s*#1c1917\s*!important/);
   assert.match(printCss, /max-width:\s*100%\s*!important/);
   assert.match(printCss, /\.print-card svg/);
+  assert.match(dashboard, /className="no-print contents"/);
+  assert.match(dashboard, /<TimelineBar /);
+  assert.doesNotMatch(dashboard, /CARD_GRID\} print-card/);
 });
 
 test("print header and appendix render only with print-only classes", () => {
