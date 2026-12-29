@@ -225,6 +225,282 @@ export async function searchRegionPlaces(query: string): Promise<RegionSearchRes
   return (await searchExplorer(query)).places;
 }
 
+export const CIVIC_JURISDICTION_FILTERS = [
+  "all",
+  "provincia",
+  "municipio",
+  "departamento",
+  "comuna",
+  "localidad",
+] as const;
+
+export type CivicJurisdictionFilter = (typeof CIVIC_JURISDICTION_FILTERS)[number];
+
+export const CIVIC_FISCAL_FILTERS = ["all", "with_fiscal_data", "without_fiscal_data"] as const;
+
+export type CivicFiscalFilter = (typeof CIVIC_FISCAL_FILTERS)[number];
+
+export type CivicSearchFilters = {
+  query: string;
+  jurisdiction: CivicJurisdictionFilter;
+  fiscal: CivicFiscalFilter;
+};
+
+export const DEFAULT_CIVIC_SEARCH_FILTERS: CivicSearchFilters = {
+  query: "",
+  jurisdiction: "all",
+  fiscal: "all",
+};
+
+export const MUNICIPIOS_INDEX_PATH = "/data/municipios/index.json";
+
+export type CivicSearchable = {
+  id: string;
+  name: string;
+  jurisdictionType: string;
+  geoId: string | null;
+  haystack: string;
+  hasFiscalDataHint: boolean;
+};
+
+export type CivicSearchFacets = {
+  total: number;
+  matched: number;
+  jurisdiction: Record<CivicJurisdictionFilter, number>;
+  fiscal: Record<CivicFiscalFilter, number>;
+};
+
+const JURISDICTION_ALIASES: Record<string, CivicJurisdictionFilter | "pais" | "ciudad-autonoma" | "barrio"> = {
+  partido: "departamento",
+  nacion: "pais",
+};
+
+/** Accent-insensitive, case-insensitive text used by every civic filter. */
+export function normalizeCivicText(value: string): string {
+  return value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
+}
+
+export function canonicalJurisdictionType(type: string): string {
+  const key = type.trim().toLowerCase();
+  return JURISDICTION_ALIASES[key] ?? key;
+}
+
+export function parseCivicJurisdictionFilter(value: string | null | undefined): CivicJurisdictionFilter {
+  if (!value) return "all";
+  const canonical = canonicalJurisdictionType(value);
+  return (CIVIC_JURISDICTION_FILTERS as readonly string[]).includes(canonical)
+    ? (canonical as CivicJurisdictionFilter)
+    : "all";
+}
+
+export function parseCivicFiscalFilter(value: string | null | undefined): CivicFiscalFilter {
+  if (value === "with_fiscal_data" || value === "without_fiscal_data" || value === "all") return value;
+  return "all";
+}
+
+export function hasActiveCivicFilters(filters: CivicSearchFilters): boolean {
+  return Boolean(filters.query.trim()) || filters.jurisdiction !== "all" || filters.fiscal !== "all";
+}
+
+export function civicSearchableFromGeo(entity: GeoEntity): CivicSearchable {
+  return {
+    id: entity.id,
+    name: entity.name,
+    jurisdictionType: entity.jurisdictionType,
+    geoId: entity.id,
+    haystack: normalizeCivicText(
+      [entity.name, entity.parentName, entity.provinceName, entity.jurisdictionType, entity.slug].filter(Boolean).join(" "),
+    ),
+    hasFiscalDataHint: false,
+  };
+}
+
+export function civicSearchableFromRegionResult(result: RegionSearchResult): CivicSearchable | null {
+  if (result.kind === "geo") return civicSearchableFromGeo(result.entity);
+  if (result.kind === "place") {
+    const place = result.place;
+    return {
+      id: place.id,
+      name: place.name,
+      jurisdictionType: place.jurisdictionType,
+      geoId: geoIdFromPathPrefix(place.pathPrefix) ?? (place.id.includes(":") ? place.id : null),
+      haystack: normalizeCivicText(
+        [place.name, place.municipalityName, place.parentSubdivisionName, place.countryName, place.jurisdictionType, place.jurisdictionLabel]
+          .filter(Boolean)
+          .join(" "),
+      ),
+      hasFiscalDataHint: false,
+    };
+  }
+  const name = result.result.display_name.split(",")[0]?.trim() ?? result.result.display_name;
+  return {
+    id: `osm:${result.result.osm_type}-${result.result.osm_id}`,
+    name,
+    jurisdictionType: result.result.type || "localidad",
+    geoId: null,
+    haystack: normalizeCivicText(`${name} ${result.result.display_name}`),
+    hasFiscalDataHint: false,
+  };
+}
+
+function geoIdFromPathPrefix(pathPrefix: string): string | null {
+  const match = pathPrefix.match(/^\/([a-z]{2})\/[a-z-]+\/(\d+)-/);
+  return match ? `${match[1]}:${match[2]}` : null;
+}
+
+export function fiscalGeoIdsFromIndex(index: unknown): Set<string> {
+  const ids = new Set<string>();
+  if (!index || typeof index !== "object") return ids;
+  const municipios = (index as { municipios?: unknown }).municipios;
+  if (!Array.isArray(municipios)) return ids;
+  for (const row of municipios) {
+    if (!row || typeof row !== "object") continue;
+    const geoId = (row as { geoId?: unknown }).geoId;
+    if (typeof geoId === "string" && geoId.trim()) ids.add(geoId.trim());
+  }
+  return ids;
+}
+
+export function hasPublishedFiscalData(item: CivicSearchable, fiscalIds: ReadonlySet<string>): boolean {
+  if (item.hasFiscalDataHint) return true;
+  return item.geoId != null && fiscalIds.has(item.geoId);
+}
+
+function matchesCivicQuery(item: CivicSearchable, query: string): boolean {
+  const needle = normalizeCivicText(query);
+  return needle.length === 0 || item.haystack.includes(needle);
+}
+
+function matchesCivicJurisdiction(item: CivicSearchable, jurisdiction: CivicJurisdictionFilter): boolean {
+  return jurisdiction === "all" || canonicalJurisdictionType(item.jurisdictionType) === jurisdiction;
+}
+
+function matchesCivicFiscal(
+  item: CivicSearchable,
+  fiscal: CivicFiscalFilter,
+  fiscalIds: ReadonlySet<string>,
+): boolean {
+  if (fiscal === "all") return true;
+  const covered = hasPublishedFiscalData(item, fiscalIds);
+  return fiscal === "with_fiscal_data" ? covered : !covered;
+}
+
+export function civicItemMatchesFilters(
+  item: CivicSearchable,
+  filters: CivicSearchFilters,
+  fiscalIds: ReadonlySet<string>,
+): boolean {
+  return (
+    matchesCivicQuery(item, filters.query) &&
+    matchesCivicJurisdiction(item, filters.jurisdiction) &&
+    matchesCivicFiscal(item, filters.fiscal, fiscalIds)
+  );
+}
+
+export function filterCivicItems<T>(
+  items: readonly T[],
+  filters: CivicSearchFilters,
+  fiscalIds: ReadonlySet<string>,
+  toSearchable: (item: T) => CivicSearchable = (item) => item as CivicSearchable,
+): T[] {
+  return items.filter((item) => civicItemMatchesFilters(toSearchable(item), filters, fiscalIds));
+}
+
+function emptyJurisdictionCounts(): Record<CivicJurisdictionFilter, number> {
+  return { all: 0, provincia: 0, municipio: 0, departamento: 0, comuna: 0, localidad: 0 };
+}
+
+function emptyFiscalCounts(): Record<CivicFiscalFilter, number> {
+  return { all: 0, with_fiscal_data: 0, without_fiscal_data: 0 };
+}
+
+export function civicSearchFacets(
+  items: readonly CivicSearchable[],
+  filters: CivicSearchFilters,
+  fiscalIds: ReadonlySet<string>,
+): CivicSearchFacets {
+  const jurisdiction = emptyJurisdictionCounts();
+  const fiscal = emptyFiscalCounts();
+  let matched = 0;
+
+  for (const item of items) {
+    const queryOk = matchesCivicQuery(item, filters.query);
+    if (!queryOk) continue;
+
+    const fiscalOk = matchesCivicFiscal(item, filters.fiscal, fiscalIds);
+    if (fiscalOk) {
+      jurisdiction.all += 1;
+      const canonical = canonicalJurisdictionType(item.jurisdictionType);
+      if (canonical in jurisdiction && canonical !== "all") {
+        jurisdiction[canonical as Exclude<CivicJurisdictionFilter, "all">] += 1;
+      }
+    }
+
+    const jurisdictionOk = matchesCivicJurisdiction(item, filters.jurisdiction);
+    if (jurisdictionOk) {
+      fiscal.all += 1;
+      if (hasPublishedFiscalData(item, fiscalIds)) fiscal.with_fiscal_data += 1;
+      else fiscal.without_fiscal_data += 1;
+    }
+
+    if (fiscalOk && jurisdictionOk) matched += 1;
+  }
+
+  return { total: items.length, matched, jurisdiction, fiscal };
+}
+
+export function filterRegionSearchResults(
+  results: readonly RegionSearchResult[],
+  filters: CivicSearchFilters,
+  fiscalIds: ReadonlySet<string>,
+): RegionSearchResult[] {
+  return results.filter((result) => {
+    const item = civicSearchableFromRegionResult(result);
+    return item != null && civicItemMatchesFilters(item, filters, fiscalIds);
+  });
+}
+
+export function civicSearchFacetsFromRegionResults(
+  results: readonly RegionSearchResult[],
+  filters: CivicSearchFilters,
+  fiscalIds: ReadonlySet<string>,
+): CivicSearchFacets {
+  const items = results
+    .map(civicSearchableFromRegionResult)
+    .filter((item): item is CivicSearchable => item != null);
+  return civicSearchFacets(items, filters, fiscalIds);
+}
+
+export async function fetchPublishedFiscalGeoIds(): Promise<Set<string>> {
+  try {
+    const response = await fetch(MUNICIPIOS_INDEX_PATH, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) return new Set();
+    const contentType = response.headers.get("content-type") ?? "";
+    if (!contentType.includes("application/json")) return new Set();
+    return fiscalGeoIdsFromIndex(await response.json());
+  } catch {
+    return new Set();
+  }
+}
+
+export async function fetchAllGeoChildren(id: string): Promise<GeoEntity[]> {
+  const items: GeoEntity[] = [];
+  let offset = 0;
+  let total = Number.POSITIVE_INFINITY;
+  while (offset < total) {
+    const page = await fetchGeoChildren(id, { offset, max: 200 });
+    if (!page) break;
+    items.push(...page.items);
+    total = page.total;
+    if (page.items.length === 0) break;
+    offset += page.items.length;
+  }
+  return items;
+}
+
 // Claim an OSM admin boundary as a Ciutatis place (draft tenant instance).
 export async function createPlaceFromOsm(
   nominatimResult: NominatimResult

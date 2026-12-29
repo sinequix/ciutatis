@@ -45,16 +45,24 @@ import {
   type RouteState,
 } from "../lib/routes";
 import {
+  DEFAULT_CIVIC_SEARCH_FILTERS,
+  civicSearchFacetsFromRegionResults,
   createPlaceFromOsm,
   fetchGeoByPath,
+  fetchPublishedFiscalGeoIds,
+  filterRegionSearchResults,
+  hasActiveCivicFilters,
   placeHref,
   searchExplorer,
   searchPublic,
+  type CivicFiscalFilter,
+  type CivicJurisdictionFilter,
   type ExplorerResults,
   type NominatimResult,
   type PublicSearchResult,
   type RegionSearchResult,
 } from "../lib/public-search";
+import CivicSearchFilters from "./geo/CivicSearchFilters";
 import { lookupOsmBoundary, markersFromRegionResults, regionResultMarkerId } from "../lib/geo";
 import {
   accountHref,
@@ -233,6 +241,8 @@ const copy = {
       searchPlaceholder: "Search a city, municipality, or institution...",
       loading: "Searching...",
       empty: "No places or institutions found.",
+      emptyFiltered: "No places match these filters. Clear the filters or try another name.",
+      emptyFiscal: "No listed place has published fiscal data. Search a Buenos Aires municipio, or clear the filters.",
       placesGroup: "Places",
       institutionsGroup: "Institutions",
       inCiutatis: "In Ciutatis",
@@ -607,6 +617,8 @@ const copy = {
       searchPlaceholder: "Buscá una ciudad, municipio o institución...",
       loading: "Buscando...",
       empty: "No se encontraron lugares o instituciones.",
+      emptyFiltered: "Ningún lugar coincide con estos filtros. Limpiá los filtros o probá otro nombre.",
+      emptyFiscal: "Ningún lugar listado tiene datos fiscales publicados. Buscá un municipio bonaerense o limpiá los filtros.",
       placesGroup: "Lugares",
       institutionsGroup: "Instituciones",
       inCiutatis: "En Ciutatis",
@@ -1480,6 +1492,9 @@ function ExplorePage({ locale }: { locale: Locale }) {
   const t = copy[locale].explore;
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<ExplorerResults>({ institutions: [], places: [] });
+  const [jurisdiction, setJurisdiction] = useState<CivicJurisdictionFilter>("all");
+  const [fiscal, setFiscal] = useState<CivicFiscalFilter>("all");
+  const [fiscalIds, setFiscalIds] = useState<ReadonlySet<string>>(new Set());
   const [loading, setLoading] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [boundary, setBoundary] = useState<unknown | null>(null);
@@ -1554,11 +1569,38 @@ function ExplorePage({ locale }: { locale: Locale }) {
     };
   }, [query]);
 
-  const markers = useMemo(() => markersFromRegionResults(results.places), [results.places]);
+  useEffect(() => {
+    let cancelled = false;
+    void fetchPublishedFiscalGeoIds().then((ids) => {
+      if (!cancelled) setFiscalIds(ids);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // The explorer query already ran on the server (accent-insensitive). Client
+  // filters only narrow those hits by jurisdiction type and fiscal coverage.
+  const civicFilters = useMemo(
+    () => ({ query: "", jurisdiction, fiscal }),
+    [jurisdiction, fiscal],
+  );
+  const filteredPlaces = useMemo(
+    () => filterRegionSearchResults(results.places, civicFilters, fiscalIds),
+    [results.places, civicFilters, fiscalIds],
+  );
+  const facets = useMemo(
+    () => civicSearchFacetsFromRegionResults(results.places, civicFilters, fiscalIds),
+    [results.places, civicFilters, fiscalIds],
+  );
+  const filtersActive = hasActiveCivicFilters({ query, jurisdiction, fiscal });
+  const visibleInstitutions = jurisdiction === "all" && fiscal === "all" ? results.institutions : [];
+
+  const markers = useMemo(() => markersFromRegionResults(filteredPlaces), [filteredPlaces]);
 
   const selectedResult = useMemo(
-    () => results.places.find((r) => regionResultMarkerId(r) === selectedId) ?? null,
-    [results.places, selectedId]
+    () => filteredPlaces.find((r) => regionResultMarkerId(r) === selectedId) ?? null,
+    [filteredPlaces, selectedId]
   );
 
   // Parent admin entities of the selected result, outermost first. Each is a
@@ -1619,7 +1661,7 @@ function ExplorePage({ locale }: { locale: Locale }) {
   }
 
   function selectByMarkerId(id: string) {
-    const result = results.places.find((r) => regionResultMarkerId(r) === id);
+    const result = filteredPlaces.find((r) => regionResultMarkerId(r) === id);
     if (result) void selectPlaceResult(result);
   }
 
@@ -1628,14 +1670,14 @@ function ExplorePage({ locale }: { locale: Locale }) {
   function handleSearchKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      if (results.places.length === 0) return;
-      const ids = results.places.map(regionResultMarkerId);
+      if (filteredPlaces.length === 0) return;
+      const ids = filteredPlaces.map(regionResultMarkerId);
       const currentIndex = selectedId ? ids.indexOf(selectedId) : -1;
       const delta = event.key === "ArrowDown" ? 1 : -1;
       const nextIndex = Math.min(Math.max(currentIndex + delta, 0), ids.length - 1);
-      void selectPlaceResult(results.places[nextIndex]);
+      void selectPlaceResult(filteredPlaces[nextIndex]);
     } else if (event.key === "Enter") {
-      const selected = results.places.find((r) => regionResultMarkerId(r) === selectedId);
+      const selected = filteredPlaces.find((r) => regionResultMarkerId(r) === selectedId);
       if (selected?.kind === "place") window.location.href = placeHref(locale, selected.place);
       else if (selected?.kind === "geo") window.location.href = geoPath(locale, selected.entity.pathPrefix);
     }
@@ -1654,7 +1696,13 @@ function ExplorePage({ locale }: { locale: Locale }) {
     setClaimError(outcome.error);
   }
 
-  const hasResults = results.places.length > 0 || results.institutions.length > 0;
+  const hasResults = filteredPlaces.length > 0 || visibleInstitutions.length > 0;
+
+  function clearExploreFilters() {
+    setQuery(DEFAULT_CIVIC_SEARCH_FILTERS.query);
+    setJurisdiction(DEFAULT_CIVIC_SEARCH_FILTERS.jurisdiction);
+    setFiscal(DEFAULT_CIVIC_SEARCH_FILTERS.fiscal);
+  }
 
   return (
     <section className="space-y-12">
@@ -1679,6 +1727,22 @@ function ExplorePage({ locale }: { locale: Locale }) {
             />
           </div>
           {loading ? <p className="mt-4 text-sm text-[var(--muted-strong)]">{t.loading}</p> : null}
+          <div className="mt-5">
+            <CivicSearchFilters
+              locale={locale}
+              query={query}
+              onQueryChange={setQuery}
+              jurisdiction={jurisdiction}
+              onJurisdictionChange={setJurisdiction}
+              fiscal={fiscal}
+              onFiscalChange={setFiscal}
+              facets={facets}
+              onClear={clearExploreFilters}
+              searchId="explore-filter-search"
+              showSearch={false}
+              active={filtersActive}
+            />
+          </div>
         </div>
 
         <div className="min-w-0 lg:col-start-2 lg:row-start-1 lg:row-span-2 lg:sticky lg:top-6">
@@ -1707,7 +1771,11 @@ function ExplorePage({ locale }: { locale: Locale }) {
 
         {hasResults || claimError || !loading ? (
         <div className="rounded-2xl border border-[var(--border)] bg-white/80 p-5 shadow-sm sm:p-6 lg:col-start-1 lg:row-start-2">
-          {!loading && !hasResults ? <p className="text-sm text-[var(--muted-strong)]">{t.empty}</p> : null}
+          {!loading && !hasResults ? (
+            <p className="text-sm text-[var(--muted-strong)]">
+              {fiscal === "with_fiscal_data" ? t.emptyFiscal : filtersActive ? t.emptyFiltered : t.empty}
+            </p>
+          ) : null}
           {claimError ? (
             <p className="flex items-center gap-2 text-sm text-[var(--red)]">
               <AlertCircle className="h-4 w-4" />
@@ -1715,14 +1783,14 @@ function ExplorePage({ locale }: { locale: Locale }) {
             </p>
           ) : null}
 
-          {results.places.length > 0 ? (
+          {filteredPlaces.length > 0 ? (
             <div className="mt-6 first:mt-0">
               <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-[var(--muted)]">
                 <MapPin className="h-3.5 w-3.5 text-[var(--accent)]" />
                 {t.placesGroup}
               </p>
               <div className="mt-3 grid grid-cols-1 gap-2">
-                {results.places.map((result) => {
+                {filteredPlaces.map((result) => {
                   const id = regionResultMarkerId(result);
                   const selected = id === selectedId;
                   const name = resultName(result);
@@ -1786,14 +1854,14 @@ function ExplorePage({ locale }: { locale: Locale }) {
             </div>
           ) : null}
 
-          {results.institutions.length > 0 ? (
+          {visibleInstitutions.length > 0 ? (
             <div className="mt-6 first:mt-0">
               <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-[var(--muted)]">
                 <Landmark className="h-3.5 w-3.5 text-[var(--accent)]" />
                 {t.institutionsGroup}
               </p>
               <div className="mt-3 grid grid-cols-1 gap-2">
-                {results.institutions.map((institution) => (
+                {visibleInstitutions.map((institution) => (
                   <a
                     key={institution.id}
                     href={portalPath(locale, institution.slug)}
