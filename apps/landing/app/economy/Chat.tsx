@@ -19,7 +19,7 @@ import { loadDebtProfile } from "./Money";
 import { panelChanges, type ChangeKind, type ChangedWidget } from "./changes";
 import { COMPARE_COPY } from "./compare-copy";
 import { dayNumber, formatDay, formatNumber, type Copy, type PanelContext } from "./lib";
-import { DECIDE_BASE, mainFailure, modelFor, type ModelFailure } from "./model";
+import { ASK_MODEL, mainFailure, modelFor, readerFailure, type ModelFailure } from "./model";
 import { FOCUS_RING, scrollBehavior } from "./shell";
 import { SHELL_COPY, widgetQuestions } from "./shell-copy";
 import type { Serials } from "./views";
@@ -72,11 +72,12 @@ interface ChatProps {
 
 /**
  * The panel guide. It reads a message with `assist` in `@ciutatis/economy` and
- * dispatches the same actions the timeline and the builder use. With a decision
- * route the message goes to the economy worker first, and the model's answers
- * choose among widgets, series and measures the panel already has; the numbers
- * and the reply text never come from the model. Without one, or when it does
- * not answer, the fixed vocabulary reads the message in this page.
+ * dispatches the same actions the timeline and the builder use. With the
+ * decision routes turned on, the message goes to the economy worker first, and
+ * the model's answers choose among widgets, series and measures the panel
+ * already has; the numbers and the reply text never come from the model.
+ * Without those routes, or when they do not answer, the fixed vocabulary reads
+ * the message in this page. A model that is off is not reported to the reader.
  */
 export function ChatPanel({ context, serials, asking, onStopAsking, onShow, onChanged, onHide }: ChatProps) {
   const { t, locale, index, state, dispatch } = context;
@@ -232,7 +233,7 @@ export function ChatPanel({ context, serials, asking, onStopAsking, onShow, onCh
       // A formula typed in the panel's notation is drawn as written: the model is not asked, which is not the model failing.
       let asked = true;
       let written: WrittenBy | undefined;
-      if (DECIDE_BASE && text.length <= MAX_GUIDE_CHARS) {
+      if (ASK_MODEL && text.length <= MAX_GUIDE_CHARS) {
         // The model says where the message splits into requests and what each one asks for. The guide builds the rest.
         setThinking(true);
         try {
@@ -254,8 +255,8 @@ export function ChatPanel({ context, serials, asking, onStopAsking, onShow, onCh
         before: changes ? now.state : undefined,
         citations: result.citations,
         suggestions: result.suggestions,
-        read: DECIDE_BASE ? (decision ? (result.read === "model" ? "model" : "words") : asked ? "alone" : "words") : undefined,
-        failure: mainFailure(failures),
+        read: ASK_MODEL ? (decision ? (result.read === "model" ? "model" : "words") : asked ? "alone" : "words") : undefined,
+        failure: readerFailure(mainFailure(failures)),
         ...(written ? { written } : {}),
       };
       if (changes) {
@@ -348,7 +349,8 @@ export function ChatPanel({ context, serials, asking, onStopAsking, onShow, onCh
   function readBy(message: Message): string {
     if (message.read === "model") return t.chatReadModel;
     if (message.read === "words") return t.chatReadPlain;
-    return message.failure ? s.failures[message.failure] : t.chatReadWords;
+    const shown = readerFailure(message.failure);
+    return shown ? s.failures[shown] : t.chatReadWords;
   }
 
   return (
@@ -356,7 +358,7 @@ export function ChatPanel({ context, serials, asking, onStopAsking, onShow, onCh
       <header className="flex items-start gap-2 border-b border-[var(--border)] px-3 py-2.5">
         <div className="min-w-0 flex-1">
           <h2 className="font-serif text-base leading-tight text-[var(--ink)]">{t.chatTitle}</h2>
-          <p className="text-[11px] leading-snug text-[var(--muted)]">{DECIDE_BASE ? t.chatSubtitleModel : t.chatSubtitle}</p>
+          <p className="text-[11px] leading-snug text-[var(--muted)]">{ASK_MODEL ? t.chatSubtitleModel : t.chatSubtitle}</p>
         </div>
         <button type="button" onClick={onHide} aria-label={t.chatHide} title={t.chatHide} className={`grid h-7 w-7 shrink-0 place-items-center rounded text-[var(--muted)] hover:bg-[var(--panel-strong)] hover:text-[var(--ink)] ${FOCUS_RING}`}>
           <PanelRightClose className="h-4 w-4" />
@@ -367,7 +369,7 @@ export function ChatPanel({ context, serials, asking, onStopAsking, onShow, onCh
       <p aria-live="polite" className="sr-only">
         {lastReply ? (
           <span key={lastReply.id}>
-            {lastReply.text} {lastReply.failure ? readBy(lastReply) : null}
+            {lastReply.text} {readerFailure(lastReply.failure) ? readBy(lastReply) : null}
           </span>
         ) : null}
       </p>
@@ -384,7 +386,7 @@ export function ChatPanel({ context, serials, asking, onStopAsking, onShow, onCh
           <div ref={list} className="space-y-3 px-3 py-3">
             <div className="text-xs leading-relaxed text-[var(--muted-strong)]">
               <p>{t.chatWelcome}</p>
-              {DECIDE_BASE ? <p className="mt-1.5 text-[11px] text-[var(--muted)]">{t.chatSent}</p> : null}
+              {ASK_MODEL ? <p className="mt-1.5 text-[11px] text-[var(--muted)]">{t.chatSent}</p> : null}
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {assistantSuggestions(locale).map((item) => (
                   <button key={item} type="button" className={chipClass} onClick={() => void send(item)}>

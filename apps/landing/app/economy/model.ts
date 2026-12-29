@@ -6,6 +6,14 @@ import { decisionFromUnknown, formulaAnswerFromUnknown, shapeFromUnknown, type W
  * reads with the fixed vocabulary alone and sends nothing anywhere.
  */
 export const DECIDE_BASE = (process.env.NEXT_PUBLIC_ECONOMY_API ?? "").replace(/\/$/, "");
+/**
+ * The decision routes stay off unless this build is told they are on.
+ * The published worker keeps `ECONOMY_DECIDE_ENABLED="false"`, so the page
+ * must not call `/decide*` and must not tell the reader that a model is off.
+ */
+export const DECIDE_ENABLED = process.env.NEXT_PUBLIC_ECONOMY_DECIDE_ENABLED === "true";
+/** True only when the page has an economy API and the decision routes are on. */
+export const ASK_MODEL = DECIDE_BASE.length > 0 && DECIDE_ENABLED;
 const DECIDE_TIMEOUT_MS = 8000;
 
 /** Why the model did not answer, from the one a reader most needs to know to the least. */
@@ -78,4 +86,14 @@ export function modelFor(failed: (failure: ModelFailure) => void): WriterModel {
 /** The one failure to tell the reader about, of all those of a message. */
 export function mainFailure(failures: ReadonlySet<ModelFailure>): ModelFailure | undefined {
   return MODEL_FAILURES.find((item) => failures.has(item));
+}
+
+/**
+ * Failures the reader should see. A model that is off (404) or that answers
+ * 503 is a deploy choice, not something the panel reports: the vocabulary
+ * already answered with the published figures.
+ */
+export function readerFailure(failure: ModelFailure | undefined): ModelFailure | undefined {
+  if (!failure || failure === "off" || failure === "unavailable") return undefined;
+  return failure;
 }
