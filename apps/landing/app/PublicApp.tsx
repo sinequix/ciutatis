@@ -73,6 +73,7 @@ import { ConfirmEmail, NewPassword, VerifyEmailNotice } from "./account/AccountL
 import { accountCopy } from "./account/copy";
 import { Message } from "./account/fields";
 import CivicMap from "./components/CivicMap";
+import { CommandPaletteTrigger } from "./components/CommandPalette";
 import { COUNTRIES, DEFAULT_COUNTRY } from "../lib/countries";
 import { jurisdictionLabel } from "../lib/geo-labels";
 import { SITE_REPOSITORY } from "../lib/site-meta";
@@ -957,6 +958,7 @@ function Header({ locale, route, alternatePath }: { locale: Locale; route: Publi
         </nav>
 
         <div className="flex items-center gap-3 sm:gap-4">
+          <CommandPaletteTrigger locale={locale} />
           <CountrySelector locale={locale} />
           <a
             href={alternatePath}

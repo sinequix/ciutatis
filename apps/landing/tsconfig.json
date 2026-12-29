@@ -39,6 +39,7 @@
     "lib/security-headers.test.ts",
     "lib/og-image.test.ts",
     "lib/site-meta.test.ts",
-    "lib/json-ld.test.ts"
+    "lib/json-ld.test.ts",
+    "lib/command-palette.test.ts"
   ]
 }

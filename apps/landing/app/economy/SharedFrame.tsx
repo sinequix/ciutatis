@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { ArrowRight, Landmark } from "lucide-react";
+import { CommandPaletteTrigger } from "../components/CommandPalette";
 import { routePath, type Locale } from "../../lib/routes";
 import { SHARED_COPY, type SharedCopy } from "./shared-copy";
 import { ECONOMY_SHELL, FOCUS_RING } from "./shell";
@@ -17,6 +18,7 @@ export function SharedFrame({ locale, other, children }: { locale: Locale; /** T
             Ciutatis
           </a>
           <nav aria-label="Ciutatis" className="flex items-center gap-4 text-sm text-[var(--muted-strong)]">
+            <CommandPaletteTrigger locale={locale} />
             <a href={routePath(locale, "economy")} className={`rounded hover:text-[var(--ink)] ${FOCUS_RING}`}>
               {t.panelLink}
             </a>
