@@ -1,5 +1,3 @@
-// Filter, ranking, accent folding and bilingual addresses of the public command palette.
-// Run: pnpm exec tsx --test lib/command-palette.test.ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { HOME_VIEWS, homeViewHref } from "../app/economy/home-views";

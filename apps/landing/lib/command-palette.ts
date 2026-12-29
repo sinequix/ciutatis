@@ -1,6 +1,3 @@
-// Pure helpers for the public command palette. No React and no fetch, so the
-// filter, the ranking and the bilingual addresses can be tested on their own.
-
 import { HOME_VIEWS, homeViewHref } from "../app/economy/home-views";
 import { fallbackMunicipioPath } from "../app/geo/provinceRanking";
 import { geoPath, resolveRoute, routePath, type Locale } from "./routes";
@@ -51,7 +48,6 @@ const GROUP: Record<Locale, Record<CommandKind, string>> = {
   },
 };
 
-/** Case-insensitive, accent-insensitive text used for matching. */
 export function foldQuery(value: string): string {
   return value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
 }
@@ -69,7 +65,6 @@ export function isApplePlatform(platform: string): boolean {
   return /mac|iphone|ipad|ipod/i.test(platform);
 }
 
-/** The shortcut shown on the trigger. Mac uses ⌘K; Windows and Linux use Ctrl K. */
 export function shortcutLabel(platform: string): string {
   return isApplePlatform(platform) ? "⌘K" : "Ctrl K";
 }
@@ -101,7 +96,6 @@ function seriesHref(locale: Locale, seriesId: string): string {
   return `${routePath(locale, "economy")}?series=${encodeURIComponent(seriesId)}`;
 }
 
-/** Main public sections, in the language of the page. */
 export function sectionCommands(locale: Locale): CommandItem[] {
   if (locale === "es") {
     return [
@@ -286,7 +280,6 @@ function haystack(item: CommandItem): string {
   return foldQuery([item.title, item.subtitle, item.href, ...item.keywords].join(" "));
 }
 
-/** Higher is a better match. Zero means the item does not match. */
 export function scoreCommand(item: CommandItem, query: string): number {
   const needle = foldQuery(query);
   if (!needle) return 1;
@@ -331,7 +324,6 @@ export function filterCommands(items: CommandItem[], query: string, limit = COMM
   return out;
 }
 
-/** Empty query shows sections and economy views. A typed query searches the full index. */
 export function defaultCommands(items: CommandItem[]): CommandItem[] {
   return items.filter((entry) => entry.kind === "section" || entry.kind === "economy-view");
 }
