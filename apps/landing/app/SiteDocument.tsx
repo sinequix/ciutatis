@@ -2,7 +2,8 @@ import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import "./globals.css";
 import { OG_IMAGE_HEIGHT, OG_IMAGE_WIDTH, ogCardForRoute, ogFallbackImageUrl, ogImageUrl } from "../lib/og-image";
-import { OG_LOCALE, SITE_NAME, SITE_REPOSITORY, SITE_URL, getRouteMeta } from "../lib/site-meta";
+import { layoutJsonLd, serializeJsonLd } from "../lib/json-ld";
+import { OG_LOCALE, SITE_NAME, SITE_URL, getRouteMeta } from "../lib/site-meta";
 
 /**
  * The document of every page, and its default metadata. There are two root layouts, because the
@@ -48,44 +49,12 @@ export const siteViewport: Viewport = {
   themeColor: "#fcfbf7",
 };
 
-const jsonLd = {
-  "@context": "https://schema.org",
-  "@graph": [
-    {
-      "@type": "Organization",
-      "@id": `${SITE_URL}/#organization`,
-      name: SITE_NAME,
-      url: SITE_URL,
-      description: "Plataforma GovOps de código abierto impulsada por IA para instituciones públicas, con datos públicos de Argentina.",
-      sameAs: [SITE_REPOSITORY],
-    },
-    {
-      "@type": "WebSite",
-      "@id": `${SITE_URL}/#website`,
-      url: SITE_URL,
-      name: SITE_NAME,
-      inLanguage: ["es", "en"],
-      publisher: { "@id": `${SITE_URL}/#organization` },
-    },
-    {
-      "@type": "SoftwareApplication",
-      name: SITE_NAME,
-      applicationCategory: "BusinessApplication",
-      operatingSystem: "Web",
-      url: SITE_URL,
-      offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
-      description:
-        "Plataforma GovOps de código abierto: operación institucional, ejecución de IA gobernada, escrutinio público, portal ciudadano y un panel público de la economía argentina.",
-    },
-  ],
-};
-
 export function SiteDocument({ lang, langScript, children }: { lang: "en" | "es"; /** Corrects `lang` in the browser, where the server could not know it. */ langScript?: string; children: ReactNode }) {
   return (
     <html lang={lang} suppressHydrationWarning={langScript != null}>
       <body>
         {langScript ? <script dangerouslySetInnerHTML={{ __html: langScript }} /> : null}
-        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(layoutJsonLd(lang)) }} />
         {children}
       </body>
     </html>
