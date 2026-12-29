@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import "./globals.css";
+import CommandPalette from "./components/CommandPalette";
 import { OG_IMAGE_HEIGHT, OG_IMAGE_WIDTH, ogCardForRoute, ogFallbackImageUrl, ogImageUrl } from "../lib/og-image";
 import { layoutJsonLd, serializeJsonLd } from "../lib/json-ld";
 import { OG_LOCALE, SITE_NAME, SITE_URL, getRouteMeta } from "../lib/site-meta";
@@ -56,6 +57,7 @@ export function SiteDocument({ lang, langScript, children }: { lang: "en" | "es"
         {langScript ? <script dangerouslySetInnerHTML={{ __html: langScript }} /> : null}
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(layoutJsonLd(lang)) }} />
         {children}
+        <CommandPalette />
       </body>
     </html>
   );
