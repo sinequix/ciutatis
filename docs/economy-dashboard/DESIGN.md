@@ -942,7 +942,7 @@ Qué mirar después del paso 3: `GET /api/economy/me/panels` con una cookie cual
 
 La guía del tablero es `assist()` en `@ciutatis/economy`. Corre en el navegador, sobre el snapshot. Lee el mensaje con un vocabulario fijo en español e inglés y devuelve un texto, las citas (serie, valor, unidad, fecha, editor) y una lista de `DashboardAction`. El tablero aplica esas acciones con el mismo reductor que usa el resto de la pantalla, y cada respuesta trae un "Deshacer". Un texto que no reconoce no produce ninguna acción, y la respuesta lo dice y sugiere pedidos que sí entiende.
 
-Desde el 2026-12-19 `assist()` acepta un tercer argumento: lo que un modelo de decisión leyó en el mensaje (sección 7.1, decisión 4). Sin ese argumento se comporta como antes, con el vocabulario fijo solo, y así corre el sitio publicado mientras el worker no esté desplegado. (**Cambiado el 2026-12-20:** está desplegado y el sitio publicado usa el modelo. El vocabulario solo queda para cuando el worker no contesta o se pasó un límite.) El resto de esta sección describe el vocabulario fijo. La 7.1 dice qué cambia con el modelo.
+Desde el 2026-12-19 `assist()` acepta un tercer argumento: lo que un modelo de decisión leyó en el mensaje (sección 7.1, decisión 4). Sin ese argumento se comporta como antes, con el vocabulario fijo solo. (**Cambiado el 2026-12-29:** el worker publicado deja `ECONOMY_DECIDE_ENABLED="false"` y la página no llama a `/decide*` salvo que `NEXT_PUBLIC_ECONOMY_DECIDE_ENABLED` sea `"true"`. El vocabulario fijo lee el mensaje, cita la fuente y ofrece las acciones del panel. Un 404 o un 503 de esas rutas no se muestra al lector.) El resto de esta sección describe el vocabulario fijo. La 7.1 dice qué cambia con el modelo.
 
 Qué entiende:
 

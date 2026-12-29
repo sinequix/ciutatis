@@ -199,7 +199,12 @@ const TOPICS: Topic[] = [
   { keys: ["reservas netas", "net reserves", "reservas super netas"], unavailable: "reserves.net.market" },
   {
     // "Reservas del BCRA" is the everyday name of the daily series. The monthly one answers to its whole title.
-    keys: ["reservas internacionales", "reservas brutas", "reservas del bcra", "reservas del banco central", "reservas", "international reserves", "central bank reserves", "bcra reserves", "reserves"],
+    keys: [
+      "reservas internacionales", "reservas brutas", "reservas del bcra", "reservas del banco central", "reservas",
+      "international reserves", "central bank reserves", "bcra reserves", "reserves",
+      // Everyday shorthand: people say the bank when they mean its reserve stock.
+      "bcra", "banco central", "central bank",
+    ],
     refs: [ref(SERIES.reserves)],
   },
   { keys: ["compras del bcra", "compras del banco central", "compra de divisas", "compras de divisas", "compras", "fx purchases", "purchases"], refs: [ref(SERIES.purchases)] },
@@ -220,7 +225,7 @@ const TOPICS: Topic[] = [
     keys: ["dolar mayorista", "mayorista", "dolar oficial", "tipo de cambio oficial", "oficial", "wholesale", "official dollar", "official exchange rate", "official rate", "official", "tipo de cambio", "exchange rate", "dolar", "dollar"],
     refs: [ref(SERIES.wholesale)],
   },
-  { keys: ["brecha"], refs: [{ op: "ratio", a: SERIES.retail, b: SERIES.wholesale, label: "Minorista / mayorista" }] },
+  { keys: ["brecha", "fx gap", "exchange rate gap", "exchange gap", "dollar gap", "currency gap"], refs: [{ op: "ratio", a: SERIES.retail, b: SERIES.wholesale, label: "Minorista / mayorista" }] },
   { keys: ["tipo de cambio real multilateral", "tipo de cambio real", "tcrm", "tcr", "real exchange rate", "competitividad"], refs: [ref(SERIES.reer)] },
   // "Inflación mensual e interanual" names the two published rates. It is not the monthly one read year over year.
   {
@@ -235,7 +240,7 @@ const TOPICS: Topic[] = [
   { keys: ["ipc regulados", "regulados", "regulated prices", "regulated"], refs: [ref(SERIES.cpiRegulated)] },
   { keys: ["inflacion mensual", "tasa de inflacion", "inflacion", "ipc mensual", "monthly inflation", "inflation"], refs: [ref(SERIES.cpiMonthly)] },
   // "El núcleo menos el nivel general": said next to another index, the general level is the whole index.
-  { keys: ["indice de precios al consumidor", "indice de precios", "nivel de precios", "ipc nivel general", "ipc general", "nivel general", "ipc", "price index", "headline cpi", "cpi"], refs: [ref(SERIES.cpi)] },
+  { keys: ["indice de precios al consumidor", "indice de precios", "nivel de precios", "ipc nivel general", "ipc general", "nivel general", "ipc", "price index", "headline cpi", "cpi", "consumer prices", "consumer price index"], refs: [ref(SERIES.cpi)] },
   { keys: ["cer"], refs: [ref(SERIES.cer)] },
   { keys: ["uva", "uvas"], refs: [ref(SERIES.uva)] },
   { keys: ["base monetaria", "la base", "monetary base"], refs: [ref(SERIES.base)] },
@@ -257,7 +262,7 @@ const TOPICS: Topic[] = [
   { keys: ["leliqs", "leliq"], refs: [ref(SERIES.leliq)] },
   { keys: ["resultado primario", "superavit primario", "deficit primario", "primario", "primary balance", "primary surplus", "primary deficit"], refs: [ref(SERIES.primary)] },
   {
-    keys: ["resultado financiero", "superavit financiero", "deficit financiero", "resultado fiscal", "superavit fiscal", "deficit fiscal", "financiero", "superavit", "deficit", "fiscal balance", "fiscal"],
+    keys: ["resultado financiero", "superavit financiero", "deficit financiero", "resultado fiscal", "superavit fiscal", "deficit fiscal", "financiero", "superavit", "deficit", "fiscal balance", "fiscal surplus", "fiscal deficit", "surplus", "deficit", "fiscal"],
     refs: [ref(SERIES.financial)],
   },
   { keys: ["intereses de la deuda", "intereses", "interest payments"], refs: [ref(SERIES.interest)] },
@@ -269,7 +274,7 @@ const TOPICS: Topic[] = [
   { keys: ["actividad economica", "actividad", "emae", "economic activity"], refs: [ref(SERIES.emaeSa)] },
   { keys: ["produccion industrial", "industria", "ipi", "industrial production", "industry", "manufacturing"], refs: [ref(SERIES.ipi)] },
   { keys: ["construccion", "isac", "construction"], refs: [ref(SERIES.isac)] },
-  { keys: ["saldo comercial", "balanza comercial", "trade balance"], refs: [{ op: "diff", a: SERIES.exports, b: SERIES.imports, label: "Saldo comercial" }] },
+  { keys: ["saldo comercial", "balanza comercial", "trade balance", "trade surplus", "trade deficit", "superavit comercial", "deficit comercial"], refs: [{ op: "diff", a: SERIES.exports, b: SERIES.imports, label: "Saldo comercial" }] },
   { keys: ["exportaciones", "expo", "exports"], refs: [ref(SERIES.exports)] },
   { keys: ["importaciones", "impo", "imports"], refs: [ref(SERIES.imports)] },
   { keys: ["cuenta corriente", "current account"], refs: [ref(SERIES.currentAccount)] },
@@ -968,6 +973,11 @@ function relativeRange(text: string, today: string): { from: string; to: string 
   if (has(text, "este ano|en lo que va del ano|this year|ytd|year to date")) {
     return { from: `${today.slice(0, 4)}-01-01`, to: today };
   }
+  // "El año pasado" is the previous calendar year. "Último año" stays the trailing twelve months.
+  if (has(text, "(?:el )?ano pasado|(?:the )?previous year|(?:the )?prior year") && !has(text, "ultimo ano|last year|past year")) {
+    const year = Number(today.slice(0, 4)) - 1;
+    return { from: `${year}-01-01`, to: `${year}-12-31` };
+  }
   return null;
 }
 
@@ -1313,7 +1323,7 @@ function findNames(text: string, index: SeriesIndex): { hits: TopicHit[]; choice
   }
   // "Salarios y precios": "precios" alone is the consumer prices, the wholesale ones or those of the exports. The reply
   // says so and offers the three, rather than drawing one of them.
-  for (const match of text.matchAll(/(?<![a-z0-9])(?:los )?precios(?! (?:de|del|al|a|mayoristas?|minoristas?|internacionales|implicitos?|relativos?)(?![a-z]))(?![a-z0-9])/g)) {
+  for (const match of text.matchAll(/(?<![a-z0-9])(?:(?:los )?precios|(?:the )?prices)(?! (?:de|del|al|a|of|mayoristas?|minoristas?|internacionales|implicitos?|relativos?|wholesale|retail|international|export)(?![a-z]))(?![a-z0-9])/g)) {
     const span = { index: match.index, end: match.index + match[0].length };
     if (unique.some((hit) => crosses(span, hit)) || open.some((choice) => crosses(span, choice))) continue;
     const ids = [SERIES.cpi, "sspm.449.1_NIVEL_GENERAL_0_0_13_97", "sspm.80.2_IIPENG_0_T_45"].filter((id) => index.has(id));
@@ -1670,14 +1680,14 @@ const T = {
       markets: "Mercados", analysis: "Cruces", forecasts: "Pronósticos",
     } satisfies Record<PresetId, string>,
     suggestions: [
-      "Cruzá empleo registrado con actividad económica",
-      "¿Qué pasó con la recaudación cuando se abrió el cepo?",
-      "Mostrame todas las licitaciones del Tesoro",
-      "Rutas del dinero fiscal",
-      "Exportaciones en barras e importaciones en línea",
-      "Regresión de la inflación contra la base monetaria y el dólar oficial",
-      "Volatilidad del dólar CCL en 30 ruedas",
-      "¿Por qué subió la deuda?",
+      "¿Cómo está la inflación?",
+      "¿Cuánto está el dólar?",
+      "Mostrame las reservas del BCRA",
+      "Riesgo país en el último año",
+      "Base monetaria en 2024",
+      "Superávit o déficit fiscal",
+      "Cargá la vista precios",
+      "Dólar MEP y CCL en los últimos 6 meses",
       "Compará diciembre 2023 con hoy",
       "¿Cuánto valía el dólar el 13/12/2023?",
     ],
@@ -1976,14 +1986,14 @@ const T = {
       markets: "Markets", analysis: "Crosses", forecasts: "Forecasts",
     } satisfies Record<PresetId, string>,
     suggestions: [
-      "Cross registered employment with economic activity",
-      "What happened to tax revenue when the exchange controls were lifted?",
-      "Show all the Treasury auctions",
-      "Fiscal money routes",
-      "Exports as bars and imports as a line",
-      "Regression of inflation on the monetary base and the official dollar",
-      "Volatility of the CCL dollar over 30 sessions",
-      "Why did the debt rise?",
+      "How is inflation?",
+      "How much is the dollar?",
+      "Show BCRA reserves",
+      "Country risk over the last year",
+      "Monetary base in 2024",
+      "Fiscal surplus or deficit",
+      "Load the prices view",
+      "MEP and CCL dollars over the last 6 months",
       "Compare December 2023 with today",
       "What was the dollar on 13/12/2023?",
     ],
