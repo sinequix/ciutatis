@@ -4,6 +4,7 @@ import PublicApp from "./PublicApp";
 import { isPublicPath, resolveRoute, type Locale } from "../lib/routes";
 import { jurisdictionLabel } from "../lib/geo-labels";
 import { fetchInstitution } from "../lib/institution-portal";
+import { pageJsonLd, serializeJsonLd, type JsonLdGeo } from "../lib/json-ld";
 import { buildMetadata, fallbackGeoMetadata, geoMetadata, institutionMetadata } from "../lib/site-meta";
 
 export function pathFromSlug(slug?: string[]): string {
@@ -16,26 +17,33 @@ export function pathFromPrefixedSlug(prefix: string, slug?: string[]): string {
 
 // Entity metadata from the geo reference layer, fetched server-side (region
 // pages render dynamically on the worker; the two SSG samples fetch at build).
-async function loadGeoMetadata(path: string, locale: Locale): Promise<Metadata | null> {
+async function loadGeoEntity(path: string): Promise<(JsonLdGeo & { childCount: number }) | null> {
   try {
     const base = process.env.API_INTERNAL_BASE || "https://admin.ciutatis.com";
     const response = await fetch(`${base}/api/public/geo/by-path?path=${encodeURIComponent(path)}`, {
       signal: AbortSignal.timeout(4000),
     });
     if (!response.ok) return null;
-    const entity = (await response.json()) as {
-      name: string;
-      jurisdictionType: string;
-      pathPrefix: string;
-      parents: { name: string }[];
-      childCount: number;
+    const entity = (await response.json()) as JsonLdGeo & { childCount?: number };
+    if (!entity || typeof entity.name !== "string" || typeof entity.pathPrefix !== "string") return null;
+    return {
+      name: entity.name,
+      jurisdictionType: entity.jurisdictionType,
+      pathPrefix: entity.pathPrefix,
+      parents: Array.isArray(entity.parents) ? entity.parents : [],
+      childCount: typeof entity.childCount === "number" ? entity.childCount : 0,
     };
-    const kind = jurisdictionLabel(locale, entity.jurisdictionType).toLowerCase();
-    // Id-based aliases canonicalize to the entity's real path.
-    return geoMetadata(locale, path, entity, kind);
   } catch {
     return null;
   }
+}
+
+async function loadGeoMetadata(path: string, locale: Locale): Promise<Metadata | null> {
+  const entity = await loadGeoEntity(path);
+  if (!entity) return null;
+  const kind = jurisdictionLabel(locale, entity.jurisdictionType).toLowerCase();
+  // Id-based aliases canonicalize to the entity's real path.
+  return geoMetadata(locale, path, entity, kind);
 }
 
 export async function publicPageMetadata(path: string): Promise<Metadata> {
@@ -59,9 +67,19 @@ export async function publicPageMetadata(path: string): Promise<Metadata> {
   return buildMetadata(state.locale, state.route);
 }
 
-export function PublicPage({ path, locale }: { path: string; locale: Locale }) {
+export async function PublicPage({ path, locale }: { path: string; locale: Locale }) {
   if (!isPublicPath(path)) notFound();
   const state = resolveRoute(path);
   if (state.locale !== locale) notFound();
-  return <PublicApp initialRouteState={state} />;
+  const geo =
+    state.route === "region" && state.regionPath && /\/municipio\//.test(state.regionPath)
+      ? await loadGeoEntity(state.regionPath)
+      : null;
+  const graph = pageJsonLd(path, { geo });
+  return (
+    <>
+      {graph ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(graph) }} /> : null}
+      <PublicApp initialRouteState={state} />
+    </>
+  );
 }
