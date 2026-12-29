@@ -14,6 +14,8 @@ import { jurisdictionLabel } from "../../lib/geo-labels";
 import { fetchGeoByPath, type GeoEntityDetail } from "../../lib/public-search";
 import { lookupOsmBoundary } from "../../lib/geo";
 import CivicMap from "../components/CivicMap";
+import { PlannedCountryNotice } from "../components/CountryCoverage";
+import { countryFromPath } from "../../lib/countries";
 import GeoChildrenSection from "./GeoChildrenSection";
 import MunicipalFinanceSection from "./MunicipalFinanceSection";
 import ProvinceRankingSection from "./ProvinceRankingSection";
@@ -91,6 +93,10 @@ export default function GeoRegionRouter({ locale, pathPrefix }: { locale: Locale
     };
   }, [pathPrefix, reloadKey, locale]);
 
+  const plannedCountry = countryFromPath(pathPrefix);
+  if (plannedCountry?.status === "planned") {
+    return <PlannedCountryNotice locale={locale} country={plannedCountry} />;
+  }
   if (state === "loading") {
     return (
       <div className="flex min-h-[40vh] items-center justify-center">

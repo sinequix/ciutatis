@@ -35,6 +35,8 @@ import {
 } from "../../lib/public-search";
 import { lookupOsmBoundary, markerFromNominatim, markerFromPlace } from "../../lib/geo";
 import CivicMap from "../components/CivicMap";
+import { PlannedCountryNotice } from "../components/CountryCoverage";
+import { countryFromPath } from "../../lib/countries";
 import GeoChildrenSection from "../geo/GeoChildrenSection";
 import MunicipalFinanceSection from "../geo/MunicipalFinanceSection";
 
@@ -131,6 +133,7 @@ export default function RegionPage({
   geoDetail?: GeoEntityDetail | null;
 }) {
   const t = copy[locale];
+  const plannedCountry = countryFromPath(pathPrefix);
   const [place, setPlace] = useState<PlaceResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -212,6 +215,10 @@ export default function RegionPage({
 
     return () => clearTimeout(timeout);
   }, [searchQuery, locale]);
+
+  if (plannedCountry?.status === "planned") {
+    return <PlannedCountryNotice locale={locale} country={plannedCountry} />;
+  }
 
   if (loading) {
     return (

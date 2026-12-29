@@ -366,11 +366,13 @@ test("Argentina is the country of the site, and the others cannot be chosen yet"
   const open = COUNTRIES.filter((country) => country.available);
   assert.deepEqual(open.map((country) => country.code), ["ar"]);
   assert.equal(DEFAULT_COUNTRY.code, "ar");
+  assert.equal(DEFAULT_COUNTRY.status, "active");
   assert.equal(COUNTRIES[0], DEFAULT_COUNTRY);
   assert.ok(COUNTRIES.length > 1);
   assert.equal(new Set(COUNTRIES.map((country) => country.code)).size, COUNTRIES.length);
   for (const country of COUNTRIES) {
     assert.match(country.code, /^[a-z]{2}$/);
     assert.ok(country.name.es && country.name.en, country.code);
+    assert.equal(country.available, country.status === "active");
   }
 });
