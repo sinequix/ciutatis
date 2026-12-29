@@ -17,11 +17,7 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   experimental: { globalNotFound: true },
   transpilePackages: ["@ciutatis/economy", "@ui-sdk/react", "@ui-sdk/core"],
-  // The admin SPA (moved from the former Vite app) was bundled by Vite without
-  // type-checking the files its tsconfig excluded, and without lint gating.
-  // Preserve that behavior so `next build` bundles it; type/lint debt is tracked
-  // separately as routes migrate to native SSR.
-  typescript: { ignoreBuildErrors: true },
+  typescript: { ignoreBuildErrors: false },
   async headers() {
     return [
       {
