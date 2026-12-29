@@ -243,6 +243,8 @@ const copy = {
       empty: "No places or institutions found.",
       emptyFiltered: "No places match these filters. Clear the filters or try another name.",
       emptyFiscal: "No listed place has published fiscal data. Search a Buenos Aires municipio, or clear the filters.",
+      fiscalError: "Published fiscal coverage could not be loaded. Type filters still work.",
+      institutionsHidden: "Institutions stay hidden while a type or fiscal filter is on.",
       placesGroup: "Places",
       institutionsGroup: "Institutions",
       inCiutatis: "In Ciutatis",
@@ -619,6 +621,8 @@ const copy = {
       empty: "No se encontraron lugares o instituciones.",
       emptyFiltered: "Ningún lugar coincide con estos filtros. Limpiá los filtros o probá otro nombre.",
       emptyFiscal: "Ningún lugar listado tiene datos fiscales publicados. Buscá un municipio bonaerense o limpiá los filtros.",
+      fiscalError: "No se pudo cargar la cobertura fiscal publicada. Los filtros de tipo siguen funcionando.",
+      institutionsHidden: "Las instituciones quedan ocultas mientras hay un filtro de tipo o de cobertura fiscal.",
       placesGroup: "Lugares",
       institutionsGroup: "Instituciones",
       inCiutatis: "En Ciutatis",
@@ -1495,6 +1499,8 @@ function ExplorePage({ locale }: { locale: Locale }) {
   const [jurisdiction, setJurisdiction] = useState<CivicJurisdictionFilter>("all");
   const [fiscal, setFiscal] = useState<CivicFiscalFilter>("all");
   const [fiscalIds, setFiscalIds] = useState<ReadonlySet<string>>(new Set());
+  const [fiscalReady, setFiscalReady] = useState(false);
+  const [fiscalError, setFiscalError] = useState(false);
   const [loading, setLoading] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [boundary, setBoundary] = useState<unknown | null>(null);
@@ -1571,9 +1577,19 @@ function ExplorePage({ locale }: { locale: Locale }) {
 
   useEffect(() => {
     let cancelled = false;
-    void fetchPublishedFiscalGeoIds().then((ids) => {
-      if (!cancelled) setFiscalIds(ids);
-    });
+    void fetchPublishedFiscalGeoIds()
+      .then((ids) => {
+        if (cancelled) return;
+        setFiscalIds(ids);
+        setFiscalReady(true);
+        setFiscalError(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setFiscalIds(new Set());
+        setFiscalReady(true);
+        setFiscalError(true);
+      });
     return () => {
       cancelled = true;
     };
@@ -1582,8 +1598,8 @@ function ExplorePage({ locale }: { locale: Locale }) {
   // The explorer query already ran on the server (accent-insensitive). Client
   // filters only narrow those hits by jurisdiction type and fiscal coverage.
   const civicFilters = useMemo(
-    () => ({ query: "", jurisdiction, fiscal }),
-    [jurisdiction, fiscal],
+    () => ({ query: "", jurisdiction, fiscal: fiscalReady && !fiscalError ? fiscal : "all" }),
+    [jurisdiction, fiscal, fiscalReady, fiscalError],
   );
   const filteredPlaces = useMemo(
     () => filterRegionSearchResults(results.places, civicFilters, fiscalIds),
@@ -1593,7 +1609,7 @@ function ExplorePage({ locale }: { locale: Locale }) {
     () => civicSearchFacetsFromRegionResults(results.places, civicFilters, fiscalIds),
     [results.places, civicFilters, fiscalIds],
   );
-  const filtersActive = hasActiveCivicFilters({ query, jurisdiction, fiscal });
+  const filtersActive = hasActiveCivicFilters({ query: "", jurisdiction, fiscal });
   const visibleInstitutions = jurisdiction === "all" && fiscal === "all" ? results.institutions : [];
 
   const markers = useMemo(() => markersFromRegionResults(filteredPlaces), [filteredPlaces]);
@@ -1602,6 +1618,14 @@ function ExplorePage({ locale }: { locale: Locale }) {
     () => filteredPlaces.find((r) => regionResultMarkerId(r) === selectedId) ?? null,
     [filteredPlaces, selectedId]
   );
+
+  useEffect(() => {
+    if (!selectedId) return;
+    if (filteredPlaces.some((result) => regionResultMarkerId(result) === selectedId)) return;
+    setSelectedId(null);
+    selectedIdRef.current = null;
+    setBoundary(null);
+  }, [filteredPlaces, selectedId]);
 
   // Parent admin entities of the selected result, outermost first. Each is a
   // breadcrumb that re-queries the explorer and auto-selects the parent, so
@@ -1699,7 +1723,6 @@ function ExplorePage({ locale }: { locale: Locale }) {
   const hasResults = filteredPlaces.length > 0 || visibleInstitutions.length > 0;
 
   function clearExploreFilters() {
-    setQuery(DEFAULT_CIVIC_SEARCH_FILTERS.query);
     setJurisdiction(DEFAULT_CIVIC_SEARCH_FILTERS.jurisdiction);
     setFiscal(DEFAULT_CIVIC_SEARCH_FILTERS.fiscal);
   }
@@ -1727,6 +1750,7 @@ function ExplorePage({ locale }: { locale: Locale }) {
             />
           </div>
           {loading ? <p className="mt-4 text-sm text-[var(--muted-strong)]">{t.loading}</p> : null}
+          {fiscalError ? <p className="mt-4 text-sm text-[var(--muted-strong)]">{t.fiscalError}</p> : null}
           <div className="mt-5">
             <CivicSearchFilters
               locale={locale}
@@ -1775,6 +1799,9 @@ function ExplorePage({ locale }: { locale: Locale }) {
             <p className="text-sm text-[var(--muted-strong)]">
               {fiscal === "with_fiscal_data" ? t.emptyFiscal : filtersActive ? t.emptyFiltered : t.empty}
             </p>
+          ) : null}
+          {filtersActive && results.institutions.length > 0 ? (
+            <p className="mt-3 text-sm text-[var(--muted-strong)]">{t.institutionsHidden}</p>
           ) : null}
           {claimError ? (
             <p className="flex items-center gap-2 text-sm text-[var(--red)]">

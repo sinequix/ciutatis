@@ -30,6 +30,8 @@ const copy = {
     entities: "entities",
     empty: "No territory matches these filters. Clear the filters or try another name.",
     emptyFiscal: "None of these territories have published fiscal data. Try another type, or clear the filters.",
+    incomplete: "Some territories could not be loaded. The counts below cover only the rows that arrived.",
+    fiscalError: "Published fiscal coverage could not be loaded. Type filters still work.",
   },
   es: {
     title: "Dentro de este territorio",
@@ -37,6 +39,8 @@ const copy = {
     entities: "entidades",
     empty: "Ningún territorio coincide con estos filtros. Limpiá los filtros o probá otro nombre.",
     emptyFiscal: "Ninguno de estos territorios tiene datos fiscales publicados. Probá otro tipo o limpiá los filtros.",
+    incomplete: "No se pudieron cargar todos los territorios. Los conteos de abajo cubren solo las filas que llegaron.",
+    fiscalError: "No se pudo cargar la cobertura fiscal publicada. Los filtros de tipo siguen funcionando.",
   },
 };
 
@@ -51,7 +55,10 @@ export default function GeoChildrenSection({
 }) {
   const t = copy[locale];
   const [children, setChildren] = useState<GeoEntity[]>([]);
+  const [complete, setComplete] = useState(true);
   const [fiscalIds, setFiscalIds] = useState<ReadonlySet<string>>(new Set());
+  const [fiscalReady, setFiscalReady] = useState(false);
+  const [fiscalError, setFiscalError] = useState(false);
   const [query, setQuery] = useState("");
   const [jurisdiction, setJurisdiction] = useState<CivicJurisdictionFilter>("all");
   const [fiscal, setFiscal] = useState<CivicFiscalFilter>("all");
@@ -59,12 +66,15 @@ export default function GeoChildrenSection({
   useEffect(() => {
     let cancelled = false;
     setChildren([]);
+    setComplete(true);
     setQuery("");
     setJurisdiction("all");
     setFiscal("all");
     if (childCount > 0) {
-      void fetchAllGeoChildren(geoId).then((items) => {
-        if (!cancelled) setChildren(items);
+      void fetchAllGeoChildren(geoId).then((page) => {
+        if (cancelled) return;
+        setChildren(page.items);
+        setComplete(page.complete);
       });
     }
     return () => {
@@ -74,9 +84,19 @@ export default function GeoChildrenSection({
 
   useEffect(() => {
     let cancelled = false;
-    void fetchPublishedFiscalGeoIds().then((ids) => {
-      if (!cancelled) setFiscalIds(ids);
-    });
+    void fetchPublishedFiscalGeoIds()
+      .then((ids) => {
+        if (cancelled) return;
+        setFiscalIds(ids);
+        setFiscalReady(true);
+        setFiscalError(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setFiscalIds(new Set());
+        setFiscalReady(true);
+        setFiscalError(true);
+      });
     return () => {
       cancelled = true;
     };
@@ -84,8 +104,8 @@ export default function GeoChildrenSection({
 
   const searchable = useMemo(() => children.map(civicSearchableFromGeo), [children]);
   const filters = useMemo(
-    () => ({ query, jurisdiction, fiscal }),
-    [query, jurisdiction, fiscal],
+    () => ({ query, jurisdiction, fiscal: fiscalReady && !fiscalError ? fiscal : "all" }),
+    [query, jurisdiction, fiscal, fiscalReady, fiscalError],
   );
   const facets = useMemo(() => civicSearchFacets(searchable, filters, fiscalIds), [searchable, filters, fiscalIds]);
   const visible = useMemo(
@@ -93,7 +113,7 @@ export default function GeoChildrenSection({
       filterCivicItems(children, filters, fiscalIds, (child) => civicSearchableFromGeo(child)),
     [children, filters, fiscalIds],
   );
-  const active = hasActiveCivicFilters(filters);
+  const active = hasActiveCivicFilters({ query, jurisdiction, fiscal });
 
   function clearFilters() {
     setQuery(DEFAULT_CIVIC_SEARCH_FILTERS.query);
@@ -128,6 +148,8 @@ export default function GeoChildrenSection({
           active={active}
         />
       </div>
+      {!complete ? <p className="mb-4 text-sm text-[var(--muted-strong)]">{t.incomplete}</p> : null}
+      {fiscalError ? <p className="mb-4 text-sm text-[var(--muted-strong)]">{t.fiscalError}</p> : null}
       {visible.length === 0 ? (
         <p className="text-sm text-[var(--muted-strong)]">{fiscal === "with_fiscal_data" ? t.emptyFiscal : t.empty}</p>
       ) : (

@@ -99,8 +99,10 @@ export default function CivicSearchFilters({
       ) : null}
 
       <div>
-        <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--muted)]">{t.type}</p>
-        <div className="mt-2 flex flex-wrap gap-2">
+        <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--muted)]" id={`${searchId}-type`}>
+          {t.type}
+        </p>
+        <div className="mt-2 flex flex-wrap gap-2" role="group" aria-labelledby={`${searchId}-type`}>
           {typeChips.map((value) => {
             const label = value === "all" ? t.all : jurisdictionLabel(locale, value);
             return (
@@ -119,8 +121,10 @@ export default function CivicSearchFilters({
       </div>
 
       <div>
-        <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--muted)]">{t.fiscal}</p>
-        <div className="mt-2 flex flex-wrap gap-2">
+        <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--muted)]" id={`${searchId}-fiscal`}>
+          {t.fiscal}
+        </p>
+        <div className="mt-2 flex flex-wrap gap-2" role="group" aria-labelledby={`${searchId}-fiscal`}>
           <button
             type="button"
             className={chipClass(fiscal === "all")}

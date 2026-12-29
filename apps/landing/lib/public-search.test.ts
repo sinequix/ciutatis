@@ -13,7 +13,9 @@ import {
   civicSearchableFromGeo,
   civicSearchableFromRegionResult,
   filterCivicItems,
+  filterRegionSearchResults,
   fiscalGeoIdsFromIndex,
+  geoIdFromPathPrefix,
   hasActiveCivicFilters,
   hasPublishedFiscalData,
   normalizeCivicText,
@@ -29,7 +31,7 @@ function entity(partial: Partial<GeoEntity> & Pick<GeoEntity, "id" | "name" | "j
     countryCode: "ar",
     level: partial.jurisdictionType,
     slug: partial.name.toLowerCase().replace(/\s+/g, "-"),
-    pathPrefix: `/ar/${partial.jurisdictionType}/${partial.id.replace(":", "-")}`,
+    pathPrefix: `/ar/${partial.jurisdictionType}/${partial.id.includes(":") ? partial.id.split(":")[1] : partial.id}-${partial.name.toLowerCase().replace(/\s+/g, "-")}`,
     parentId: null,
     provinceName: "Buenos Aires",
     parentName: "Buenos Aires",
@@ -219,7 +221,9 @@ test("fiscalGeoIdsFromIndex reads the published PBA municipio index", async () =
     await readFile(new URL("../public/data/municipios/index.json", import.meta.url), "utf8"),
   ) as unknown;
   const ids = fiscalGeoIdsFromIndex(raw);
-  assert.equal(ids.size, 135);
+  const municipios = (raw as { municipios?: unknown[] }).municipios ?? [];
+  assert.equal(ids.size, municipios.length);
+  assert.ok(ids.size > 0);
   assert.equal(ids.has("ar:060791"), true);
   assert.equal(ids.has("ar:060056"), true);
   assert.equal(ids.has("ar:06"), false);
@@ -250,16 +254,103 @@ test("region results adapt into civic search rows without dropping geo entities"
   const osm = civicSearchableFromRegionResult(nominatim);
   assert.equal(osm?.name, "Tandil");
   assert.equal(osm?.hasFiscalDataHint, false);
+  assert.equal(osm?.jurisdictionType, "nominatim");
+});
+
+test("place results resolve published fiscal ids from a real municipio path", () => {
+  assert.equal(geoIdFromPathPrefix("/ar/municipio/060791-tandil"), "ar:060791");
+  assert.equal(geoIdFromPathPrefix("/ar/partido/06791-tandil"), "ar:06791");
+  assert.equal(geoIdFromPathPrefix("/ar/localidad/06791050-tandil"), "ar:06791050");
+  assert.equal(geoIdFromPathPrefix("/ar/municipio/7000-tandil"), null);
+  assert.equal(geoIdFromPathPrefix("/ar/provincia/buenos-aires"), null);
+
+  const place: RegionSearchResult = {
+    kind: "place",
+    place: {
+      kind: "place",
+      id: "place-tandil",
+      name: "Tandil",
+      municipalityName: "Tandil",
+      countryCode: "ar",
+      countryName: "Argentina",
+      jurisdictionType: "municipio",
+      jurisdictionLabel: "Municipio",
+      postalCode: "7000",
+      citySlug: "tandil",
+      parentSubdivisionName: "Buenos Aires",
+      pathPrefix: "/ar/municipio/060791-tandil",
+      url: "https://ciutatis.com/ar/municipio/060791-tandil",
+      latitude: null,
+      longitude: null,
+      osmType: null,
+      osmId: null,
+    },
+  };
+  const adapted = civicSearchableFromRegionResult(place);
+  assert.equal(adapted?.geoId, "ar:060791");
+  assert.equal(hasPublishedFiscalData(adapted!, FISCAL_IDS), true);
+
+  const filtered = filterRegionSearchResults(
+    [place, { kind: "geo", entity: cordobaCity }],
+    { query: "", jurisdiction: "municipio", fiscal: "with_fiscal_data" },
+    FISCAL_IDS,
+  );
+  assert.equal(filtered.length, 1);
+  assert.equal(filtered[0]?.kind, "place");
+});
+
+test("nominatim fallbacks stay visible only when type and fiscal filters are all", () => {
+  const nominatim: RegionSearchResult = {
+    kind: "nominatim",
+    result: {
+      place_id: 1,
+      osm_type: "relation",
+      osm_id: 2,
+      display_name: "Tandil, Buenos Aires, Argentina",
+      lat: "-37.3",
+      lon: "-59.1",
+      type: "administrative",
+      class: "boundary",
+    },
+  };
+  const geo: RegionSearchResult = { kind: "geo", entity: tandil };
+  const rows = [geo, nominatim];
+
+  assert.equal(
+    filterRegionSearchResults(rows, { query: "", jurisdiction: "all", fiscal: "all" }, FISCAL_IDS).length,
+    2,
+  );
+  assert.deepEqual(
+    filterRegionSearchResults(rows, { query: "", jurisdiction: "municipio", fiscal: "all" }, FISCAL_IDS).map(
+      (row) => row.kind,
+    ),
+    ["geo"],
+  );
+  assert.deepEqual(
+    filterRegionSearchResults(rows, { query: "", jurisdiction: "all", fiscal: "with_fiscal_data" }, FISCAL_IDS).map(
+      (row) => row.kind,
+    ),
+    ["geo"],
+  );
+  assert.deepEqual(
+    filterRegionSearchResults(rows, { query: "", jurisdiction: "all", fiscal: "without_fiscal_data" }, FISCAL_IDS).map(
+      (row) => row.kind,
+    ),
+    ["nominatim"],
+  );
 });
 
 test("typed filter lists stay exhaustive for chips", () => {
   assert.deepEqual([...CIVIC_JURISDICTION_FILTERS], [
     "all",
+    "pais",
     "provincia",
+    "ciudad-autonoma",
     "municipio",
     "departamento",
     "comuna",
     "localidad",
+    "barrio",
   ]);
   assert.deepEqual([...CIVIC_FISCAL_FILTERS], ["all", "with_fiscal_data", "without_fiscal_data"]);
 });

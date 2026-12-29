@@ -227,11 +227,14 @@ export async function searchRegionPlaces(query: string): Promise<RegionSearchRes
 
 export const CIVIC_JURISDICTION_FILTERS = [
   "all",
+  "pais",
   "provincia",
+  "ciudad-autonoma",
   "municipio",
   "departamento",
   "comuna",
   "localidad",
+  "barrio",
 ] as const;
 
 export type CivicJurisdictionFilter = (typeof CIVIC_JURISDICTION_FILTERS)[number];
@@ -270,7 +273,9 @@ export type CivicSearchFacets = {
   fiscal: Record<CivicFiscalFilter, number>;
 };
 
-const JURISDICTION_ALIASES: Record<string, CivicJurisdictionFilter | "pais" | "ciudad-autonoma" | "barrio"> = {
+// The geo layer stores PBA partidos as jurisdictionType "partido" and level
+// "departamento". Nación is stored as "nacion". Map both onto the chip keys.
+const JURISDICTION_ALIASES: Record<string, CivicJurisdictionFilter> = {
   partido: "departamento",
   nacion: "pais",
 };
@@ -336,15 +341,16 @@ export function civicSearchableFromRegionResult(result: RegionSearchResult): Civ
   return {
     id: `osm:${result.result.osm_type}-${result.result.osm_id}`,
     name,
-    jurisdictionType: result.result.type || "localidad",
+    jurisdictionType: "nominatim",
     geoId: null,
     haystack: normalizeCivicText(`${name} ${result.result.display_name}`),
     hasFiscalDataHint: false,
   };
 }
 
-function geoIdFromPathPrefix(pathPrefix: string): string | null {
-  const match = pathPrefix.match(/^\/([a-z]{2})\/[a-z-]+\/(\d+)-/);
+/** INDEC geo paths look like `/ar/municipio/060791-tandil`. Postal tenant paths do not carry a geo id. */
+export function geoIdFromPathPrefix(pathPrefix: string): string | null {
+  const match = pathPrefix.match(/^\/([a-z]{2})\/[a-z-]+\/(\d{5,})-/);
   return match ? `${match[1]}:${match[2]}` : null;
 }
 
@@ -372,6 +378,7 @@ function matchesCivicQuery(item: CivicSearchable, query: string): boolean {
 }
 
 function matchesCivicJurisdiction(item: CivicSearchable, jurisdiction: CivicJurisdictionFilter): boolean {
+  if (item.jurisdictionType === "nominatim") return jurisdiction === "all";
   return jurisdiction === "all" || canonicalJurisdictionType(item.jurisdictionType) === jurisdiction;
 }
 
@@ -407,7 +414,17 @@ export function filterCivicItems<T>(
 }
 
 function emptyJurisdictionCounts(): Record<CivicJurisdictionFilter, number> {
-  return { all: 0, provincia: 0, municipio: 0, departamento: 0, comuna: 0, localidad: 0 };
+  return {
+    all: 0,
+    pais: 0,
+    provincia: 0,
+    "ciudad-autonoma": 0,
+    municipio: 0,
+    departamento: 0,
+    comuna: 0,
+    localidad: 0,
+    barrio: 0,
+  };
 }
 
 function emptyFiscalCounts(): Record<CivicFiscalFilter, number> {
@@ -471,34 +488,54 @@ export function civicSearchFacetsFromRegionResults(
   return civicSearchFacets(items, filters, fiscalIds);
 }
 
+let publishedFiscalGeoIds: Promise<Set<string>> | null = null;
+
 export async function fetchPublishedFiscalGeoIds(): Promise<Set<string>> {
-  try {
-    const response = await fetch(MUNICIPIOS_INDEX_PATH, {
-      headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(8000),
+  if (!publishedFiscalGeoIds) {
+    publishedFiscalGeoIds = loadPublishedFiscalGeoIds().catch((error: unknown) => {
+      publishedFiscalGeoIds = null;
+      throw error;
     });
-    if (!response.ok) return new Set();
-    const contentType = response.headers.get("content-type") ?? "";
-    if (!contentType.includes("application/json")) return new Set();
-    return fiscalGeoIdsFromIndex(await response.json());
-  } catch {
-    return new Set();
   }
+  return publishedFiscalGeoIds;
 }
 
-export async function fetchAllGeoChildren(id: string): Promise<GeoEntity[]> {
+async function loadPublishedFiscalGeoIds(): Promise<Set<string>> {
+  const response = await fetch(MUNICIPIOS_INDEX_PATH, {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!response.ok) throw new Error("Published fiscal index failed");
+  const contentType = response.headers.get("content-type") ?? "";
+  if (!contentType.includes("application/json")) throw new Error("Published fiscal index failed");
+  return fiscalGeoIdsFromIndex(await response.json());
+}
+
+export type GeoChildrenLoad = {
+  items: GeoEntity[];
+  total: number;
+  complete: boolean;
+};
+
+const GEO_CHILDREN_PAGE_SIZE = 200;
+const GEO_CHILDREN_MAX_PAGES = 20;
+
+export async function fetchAllGeoChildren(id: string): Promise<GeoChildrenLoad> {
   const items: GeoEntity[] = [];
   let offset = 0;
-  let total = Number.POSITIVE_INFINITY;
-  while (offset < total) {
-    const page = await fetchGeoChildren(id, { offset, max: 200 });
-    if (!page) break;
+  let total = 0;
+  for (let pageIndex = 0; pageIndex < GEO_CHILDREN_MAX_PAGES; pageIndex += 1) {
+    const page = (await fetchGeoChildren(id, { offset, max: GEO_CHILDREN_PAGE_SIZE }))
+      ?? (await fetchGeoChildren(id, { offset, max: GEO_CHILDREN_PAGE_SIZE }));
+    if (!page) return { items, total: total || items.length, complete: false };
     items.push(...page.items);
     total = page.total;
-    if (page.items.length === 0) break;
+    if (page.items.length === 0 || items.length >= total) {
+      return { items, total, complete: items.length >= total };
+    }
     offset += page.items.length;
   }
-  return items;
+  return { items, total, complete: items.length >= total };
 }
 
 // Claim an OSM admin boundary as a Ciutatis place (draft tenant instance).
