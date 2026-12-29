@@ -186,6 +186,8 @@ const AUCTION_VIEW_WORDS: Array<[Exclude<AuctionView, "placed">, string]> = [
   ["demand", "demanda|ofert\\w*|cobertura|bid.to.cover|bids?|demand|oversubscri\\w+"],
   // The rate each auction cut at, as the communiqué printed it, and the curve of one auction.
   ["cuts", "tasas? de corte|cortes?|curvas?(?: de (?:tasas|rendimientos?))?|cut.?off rates?|cut rates?|yield curves?|curves?"],
+  // The monthly calendar of instruments the auctions placed. Not the yearly debt-profile schedule.
+  ["calendar", "calendario de (?:las )?licitaciones|vencimientos de (?:las )?(?:licitaciones|letras licitadas)|maturity calendar of (?:the )?auctions|auction maturity calendar"],
   ["rates", "tasas?(?! de corte)|(?<!cut.?off |cut )rates?|rendimientos?|yields?(?! curves?)|costo"],
   // "De dónde venía esa deuda": the instruments that were handed in for the new ones.
   ["routes", "canjes?|conversion(?:es)?|swaps?|de donde (?:venia|venian|vino|vinieron|viene|vienen|provenia|provino|salio|salieron)|where (?:it|that debt|the debt) came from"],
@@ -1427,7 +1429,7 @@ const T = {
     eventAround: (title: string, date: string) => `${title} antes y después del ${date}`,
     eventNeedsDate: "Decime alrededor de qué hecho o fecha, por ejemplo: cuando se abrió el cepo, o el 12/12/2023.",
     auctions:
-      "Agregué las licitaciones y colocaciones del Tesoro. Tiene siete vistas: monto colocado por mes y por instrumento, demanda de cada licitación (ofertado contra adjudicado), tasas estimadas, tasas de corte con la curva de cada licitación, rollover mensual (lo que el Tesoro tomó contra lo que amortizó, y los intereses netos), canjes y conversiones entre instrumentos, y la tabla de cada colocación con si fue emisión nueva o reapertura.",
+      "Agregué las licitaciones y colocaciones del Tesoro. Tiene ocho vistas: monto colocado por mes y por instrumento, demanda de cada licitación (ofertado contra adjudicado), tasas estimadas, tasas de corte con la curva de cada licitación, calendario mensual de vencimientos de lo licitado, rollover mensual (lo que el Tesoro tomó contra lo que amortizó, y los intereses netos), canjes y conversiones entre instrumentos, y la tabla de cada colocación con si fue emisión nueva o reapertura.",
     maturities:
       "Agregué el perfil de vencimientos de la deuda de la Administración Central: lo que vence cada año en capital y en intereses, por moneda y por instrumento, en millones de USD. Sale del libro trimestral de la Secretaría de Finanzas y es una foto a la fecha de ese libro: no incluye deuda que se tome después.",
     maturitiesYear: (year: number, capital: number, interest: number, asOf: string, from: string | null) =>
@@ -1439,6 +1441,7 @@ const T = {
       demand: "Demanda",
       rates: "Tasas",
       cuts: "Tasas de corte",
+      calendar: "Vencimientos",
       rollover: "Refinanciación",
       routes: "De dónde venía",
       table: "Detalle",
@@ -1738,7 +1741,7 @@ const T = {
     eventAround: (title: string, date: string) => `${title} before and after ${date}`,
     eventNeedsDate: "Say around which event or date, for example: when the exchange controls were lifted, or 12/12/2023.",
     auctions:
-      "Added the Treasury's auctions and placements. It has seven views: amount placed by month and instrument, demand at each auction (bid against awarded), estimated rates, cut-off rates with the curve of each auction, monthly rollover (what the Treasury borrowed against what it repaid, and net interest), swaps and conversions between instruments, and the table of every placement with whether it was a new issue or a reopening.",
+      "Added the Treasury's auctions and placements. It has eight views: amount placed by month and instrument, demand at each auction (bid against awarded), estimated rates, cut-off rates with the curve of each auction, a monthly calendar of what the auctions placed, monthly rollover (what the Treasury borrowed against what it repaid, and net interest), swaps and conversions between instruments, and the table of every placement with whether it was a new issue or a reopening.",
     maturities:
       "Added the maturity schedule of the Central Administration's debt: what falls due each year in capital and in interest, by currency and by instrument, in USD millions. It comes from the Finance Secretariat's quarterly workbook and is a picture as of that workbook's date: debt taken on later is not in it.",
     maturitiesYear: (year: number, capital: number, interest: number, asOf: string, from: string | null) =>
@@ -1749,6 +1752,7 @@ const T = {
       demand: "Demand",
       rates: "Rates",
       cuts: "Cut rates",
+      calendar: "Maturities",
       rollover: "Refinancing",
       routes: "Where it came from",
       table: "Detail",

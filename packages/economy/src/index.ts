@@ -35,6 +35,27 @@ export {
   termDays,
 } from "./auction-analysis.js";
 export type { AuctionChannel, AuctionMonths, AuctionSummary, ImpliedRate, PaymentCurrency } from "./auction-analysis.js";
+export {
+  AUCTION_ADJUSTMENTS,
+  adjustmentFromKind,
+  auctionCalendarSummary,
+  cutAdjustment,
+  filterAuctionCuts,
+  filterPlacements,
+  instrumentStocks,
+  maturityCalendar,
+  maturityCalendarPeak,
+  placementAdjustment,
+} from "./auction-calendar.js";
+export type {
+  AuctionAdjustment,
+  AuctionAdjustmentFilter,
+  AuctionCalendarFilter,
+  AuctionCalendarSummary,
+  AuctionCurrencyFilter,
+  MaturityCalendar,
+  MaturityCalendarRow,
+} from "./auction-calendar.js";
 export { AUCTION_LICENSE, AUCTION_SOURCE, readAuctions } from "./auctions.js";
 export type { AuctionDataset, AuctionFile, AuctionRecord, AuctionSheet } from "./auctions.js";
 export { backfill } from "./backfill.js";

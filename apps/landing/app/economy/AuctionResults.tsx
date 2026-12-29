@@ -1,13 +1,22 @@
 import { useEffect, useMemo, useState } from "react";
 import {
+  AUCTION_ADJUSTMENTS,
   AUCTION_RESULT_KINDS,
+  auctionCalendarSummary,
   auctionDemand,
   cutAnnualRate,
   cutDays,
+  filterAuctionCuts,
+  maturityCalendar,
+  maturityCalendarPeak,
   readAuctionResults,
+  type AuctionAdjustmentFilter,
+  type AuctionCalendarSummary,
   type AuctionCut,
+  type AuctionCurrencyFilter,
   type AuctionDemand,
   type AuctionResultKind,
+  type MaturityCalendarRow,
   type PaymentCurrency,
 } from "@ciutatis/economy";
 import type { Locale } from "../../lib/routes";
@@ -201,14 +210,240 @@ function Legend({ items }: { items: Array<{ key: string; label: string; color: s
   );
 }
 
-export function AuctionResultsView({ view, currency, context, tall }: { view: "demand" | "cuts"; currency: PaymentCurrency; context: PanelContext; tall: boolean }) {
+const FOCUS = "focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-1";
+
+function monthLabel(month: string, locale: Locale): string {
+  const [year, mm] = month.split("-");
+  const date = new Date(Date.UTC(Number(year), Number(mm) - 1, 1));
+  return new Intl.DateTimeFormat(locale === "es" ? "es-AR" : "en-US", { month: "short", year: "numeric", timeZone: "UTC" }).format(date);
+}
+
+function SummaryStats({
+  summary,
+  currency,
+  locale,
+  r,
+}: {
+  summary: AuctionCalendarSummary;
+  currency: "ARS" | "USD";
+  locale: Locale;
+  r: PanelContext["t"]["auctions"]["results"];
+}) {
+  const pct = (value: number) => `${formatNumber(value, locale, 1)}%`;
+  return (
+    <dl className="flex flex-wrap gap-1.5">
+      <Stat label={r.auctions} value={formatNumber(summary.count, locale, 0)} />
+      <Stat
+        label={r.awardedAmount}
+        value={summary.awarded == null ? "—" : formatCompact(summary.awarded, locale)}
+        hint={r.faceValue(currency)}
+      />
+      <Stat
+        label={r.effectiveRate}
+        value={summary.effectiveRate == null ? "—" : pct(summary.effectiveRate * 100)}
+        hint={r.rateHint}
+      />
+      <Stat
+        label={r.rolloverRatio}
+        value={summary.rollover == null ? "—" : `${formatNumber(summary.rollover * 100, locale, 0)}%`}
+        hint={r.rolloverHint}
+      />
+    </dl>
+  );
+}
+
+function CalendarTable({
+  rows,
+  locale,
+  r,
+  aCurrency,
+}: {
+  rows: MaturityCalendarRow[];
+  locale: Locale;
+  r: PanelContext["t"]["auctions"]["results"];
+  aCurrency: string;
+}) {
+  const peak = maturityCalendarPeak(rows);
+  return (
+    <div className="mt-2 overflow-x-auto rounded border border-[var(--border)]">
+      <table className="w-full min-w-[28rem] text-left text-[11px]">
+        <caption className="absolute h-px w-px overflow-hidden whitespace-nowrap border-0 p-0 [clip:rect(0,0,0,0)]">{r.calendarTitle}</caption>
+        <thead className="bg-[var(--panel-strong)] text-[var(--muted-strong)]">
+          <tr>
+            <th scope="col" className="px-2 py-1 font-medium">
+              {r.month}
+            </th>
+            <th scope="col" className="px-2 py-1 font-medium">
+              {aCurrency}
+            </th>
+            <th scope="col" className="px-2 py-1 font-medium">
+              {r.adjustmentCol}
+            </th>
+            <th scope="col" className="px-2 py-1 text-right font-medium">
+              {r.amountDue}
+            </th>
+            <th scope="col" className="px-2 py-1 text-right font-medium">
+              {r.instrumentsDue}
+            </th>
+            <th scope="col" className="px-2 py-1 font-medium">
+              <span className="absolute h-px w-px overflow-hidden whitespace-nowrap border-0 p-0 [clip:rect(0,0,0,0)]">{r.calendarTitle}</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => {
+            const width = peak > 0 && row.amount != null ? Math.max(4, (row.amount / peak) * 100) : 0;
+            return (
+              <tr key={`${row.month}|${row.currency}|${row.adjustment}`} className="border-t border-[var(--border)]">
+                <td className="whitespace-nowrap px-2 py-1 tabular-nums text-[var(--ink)]">{monthLabel(row.month, locale)}</td>
+                <td className="px-2 py-1 text-[var(--muted-strong)]">{row.currency}</td>
+                <td className="px-2 py-1 text-[var(--muted-strong)]">{r.adjustments[row.adjustment] ?? row.adjustment}</td>
+                <td className="px-2 py-1 text-right tabular-nums text-[var(--ink)]">
+                  {row.amount == null ? "—" : formatCompact(row.amount, locale)}
+                  {row.withoutAmount > 0 ? <span className="block text-[10px] text-[var(--muted)]">{r.missingAmount}</span> : null}
+                </td>
+                <td className="px-2 py-1 text-right tabular-nums text-[var(--muted-strong)]">{formatNumber(row.instruments, locale, 0)}</td>
+                <td className="w-24 px-2 py-1">
+                  <span className="block h-2 rounded bg-[var(--panel-strong)]" aria-hidden="true">
+                    <span className="block h-2 rounded bg-[var(--accent)]" style={{ width: `${width}%` }} />
+                  </span>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function FilterBar({
+  currencyFilter,
+  adjustment,
+  onCurrency,
+  onAdjustment,
+  onClear,
+  dirty,
+  a,
+  r,
+}: {
+  currencyFilter: AuctionCurrencyFilter;
+  adjustment: AuctionAdjustmentFilter;
+  onCurrency: (value: AuctionCurrencyFilter) => void;
+  onAdjustment: (value: AuctionAdjustmentFilter) => void;
+  onClear: () => void;
+  dirty: boolean;
+  a: PanelContext["t"]["auctions"];
+  r: PanelContext["t"]["auctions"]["results"];
+}) {
+  return (
+    <div role="group" aria-label={r.filters} className="mb-2 flex flex-wrap items-end gap-2">
+      <label className="flex flex-col gap-0.5 text-[11px] text-[var(--muted-strong)]">
+        {a.currency}
+        <select
+          value={currencyFilter}
+          onChange={(event) => onCurrency(event.target.value as AuctionCurrencyFilter)}
+          className={`rounded border border-[var(--border-strong)] bg-[var(--panel)] px-1.5 py-1 text-[11px] text-[var(--ink)] ${FOCUS}`}
+        >
+          <option value="ALL">{r.currencyAll}</option>
+          <option value="ARS">{a.pesos}</option>
+          <option value="USD">{a.dollars}</option>
+        </select>
+      </label>
+      <label className="flex flex-col gap-0.5 text-[11px] text-[var(--muted-strong)]">
+        {r.adjustment}
+        <select
+          value={adjustment}
+          onChange={(event) => onAdjustment(event.target.value as AuctionAdjustmentFilter)}
+          className={`rounded border border-[var(--border-strong)] bg-[var(--panel)] px-1.5 py-1 text-[11px] text-[var(--ink)] ${FOCUS}`}
+        >
+          <option value="ALL">{r.adjustments.all}</option>
+          {AUCTION_ADJUSTMENTS.map((item) => (
+            <option key={item} value={item}>
+              {r.adjustments[item] ?? item}
+            </option>
+          ))}
+        </select>
+      </label>
+      <button
+        type="button"
+        onClick={onClear}
+        disabled={!dirty}
+        className={`rounded border border-[var(--border-strong)] bg-[var(--panel-strong)] px-2 py-1 text-[11px] font-medium text-[var(--ink)] disabled:opacity-50 ${FOCUS}`}
+      >
+        {r.clearFilters}
+      </button>
+    </div>
+  );
+}
+
+function CalendarSection({
+  summaries,
+  calendar,
+  currencyFilter,
+  locale,
+  r,
+  aCurrency,
+}: {
+  summaries: Partial<Record<"ARS" | "USD", AuctionCalendarSummary>>;
+  calendar: { rows: MaturityCalendarRow[]; withoutMaturity: number };
+  currencyFilter: AuctionCurrencyFilter;
+  locale: Locale;
+  r: PanelContext["t"]["auctions"]["results"];
+  aCurrency: string;
+}) {
+  const blocks: Array<"ARS" | "USD"> = currencyFilter === "ALL" ? ["ARS", "USD"] : [currencyFilter];
+  return (
+    <div className="mt-3">
+      {currencyFilter === "ALL" ? <p className="mb-1 text-[11px] text-[var(--muted)]">{r.mixedCurrency}</p> : null}
+      {blocks.map((item) => {
+        const summary = summaries[item];
+        if (!summary) return null;
+        return (
+          <div key={item} className="mt-2">
+            {currencyFilter === "ALL" ? <p className="mb-1 text-[11px] font-medium text-[var(--ink)]">{item}</p> : null}
+            <SummaryStats summary={summary} currency={item} locale={locale} r={r} />
+            {summary.withoutAwarded > 0 ? <p className="mt-1 text-[11px] text-[var(--muted)]">{r.missingAwarded(summary.withoutAwarded)}</p> : null}
+            {summary.withoutRate > 0 ? <p className="mt-0.5 text-[11px] text-[var(--muted)]">{r.missingRate(summary.withoutRate)}</p> : null}
+            {summary.rollover == null ? <p className="mt-0.5 text-[11px] text-[var(--muted)]">{r.noRollover}</p> : null}
+          </div>
+        );
+      })}
+      <p className="mt-3 text-[11px] text-[var(--muted)]">{r.calendarTitle}</p>
+      {calendar.rows.length === 0 ? <Note>{r.calendarEmpty}</Note> : <CalendarTable rows={calendar.rows} locale={locale} r={r} aCurrency={aCurrency} />}
+      {calendar.withoutMaturity > 0 ? <p className="mt-1 text-[11px] text-[var(--muted)]">{r.missingMaturity(calendar.withoutMaturity)}</p> : null}
+      <p className="mt-1 text-[11px] leading-snug text-[var(--muted)]">{r.calendarNote}</p>
+      <p className="mt-1 text-[11px] leading-snug text-[var(--muted)]">{r.sourceCalendar}</p>
+    </div>
+  );
+}
+
+export function AuctionResultsView({
+  view,
+  currency,
+  context,
+  tall,
+}: {
+  view: "demand" | "cuts" | "calendar";
+  currency: PaymentCurrency;
+  context: PanelContext;
+  tall: boolean;
+}) {
   const { t, locale, range } = context;
   const r = t.auctions.results;
+  const a = t.auctions;
   const [cuts, setCuts] = useState<AuctionCut[] | null>(null);
   const [failed, setFailed] = useState(false);
   // The dot that was pressed. Its line stays under the chart, because the reading over the chart cannot hold a link.
   const [kept, setKept] = useState<{ key: string; cut: AuctionCut } | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
+  const [currencyFilter, setCurrencyFilter] = useState<AuctionCurrencyFilter>(currency);
+  const [adjustment, setAdjustment] = useState<AuctionAdjustmentFilter>("ALL");
+  const [seed, setSeed] = useState<PaymentCurrency>(currency);
+  if (seed !== currency) {
+    setSeed(currency);
+    setCurrencyFilter(currency);
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -226,7 +461,32 @@ export function AuctionResultsView({ view, currency, context, tall }: { view: "d
   }, []);
 
   const toDay = dayNumber(range.to);
-  const scoped = useMemo(() => (cuts ?? []).filter((cut) => cut.date >= range.from && cut.date <= range.to && cut.currency === currency), [cuts, range.from, range.to, currency]);
+  const chartCurrency: PaymentCurrency | null = currencyFilter === "ALL" ? null : currencyFilter;
+  const scoped = useMemo(
+    () =>
+      filterAuctionCuts(cuts ?? [], {
+        currency: chartCurrency ?? currency,
+        adjustment,
+        from: range.from,
+        to: range.to,
+      }),
+    [cuts, chartCurrency, currency, adjustment, range.from, range.to],
+  );
+  const calendarFilter = useMemo(
+    () => ({ currency: currencyFilter, adjustment, from: range.from, to: range.to }),
+    [currencyFilter, adjustment, range.from, range.to],
+  );
+  const summaries = useMemo(() => {
+    const all = cuts ?? [];
+    if (currencyFilter === "ALL") {
+      return {
+        ARS: auctionCalendarSummary(all, { ...calendarFilter, currency: "ARS" }),
+        USD: auctionCalendarSummary(all, { ...calendarFilter, currency: "USD" }),
+      };
+    }
+    return { [currencyFilter]: auctionCalendarSummary(all, calendarFilter) } as Partial<Record<"ARS" | "USD", AuctionCalendarSummary>>;
+  }, [cuts, calendarFilter, currencyFilter]);
+  const calendar = useMemo(() => maturityCalendar(cuts ?? [], calendarFilter), [cuts, calendarFilter]);
   const days = useMemo(() => auctionDemand(scoped), [scoped]);
   // The axis starts at the first auction the view has, not at the range's start: on "Max" the range goes back to 1992
   // and the communiqués begin in January 2017.
@@ -280,27 +540,71 @@ export function AuctionResultsView({ view, currency, context, tall }: { view: "d
       <p>{r.gap}</p>
     </div>
   );
+  const filters = (
+    <FilterBar
+      currencyFilter={currencyFilter}
+      adjustment={adjustment}
+      dirty={currencyFilter !== currency || adjustment !== "ALL"}
+      onCurrency={setCurrencyFilter}
+      onAdjustment={setAdjustment}
+      onClear={() => {
+        setCurrencyFilter(currency);
+        setAdjustment("ALL");
+      }}
+      a={a}
+      r={r}
+    />
+  );
+  const calendarBlock = (
+    <CalendarSection summaries={summaries} calendar={calendar} currencyFilter={currencyFilter} locale={locale} r={r} aCurrency={a.currency} />
+  );
+
+  if (view === "calendar") {
+    return (
+      <div>
+        {filters}
+        {calendar.rows.length === 0 && (summaries.ARS?.count ?? 0) + (summaries.USD?.count ?? 0) === 0 ? <Note>{r.empty}</Note> : calendarBlock}
+        {footer}
+      </div>
+    );
+  }
+
+  if (currencyFilter === "ALL") {
+    return (
+      <div>
+        {filters}
+        <Note>{r.chartsNeedCurrency}</Note>
+        {calendarBlock}
+        {footer}
+      </div>
+    );
+  }
+
   if (scoped.length === 0) {
     return (
-      <>
+      <div>
+        {filters}
         <Note>{r.empty}</Note>
+        {calendarBlock}
         {footer}
-      </>
+      </div>
     );
   }
 
   const pct = (value: number) => `${formatNumber(value, locale, 1)}%`;
+  const unitCurrency = chartCurrency ?? currency;
 
   if (view === "demand") {
     const offered = days.reduce((sum, day) => sum + day.offered, 0);
     const awarded = days.reduce((sum, day) => sum + day.awarded, 0);
     const fresh = days.reduce((sum, day) => sum + day.fresh, 0);
-    const unit = r.faceValue(currency);
+    const unit = r.faceValue(unitCurrency);
     const coverPoints: Array<Point<AuctionDemand>> = days
       .filter((day) => day.cover != null)
       .map((day) => ({ key: `${day.date}|${day.currency}`, x: dayNumber(day.date), y: day.cover ?? 0, color: PALETTE[2], item: day }));
     return (
       <div>
+        {filters}
         <dl className="flex flex-wrap gap-1.5">
           <Stat label={r.auctions} value={formatNumber(days.length, locale, 0)} />
           <Stat label={r.offered} value={formatCompact(offered, locale)} hint={unit} />
@@ -338,8 +642,9 @@ export function AuctionResultsView({ view, currency, context, tall }: { view: "d
         />
         <div className="mt-1 space-y-0.5 text-[11px] leading-snug text-[var(--muted)]">
           <p>{r.coverNote}</p>
-          {currency === "USD" ? <p>{r.linkedCash}</p> : null}
+          {unitCurrency === "USD" ? <p>{r.linkedCash}</p> : null}
         </div>
+        {calendarBlock}
         {footer}
       </div>
     );
@@ -386,6 +691,7 @@ export function AuctionResultsView({ view, currency, context, tall }: { view: "d
 
   return (
     <div>
+      {filters}
       <p className="text-[11px] text-[var(--muted)]">{r.cutsTitle}</p>
       <Legend items={kinds.map((kind) => ({ key: kind, label: r.kinds[kind] ?? kind, color: kindColor(kind) }))} />
       <Scatter
@@ -454,6 +760,7 @@ export function AuctionResultsView({ view, currency, context, tall }: { view: "d
         />
       )}
       <p className="mt-1 text-[11px] leading-snug text-[var(--muted)]">{r.basisNote}</p>
+      {calendarBlock}
       {footer}
     </div>
   );
