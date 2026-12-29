@@ -1,10 +1,8 @@
 import type { ReactNode } from "react";
 
-// Admin route group. This is the SSR shell that hosts the consolidated
-// admin surface (the SPA mounted under /admin via next/dynamic, ssr:false).
-// Auth is enforced client-side by the SPA: CloudAccessGate redirects
-// unauthenticated users to /admin/auth (via App.tsx). This layout only
-// provides the route shell.
+// Native Next.js shell for /admin. Phase 1 reads the current session and the public
+// operational lists. The legacy Vite SPA under src/admin is not mounted: it still
+// depends on ?raw and import.meta.glob, which webpack cannot bundle.
 
 export const dynamic = "force-dynamic";
 

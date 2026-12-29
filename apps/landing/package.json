@@ -11,7 +11,8 @@
     "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts",
     "typecheck": "tsc --noEmit",
     "data:pba": "node scripts/civic-data/pba-municipios.mjs",
-    "test": "node --experimental-strip-types --test lib/security-headers.test.ts && pnpm exec tsx --test lib/og-image.test.ts lib/site-meta.test.ts && pnpm run test:civic-data",
+    "test": "node --experimental-strip-types --test lib/security-headers.test.ts && pnpm exec tsx --test lib/og-image.test.ts lib/site-meta.test.ts && pnpm run test:civic-data && pnpm run test:admin",
+    "test:admin": "pnpm exec tsx --test lib/admin-console.test.ts \"app/(site)/admin/AdminConsoleView.test.ts\"",
     "test:civic-data": "node --test scripts/civic-data/pba-municipios.test.mjs scripts/civic-data/compare.test.mjs scripts/civic-data/ranking.test.mjs"
   },
   "dependencies": {
