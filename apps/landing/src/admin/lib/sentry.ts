@@ -240,6 +240,8 @@ export function buildBrowserSentryInitOptions(
         ? __PAPERCLIP_BUILD_COMMIT__
         : undefined,
     tracesSampleRate: 0,
+    replaysSessionSampleRate: 0,
+    replaysOnErrorSampleRate: 0,
     sendDefaultPii: false,
     ignoreErrors: ["__firefox__"],
     beforeSend: (event, hint) => {

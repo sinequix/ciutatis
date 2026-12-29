@@ -45,6 +45,7 @@
     "lib/a11y.test.ts",
     "lib/choropleth.test.ts",
     "lib/public-search.test.ts",
-    "lib/countries.test.ts"
+    "lib/countries.test.ts",
+    "lib/sentry-client-config.test.ts"
   ]
 }

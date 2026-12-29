@@ -12,7 +12,7 @@
     "typecheck": "tsc --noEmit",
     "data:pba": "node scripts/civic-data/pba-municipios.mjs",
     "data:subnational": "node scripts/civic-data/registry.mjs",
-    "test": "node --experimental-strip-types --test lib/security-headers.test.ts && pnpm run test:tsx -- lib/og-image.test.ts lib/site-meta.test.ts lib/json-ld.test.ts lib/geo-canonical.test.ts lib/command-palette.test.ts lib/municipal-fiscal-export.test.ts lib/a11y.test.ts lib/public-search.test.ts lib/countries.test.ts lib/assets-cwv.test.ts && pnpm run test:civic-data && pnpm run test:admin && pnpm run test:portal && pnpm run test:economy",
+    "test": "node --experimental-strip-types --test lib/security-headers.test.ts && pnpm run test:tsx -- lib/og-image.test.ts lib/site-meta.test.ts lib/json-ld.test.ts lib/geo-canonical.test.ts lib/command-palette.test.ts lib/municipal-fiscal-export.test.ts lib/a11y.test.ts lib/public-search.test.ts lib/countries.test.ts lib/assets-cwv.test.ts lib/sentry-client-config.test.ts && pnpm run test:civic-data && pnpm run test:admin && pnpm run test:portal && pnpm run test:economy",
     "test:tsx": "node ../../packages/economy/node_modules/tsx/dist/cli.mjs --test",
     "test:admin": "pnpm run test:tsx -- lib/admin-console.test.ts \"app/(site)/admin/AdminConsoleView.test.ts\"",
     "test:portal": "pnpm run test:tsx -- lib/routes.test.ts lib/html-lang.test.ts lib/institution-portal.test.ts lib/request-timeline.test.ts app/portal/InstitutionPortalView.test.ts app/portal/RequestFormView.test.ts app/portal/RequestDetailView.test.ts app/views/views-split.test.ts",
