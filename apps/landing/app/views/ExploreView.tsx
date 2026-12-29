@@ -29,6 +29,7 @@ import {
 import CivicSearchFilters from "../geo/CivicSearchFilters";
 import { lookupOsmBoundary, markersFromRegionResults, regionResultMarkerId } from "../../lib/geo";
 import CivicMap from "../components/CivicMap";
+import { CountryCoveragePanel } from "../components/CountryCoverage";
 import { jurisdictionLabel } from "../../lib/geo-labels";
 import { geoPath, portalPath, type Locale } from "../../lib/routes";
 import { copy } from "./copy";
@@ -278,6 +279,7 @@ export default function ExploreView({ locale }: { locale: Locale }) {
   return (
     <section className="space-y-12">
       <Hero eyebrow={t.eyebrow} title={t.title} subtitle={t.subtitle} icon={<MapPin className="h-3.5 w-3.5 text-[var(--accent)]" />} />
+      <CountryCoveragePanel locale={locale} />
       {/* Mobile flow: search → map → results. On lg the map moves to a sticky
           right column spanning both left-column cards. Base grid-cols-1 keeps
           the implicit column from stretching to intrinsic content width. */}

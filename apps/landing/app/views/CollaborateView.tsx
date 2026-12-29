@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   AlertCircle,
   ArrowRight,
@@ -10,6 +10,8 @@ import {
   UploadCloud,
 } from "lucide-react";
 import type { Locale } from "../../lib/routes";
+import { CollaborateCountryNotice } from "../components/CountryCoverage";
+import { countryFromSearch, type Country } from "../../lib/countries";
 import { copy } from "./copy";
 import { Hero } from "./shared";
 
@@ -39,6 +41,11 @@ export default function CollaborateView({ locale }: { locale: Locale }) {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<CollaborateResult | null>(null);
+  const [proposedCountry, setProposedCountry] = useState<Country | null>(null);
+
+  useEffect(() => {
+    setProposedCountry(countryFromSearch(window.location.search));
+  }, []);
 
   async function upload(file: File) {
     setError(null);
@@ -89,6 +96,8 @@ export default function CollaborateView({ locale }: { locale: Locale }) {
         subtitle={t.subtitle}
         icon={<UploadCloud className="h-3.5 w-3.5 text-[var(--accent)]" />}
       />
+
+      {proposedCountry ? <CollaborateCountryNotice locale={locale} country={proposedCountry} /> : null}
 
       <div className="grid gap-8 lg:grid-cols-3">
         {t.steps.map((step, index) => (

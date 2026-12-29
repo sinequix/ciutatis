@@ -3,6 +3,7 @@
 import { ArrowRight, BarChart3, Building2, Landmark, LineChart, Scale, UploadCloud } from "lucide-react";
 import { routePath, type Locale } from "../../lib/routes";
 import { HOME_VIEWS, homeViewHref } from "../economy/home-views";
+import { CountryCoveragePanel } from "../components/CountryCoverage";
 import { copy } from "./copy";
 import GovOpsView from "./GovOpsView";
 import { Divider, Hero, SectionIntro } from "./shared";
@@ -21,6 +22,8 @@ export default function HomeView({ locale }: { locale: Locale }) {
       />
       <Divider />
       <EconomyHighlight locale={locale} />
+      <Divider />
+      <CountryCoveragePanel locale={locale} />
       <Divider />
       <PublicSurfaces locale={locale} />
       <Divider />

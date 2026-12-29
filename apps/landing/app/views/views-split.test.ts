@@ -10,7 +10,7 @@ import { PUBLIC_VIEW_MODULES, publicViewId } from "./dispatch";
 
 const viewsRoot = dirname(fileURLToPath(import.meta.url));
 const appRoot = join(viewsRoot, "..");
-const ORIGINAL_PUBLIC_APP_BYTES = 125_346;
+const ORIGINAL_PUBLIC_APP_BYTES = 121_398;
 
 const VIEW_FILES = [
   "HomeView.tsx",
@@ -125,4 +125,15 @@ test("explore keeps civic search filters after the split", async () => {
   assert.match(explore, /CivicSearchFilters/);
   assert.match(explore, /fetchPublishedFiscalGeoIds/);
   assert.match(explore, /emptyFiltered/);
+});
+
+test("country coverage from main stays on the split views", async () => {
+  const shell = await readFile(join(viewsRoot, "PublicShell.tsx"), "utf8");
+  const home = await readFile(join(viewsRoot, "HomeView.tsx"), "utf8");
+  const explore = await readFile(join(viewsRoot, "ExploreView.tsx"), "utf8");
+  const collaborate = await readFile(join(viewsRoot, "CollaborateView.tsx"), "utf8");
+  assert.match(shell, /CountrySelector/);
+  assert.match(home, /CountryCoveragePanel/);
+  assert.match(explore, /CountryCoveragePanel/);
+  assert.match(collaborate, /CollaborateCountryNotice/);
 });
