@@ -42,6 +42,8 @@
     "lib/json-ld.test.ts",
     "lib/command-palette.test.ts",
     "lib/municipal-fiscal-export.test.ts",
-    "lib/a11y.test.ts"
+    "lib/a11y.test.ts",
+    "lib/choropleth.test.ts",
+    "lib/public-search.test.ts"
   ]
 }

@@ -63,7 +63,7 @@ test("a published panel names the sources of its photo with their licence, and n
 
 test("a card of a published panel only has the controls that read it", () => {
   const t = COPY.es;
-  const EDITS = /Más opciones|Mover|Preguntar|Descargar|Quitar|Agregar|Volver al rango/i;
+  const EDITS = /Más opciones|Mover|Preguntar|Descargar CSV|Quitar|Agregar|Volver al rango/i;
   const BOXES = /<(input|select|textarea)/;
   /** The same cards in the economy page do have them, so this would see one. */
   let editable = 0;
@@ -75,6 +75,7 @@ test("a card of a published panel only has the controls that read it", () => {
         renderToStaticMarkup(React.createElement(CardFrame, { widget, context: { ...context, published }, children: ({ table, expanded }) => React.createElement(WidgetBody, { widget, context: { ...context, published }, table, tall: expanded }) }));
       const names = buttons(draw(true));
       assert.ok(names.some((name) => name.startsWith(t.info.open)), `${preset} ${widget.id}`);
+      if (widget.series.length > 0) assert.ok(names.includes(t.exportMenu), `${preset} ${widget.id}`);
       for (const name of names) assert.doesNotMatch(name, EDITS, `${preset} ${widget.id}`);
       assert.doesNotMatch(draw(true), BOXES, `${preset} ${widget.id}`);
       if (BOXES.test(draw(false)) || buttons(draw(false)).length > names.length) editable += 1;
