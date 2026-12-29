@@ -21,6 +21,7 @@ import {
   type CommandItem,
 } from "../../lib/command-palette";
 import type { Locale } from "../../lib/routes";
+import { isEmbedPath } from "../economy/embed";
 
 const COPY = {
   es: {
@@ -43,6 +44,10 @@ const COPY = {
 
 function currentPath(): string {
   return typeof window === "undefined" ? "/" : window.location.pathname;
+}
+
+function paletteDisabled(pathname: string): boolean {
+  return isAdminPath(pathname) || isEmbedPath(pathname);
 }
 
 function platformName(): string {
@@ -102,7 +107,7 @@ export default function CommandPalette() {
   }, []);
 
   const show = useCallback(() => {
-    if (isAdminPath(currentPath())) return;
+    if (paletteDisabled(currentPath())) return;
     previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setLocale(localeFromPath(currentPath()));
     setOpen(true);
@@ -116,7 +121,7 @@ export default function CommandPalette() {
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (isAdminPath(currentPath())) return;
+      if (paletteDisabled(currentPath())) return;
       if (isCommandPaletteShortcut(event)) {
         event.preventDefault();
         if (open) close();
@@ -242,7 +247,7 @@ export default function CommandPalette() {
     }
   }
 
-  if (!mounted || isAdminPath(currentPath())) return null;
+  if (!mounted || paletteDisabled(currentPath())) return null;
 
   const t = COPY[locale];
   const activeId = results[active] ? `${listId}-${results[active]!.id}` : undefined;

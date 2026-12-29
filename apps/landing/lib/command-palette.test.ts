@@ -22,6 +22,7 @@ import {
   shortcutLabel,
   staticCommandItems,
 } from "./command-palette";
+import { isEmbedPath } from "../app/economy/embed";
 import { geoPath, routePath } from "./routes";
 
 test("foldQuery strips accents and case", () => {
@@ -45,6 +46,12 @@ test("admin paths stay out of the public palette", () => {
   assert.equal(isAdminPath("/admin/auth"), true);
   assert.equal(isAdminPath("/"), false);
   assert.equal(isAdminPath("/es/economia"), false);
+});
+
+test("economy embed paths stay out of the public palette", () => {
+  assert.equal(isEmbedPath("/economy/embed"), true);
+  assert.equal(isEmbedPath("/es/economia/embed"), true);
+  assert.equal(isEmbedPath("/economy"), false);
 });
 
 test("locale follows the public address", () => {
