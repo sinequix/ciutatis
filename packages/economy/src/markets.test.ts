@@ -24,7 +24,7 @@ import {
   TREASURY_SOURCE_ID,
   isUnofficialSeries,
 } from "./catalog.js";
-import { brazilDate, dayWindows, panelIndex, parseBcbSgs, parseBymaHistory, parseEcbCsv, parseFedH10, parseNyFedRates, parseTreasuryCsv, spliceIndex, usDate } from "./markets.js";
+import { brazilDate, dayWindows, panelIndex, parseBcbSgs, parseBymaHistory, parseEcbCsv, parseFedH10, parseFredCsv, parseNyFedRates, parseTreasuryCsv, spliceIndex, usDate } from "./markets.js";
 import { carrySeries, withoutSeries } from "./pack.js";
 import { MemoryStore } from "./store.js";
 import type { Observation, PackedSnapshot } from "./types.js";
@@ -103,6 +103,19 @@ describe("Federal Reserve H.10", () => {
     // The same file read for another column proves that no position is assumed.
     assert.equal(parseFedH10(csv, "x", "JRXWTFO_N.B", VINTAGE)[0]?.value, 133.3789);
     assert.throws(() => parseFedH10(csv, "x", "JRXWTFZ_N.B", VINTAGE), /no column JRXWTFZ_N.B/);
+  });
+});
+
+describe("FRED graph download", () => {
+  it("reads observation_date and the series column by name, and skips a day with no value", () => {
+    const csv = ["observation_date,DTWEXBGS", "2026-12-03,124.6154", "2026-12-04,.", "2026-12-07,", "2026-12-08,124.5827"].join("\n");
+    assert.deepEqual(parseFredCsv(csv, "fed.usd-broad", "DTWEXBGS", VINTAGE), [
+      { seriesId: "fed.usd-broad", period: "2026-12-03", vintage: VINTAGE, value: 124.6154 },
+      { seriesId: "fed.usd-broad", period: "2026-12-08", vintage: VINTAGE, value: 124.5827 },
+    ]);
+    // An HTML error page, or a file for another series, is refused and not read as empty.
+    assert.throws(() => parseFredCsv("<html>Not found</html>", "x", "DTWEXBGS", VINTAGE), /no observation_date and DTWEXBGS/);
+    assert.throws(() => parseFredCsv("observation_date,DEXUSEU\n2026-12-03,1.1", "x", "DTWEXBGS", VINTAGE), /DTWEXBGS/);
   });
 });
 
@@ -265,8 +278,8 @@ describe("backfill of the market sources", () => {
       if (url.includes("daily-treasury-rates.csv/2025/")) return new Response('Date,"2 Yr","10 Yr"\n01/03/2025,4.28,4.57\n01/02/2025,4.25,,\n', { status: 200 });
       if (url.includes("daily-treasury-rates.csv/2026/")) return new Response('Date,"2 Yr","10 Yr"\n01/02/2026,3.50,4.10\n', { status: 200 });
       if (url.includes("newyorkfed")) return new Response(JSON.stringify({ refRates: [{ effectiveDate: "2025-06-02", percentRate: 4.3 }] }), { status: 200 });
-      if (url.includes("federalreserve")) {
-        return new Response('"Time Period","JRXWTFB_N.B"\n2025-06-02,ND\n2025-06-03,120.5\n', { status: 200 });
+      if (url.includes("fred.stlouisfed.org/graph/fredgraph.csv?id=DTWEXBGS&cosd=2025-01-01&coed=2026-06-15")) {
+        return new Response("observation_date,DTWEXBGS\n2025-06-02,.\n2025-06-03,120.5\n", { status: 200 });
       }
       if (url.includes("ecb.europa")) return new Response("TIME_PERIOD,OBS_VALUE\n2025-06-03,1.14\n", { status: 200 });
       if (url.includes("sgs.432")) return new Response(JSON.stringify([{ data: "03/06/2025", valor: "14.75" }, { data: "30/06/2026", valor: "14.50" }]), { status: 200 });

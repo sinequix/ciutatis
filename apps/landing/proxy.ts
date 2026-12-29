@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { LEGACY_REDIRECTS, isPublicPath } from "./lib/routes";
+import { LEGACY_REDIRECTS, htmlLang, isPublicPath } from "./lib/routes";
 
 const LEGACY_SOURCES = new Set(LEGACY_REDIRECTS.flatMap((item) => item.sources));
 
-const NOT_FOUND_HTML = `<!DOCTYPE html>
-<html lang="es">
+function notFoundHtml(lang: "en" | "es"): string {
+  return `<!DOCTYPE html>
+<html lang="${lang}">
 <head>
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
@@ -48,6 +49,7 @@ const NOT_FOUND_HTML = `<!DOCTYPE html>
   </main>
 </body>
 </html>`;
+}
 
 function normalize(pathname: string): string {
   const trimmed = pathname.replace(/\/+$/, "");
@@ -57,6 +59,7 @@ function normalize(pathname: string): string {
 function passesThrough(pathname: string): boolean {
   const path = normalize(pathname);
   if (path.startsWith("/_next") || path.startsWith("/api") || path.startsWith("/admin") || path.startsWith("/monitoring")) return true;
+  if (path === "/og") return true;
   if (path.startsWith("/economy/p/") || path.startsWith("/es/economia/p/") || path.startsWith("/en/economy/p/")) return true;
   if (path.includes(".")) return true;
   if (LEGACY_SOURCES.has(path)) return true;
@@ -66,7 +69,7 @@ function passesThrough(pathname: string): boolean {
 export function proxy(request: NextRequest) {
   if (request.nextUrl.hostname === "admin.ciutatis.com") return NextResponse.next();
   if (passesThrough(request.nextUrl.pathname)) return NextResponse.next();
-  return new NextResponse(NOT_FOUND_HTML, {
+  return new NextResponse(notFoundHtml(htmlLang(request.nextUrl.pathname)), {
     status: 404,
     headers: {
       "content-type": "text/html; charset=utf-8",

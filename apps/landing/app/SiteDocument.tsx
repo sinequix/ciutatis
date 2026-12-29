@@ -1,17 +1,22 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import "./globals.css";
+import { OG_IMAGE_HEIGHT, OG_IMAGE_WIDTH, ogCardForRoute, ogFallbackImageUrl, ogImageUrl } from "../lib/og-image";
 import { OG_LOCALE, SITE_NAME, SITE_REPOSITORY, SITE_URL, getRouteMeta } from "../lib/site-meta";
 
 /**
  * The document of every page, and its default metadata. There are two root layouts, because the
- * language of `<html>` can only be told by one: `(site)` for the whole site, which is Spanish, and `(en)`
- * for the pages that are only in English and are made on each request. Both are this document, so they
- * cannot drift.
+ * language of `<html>` can only be told by one: `(site)` for the Spanish pages, and `(en)` for every
+ * English public address. Both are this document, so they cannot drift.
  */
 
 // The defaults are the Spanish home page's: Spanish is the language of the site. A page with metadata of its own replaces them.
 const home = getRouteMeta("es", "home");
+const homeCard = ogCardForRoute("es", "home", home.title, home.description);
+const homeImages = [
+  { url: ogImageUrl(homeCard), width: OG_IMAGE_WIDTH, height: OG_IMAGE_HEIGHT, alt: home.title, type: "image/png" },
+  { url: ogFallbackImageUrl(), width: OG_IMAGE_WIDTH, height: OG_IMAGE_HEIGHT, alt: SITE_NAME, type: "image/png" },
+];
 
 export const siteMetadata: Metadata = {
   metadataBase: new URL(SITE_URL),
@@ -30,8 +35,9 @@ export const siteMetadata: Metadata = {
     title: `${SITE_NAME} — ${home.title}`,
     description: home.description,
     locale: OG_LOCALE.es,
+    images: homeImages,
   },
-  twitter: { card: "summary_large_image" },
+  twitter: { card: "summary_large_image", images: [ogImageUrl(homeCard), ogFallbackImageUrl()] },
   robots: { index: true, follow: true },
 };
 

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { sharePath, type Locale } from "../../lib/routes";
 import { readSharedOnServer } from "../../lib/shared-server";
+import { OG_IMAGE_HEIGHT, OG_IMAGE_WIDTH, ogCardForPath, ogFallbackImageUrl, ogImageUrl } from "../../lib/og-image";
 import { OG_LOCALE, SITE_NAME, SITE_URL } from "../../lib/site-meta";
 import SharedPanel from "./SharedPanel";
 import { SHARED_COPY, sharedDay } from "./shared-copy";
@@ -10,8 +11,8 @@ import { SHARED_COPY, sharedDay } from "./shared-copy";
 export type SharedParams = Promise<{ id: string }>;
 
 /**
- * What a network shows of the link. There is no image: the site has none for a panel yet, and a generic one
- * would say nothing of it. It is not indexed in any case: it is what a person wrote, and not the site.
+ * What a network shows of the link. The card uses the panel title. It is not indexed: it is what a person
+ * wrote, and not the site.
  */
 export async function sharedMetadata(locale: Locale, params: SharedParams): Promise<Metadata> {
   const { id } = await params;
@@ -21,12 +22,29 @@ export async function sharedMetadata(locale: Locale, params: SharedParams): Prom
   if (!answer?.ok) {
     // The defaults of the site are about the site. Here they would be the description of a panel nobody can read.
     const title = answer?.problem === "gone" ? t.gone : answer?.problem === "hidden" ? t.hidden : t.panelLink;
-    return { robots, title, description: t.goneText, alternates: { canonical: null }, openGraph: { siteName: SITE_NAME, title, description: t.goneText }, twitter: { card: "summary", title, description: t.goneText } };
+    const card = ogCardForPath(sharePath(locale, id), title, t.goneText);
+    const images = [
+      { url: ogImageUrl(card), width: OG_IMAGE_WIDTH, height: OG_IMAGE_HEIGHT, alt: title, type: "image/png" },
+      { url: ogFallbackImageUrl(), width: OG_IMAGE_WIDTH, height: OG_IMAGE_HEIGHT, alt: SITE_NAME, type: "image/png" },
+    ];
+    return {
+      robots,
+      title,
+      description: t.goneText,
+      alternates: { canonical: null },
+      openGraph: { siteName: SITE_NAME, title, description: t.goneText, images },
+      twitter: { card: "summary_large_image", title, description: t.goneText, images: [ogImageUrl(card), ogFallbackImageUrl()] },
+    };
   }
   const { shared } = answer;
   const description = shared.note || t.description(shared.author?.displayName ?? null, sharedDay(shared.vintage, locale));
   // The address of the language it was written in. The other one is the same panel with our words translated.
   const canonical = sharePath(shared.locale, id);
+  const card = ogCardForPath(canonical, shared.title, description);
+  const images = [
+    { url: ogImageUrl(card), width: OG_IMAGE_WIDTH, height: OG_IMAGE_HEIGHT, alt: shared.title, type: "image/png" },
+    { url: ogFallbackImageUrl(), width: OG_IMAGE_WIDTH, height: OG_IMAGE_HEIGHT, alt: SITE_NAME, type: "image/png" },
+  ];
   return {
     robots,
     title: shared.title,
@@ -40,8 +58,9 @@ export async function sharedMetadata(locale: Locale, params: SharedParams): Prom
       description,
       locale: OG_LOCALE[shared.locale],
       publishedTime: shared.publishedAt,
+      images,
     },
-    twitter: { card: "summary", title: shared.title, description },
+    twitter: { card: "summary_large_image", title: shared.title, description, images: [ogImageUrl(card), ogFallbackImageUrl()] },
   };
 }
 

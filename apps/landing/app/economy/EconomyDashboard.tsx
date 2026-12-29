@@ -4,6 +4,8 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useReducer, useRef, 
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, rectSortingStrategy, sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { Check, Link2, MessageSquareText, Plus, Redo2, RotateCcw, Undo2 } from "lucide-react";
+import { FreshnessMark, SourceFreshnessDrawer } from "./Info";
+import { calendarToday, panelFreshness } from "./freshness";
 import { compareOf, shareFragment, type CompareSpec, type DashboardAction, type DashboardState, type PresetId, type WidgetSpec } from "@ciutatis/economy";
 import type { Locale } from "../../lib/routes";
 import { Builder } from "./Builder";
@@ -57,6 +59,7 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
   const [builder, setBuilder] = useState<{ widget: WidgetSpec | null } | null>(null);
   const [dockOpen, setDockOpen] = useState(true);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [sourcesOpen, setSourcesOpen] = useState(false);
   const [copied, setCopied] = useState<"" | "ok" | "failed" | "tooLong">("");
   const [headerHeight, setHeaderHeight] = useState(0);
   /** What the timeline's bar covers while the page is scrolled: its folded row, and nothing where it does not stick. */
@@ -525,6 +528,10 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
             )}
             {SAVING ? <SavedMark saved={saved} /> : null}
           </p>
+          <FreshnessMark freshness={panelFreshness(loaded.index.vintage, calendarToday())} t={t} locale={locale} />
+          <button type="button" className={`${tool} h-7`} onClick={() => setSourcesOpen(true)}>
+            {t.freshness.open}
+          </button>
         </div>
         {/* On a phone the tools take their own line and wrap inside it; from md they sit beside the title, whole. */}
         <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 md:shrink-0">
@@ -669,6 +676,7 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
       ) : null}
 
       {builder ? <Builder context={context} initial={builder.widget} onClose={() => setBuilder(null)} /> : null}
+      {sourcesOpen ? <SourceFreshnessDrawer context={context} today={calendarToday()} onClose={() => setSourcesOpen(false)} /> : null}
       {SAVING ? <SavedDialogs saved={saved} locale={locale} today={loaded.today} name={view ? t.presets[view] : null} context={context} /> : null}
       <SavedNotice saved={saved} />
     </div>
