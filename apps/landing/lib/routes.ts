@@ -1,5 +1,5 @@
 // Single source of truth for the public site's routes. Imported by the client
-// PublicApp, the server page.tsx, site-meta, and the sitemap so locale/path
+// PublicApp, the server PublicPage, site-meta, and the sitemap so locale/path
 // resolution, nav, and indexability can't drift between them.
 
 export type Locale = "en" | "es";
