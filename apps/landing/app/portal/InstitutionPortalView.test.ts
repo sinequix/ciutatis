@@ -102,6 +102,10 @@ test("the portal names the institution, with its description and the prefix of i
 
   const logo = draw("es", { status: "found", institution: { ...institution, logoUrl: "/api/assets/9f1c2a-77/content" } }, []);
   assert.ok(logo.includes('<img src="/api/assets/9f1c2a-77/content"'));
+  assert.ok(logo.includes('width="64"'));
+  assert.ok(logo.includes('height="64"'));
+  assert.ok(logo.includes('decoding="async"'));
+  assert.ok(logo.includes('fetchPriority="high"') || logo.includes('fetchpriority="high"'));
 });
 
 test("requests being read, not read and none at all are three different things", () => {
