@@ -4,6 +4,14 @@
 
 import type { GeoEntity, NominatimResult, PlaceResult, RegionSearchResult } from "./public-search";
 
+export {
+  canonicalGeoLocation,
+  decideGeoCanonical,
+  geoIndecCode,
+  geoSitemapLastmod,
+  serializeGeoSearch,
+} from "./geo-canonical";
+
 export type CivicMapMarker = {
   id: string;
   kind: "place" | "osm";
