@@ -199,8 +199,8 @@ export function CardFrame({
       style={expanded ? undefined : move?.style}
       className={
         expanded
-          ? "fixed inset-2 z-40 flex min-w-0 flex-col overflow-y-auto rounded-md border border-[var(--border-strong)] bg-[var(--panel)] shadow-2xl sm:inset-6"
-          : `${SPAN_CLASS[widget.span]} relative flex min-w-0 flex-col rounded-md border ${asking ? "border-[var(--accent)]" : "border-[var(--border)]"} bg-[var(--panel)] shadow-[0_1px_2px_rgba(28,25,23,0.04)] transition-colors ${
+          ? "print-card fixed inset-2 z-40 flex min-w-0 flex-col overflow-y-auto rounded-md border border-[var(--border-strong)] bg-[var(--panel)] shadow-2xl sm:inset-6"
+          : `print-card ${SPAN_CLASS[widget.span]} relative flex min-w-0 flex-col rounded-md border ${asking ? "border-[var(--accent)]" : "border-[var(--border)]"} bg-[var(--panel)] shadow-[0_1px_2px_rgba(28,25,23,0.04)] transition-colors ${
               move?.dragging ? "z-20 opacity-80 shadow-lg" : ""
             }`
       }
@@ -215,7 +215,7 @@ export function CardFrame({
             {drawnRefs(widget).some((item) => refUnofficial(context.index, item)) ? <UnofficialBadge context={context} /> : null}
           </h2>
         </div>
-        <div className="ml-auto flex shrink-0 items-center gap-0.5">
+        <div className="no-print ml-auto flex shrink-0 items-center gap-0.5">
           <InfoButton widget={widget} title={title} context={context} className={CARD_BUTTON} />
           {before?.(view)}
           {embedSeries ? (

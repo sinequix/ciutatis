@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./economy/print.css";
 
 @font-face {
   font-family: "InterVariable";
