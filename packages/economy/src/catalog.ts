@@ -163,6 +163,11 @@ export const PANEL_INDEX_SOURCE_ID = "calc-panel-lider";
 export const TREASURY_COLUMNS: Record<string, string> = { "ust.2y": "2 Yr", "ust.10y": "10 Yr" };
 /** The series id of the broad dollar index inside the H.10 download. */
 export const FED_H10_COLUMN = "JRXWTFB_N.B";
+/**
+ * The FRED series that carries the same H.10 column. The Board's own data download
+ * answered with no such column on 2026-12-28, and its download pages are being retired.
+ */
+export const FED_H10_FRED_ID = "DTWEXBGS";
 export const PANEL_INDEX_ID = "calc.panel-lider";
 
 const TREASURY_PAGE = "https://home.treasury.gov/policy-issues/financing-the-government/interest-rate-statistics";
@@ -791,8 +796,8 @@ export const PUBLISHED_SERIES: SeriesMeta[] = [
     title: "Índice amplio del dólar de EE.UU. (Reserva Federal, nominal)",
     unit: "índice",
     frequency: "D",
-    formula: `Column ${FED_H10_COLUMN} of the H.10 data download: Nominal Broad Dollar Index, daily.`,
-    methodology: "Weighted average of the exchange value of the dollar against the currencies of the main US trading partners, as the Federal Reserve Board publishes it. Days with no quote (ND) are skipped.",
+    formula: `Column ${FED_H10_COLUMN} of the H.10 release, read from FRED series ${FED_H10_FRED_ID}: Nominal Broad Dollar Index, daily.`,
+    methodology: "Weighted average of the exchange value of the dollar against the currencies of the main US trading partners, as the Federal Reserve Board publishes it. The daily values are read from FRED, the St. Louis Fed's database, which carries the H.10 series unchanged. Days with no quote are skipped.",
     group: "markets",
     role: "published",
     license: "Federal Reserve Board: information on its website is in the public domain. Cite the Board as the source.",
