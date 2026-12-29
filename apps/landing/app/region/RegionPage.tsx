@@ -145,6 +145,10 @@ export default function RegionPage({
 
   // Fetch place from Ciutatis API
   useEffect(() => {
+    if (plannedCountry?.status === "planned") {
+      setLoading(false);
+      return;
+    }
     const controller = new AbortController();
     async function load() {
       try {
@@ -177,7 +181,7 @@ export default function RegionPage({
     }
     load();
     return () => controller.abort();
-  }, [pathPrefix]);
+  }, [pathPrefix, plannedCountry?.status]);
 
   async function searchNominatim(name: string, country: string) {
     const enrichment = await fetchNominatimEnrichment(name, country, locale);
@@ -198,6 +202,10 @@ export default function RegionPage({
 
   // Debounced search for admin boundaries using Nominatim API
   useEffect(() => {
+    if (plannedCountry?.status === "planned") {
+      setSearchResults([]);
+      return;
+    }
     const timeout = setTimeout(async () => {
       if (!searchQuery.trim()) {
         setSearchResults([]);
@@ -214,7 +222,7 @@ export default function RegionPage({
     }, 300);
 
     return () => clearTimeout(timeout);
-  }, [searchQuery, locale]);
+  }, [searchQuery, locale, plannedCountry?.status]);
 
   if (plannedCountry?.status === "planned") {
     return <PlannedCountryNotice locale={locale} country={plannedCountry} />;

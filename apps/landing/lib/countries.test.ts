@@ -95,6 +95,7 @@ test("planned countries have no fake layers and send people to collaborate with 
     } else {
       assert.deepEqual(resolveRoute("/es"), { locale: "es", route: "home" });
     }
+    assert.equal(isPublicPath(`/${country.code}/municipio/capital`), true, `/${country.code}/municipio/capital`);
     const spanish = collaborateCountryHref("es", country);
     const english = collaborateCountryHref("en", country);
     assert.equal(spanish, `/es/colaborar?country=${country.iso}`);
@@ -115,6 +116,11 @@ test("country lookup accepts ISO codes and region paths, and rejects unknown val
   assert.equal(countryByCode(""), null);
   assert.equal(countryFromPath("/ar/provincia/buenos-aires")?.code, "ar");
   assert.equal(countryFromPath("/uy/municipio/montevideo")?.status, "planned");
+  assert.equal(countryFromPath("/es"), null);
+  assert.equal(countryFromPath("/en"), null);
+  assert.equal(countryFromPath("/es/provincia/madrid")?.code, "es");
+  assert.deepEqual(resolveRoute("/es"), { locale: "es", route: "home" });
+  assert.equal(isPublicPath("/uy/municipio/montevideo"), true);
   assert.equal(countryFromSearch("?country=MX")?.name.es, "México");
   assert.equal(countryFromSearch("?q=tandil"), null);
   assert.equal(countryHubHref("es", DEFAULT_COUNTRY), "/ar");
@@ -153,17 +159,21 @@ test("the public selector and coverage panel stay keyboard-reachable and bilingu
   const publicApp = await readFile(join(landingRoot, "app/PublicApp.tsx"), "utf8");
   const region = await readFile(join(landingRoot, "app/region/RegionPage.tsx"), "utf8");
   const geo = await readFile(join(landingRoot, "app/geo/GeoEntityPage.tsx"), "utf8");
-  assert.match(selector, /aria-haspopup="menu"/);
+  assert.match(selector, /aria-haspopup="true"/);
   assert.match(selector, /aria-expanded=\{open\}/);
   assert.match(selector, /aria-controls="country-menu"/);
-  assert.match(selector, /role="menu"/);
-  assert.match(selector, /role="menuitem"/);
+  assert.match(selector, /<nav/);
   assert.match(selector, /aria-labelledby="country-coverage-title"/);
   assert.match(selector, /country-coverage-title/);
+  assert.match(selector, /proposalFor/);
   assert.doesNotMatch(selector, /aria-disabled="true"/);
+  assert.doesNotMatch(selector, /role="menu"/);
   assert.match(publicApp, /<CountrySelector locale=\{locale\} \/>/);
   assert.match(publicApp, /<CountryCoveragePanel locale=\{locale\} \/>/);
   assert.match(publicApp, /CollaborateCountryNotice/);
+  assert.doesNotMatch(publicApp, /comingSoon/);
   assert.match(region, /PlannedCountryNotice/);
+  assert.match(region, /plannedCountry\?\.status === "planned"/);
   assert.match(geo, /PlannedCountryNotice/);
+  assert.match(geo, /planned\?\.status === "planned"/);
 });

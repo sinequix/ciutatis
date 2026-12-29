@@ -133,10 +133,6 @@ const copy = {
       langSwitchLabel: "Ver esta página en español",
       menu: "Menu",
       close: "Close",
-      country: "Country",
-      countryCurrent: (name: string) => `Country: ${name}`,
-      countryOpen: "Provinces and municipios",
-      comingSoon: "Coming soon",
     },
     home: {
       eyebrow: "Open source GovOps",
@@ -511,10 +507,6 @@ const copy = {
       langSwitchLabel: "View this page in English",
       menu: "Menú",
       close: "Cerrar",
-      country: "País",
-      countryCurrent: (name: string) => `País: ${name}`,
-      countryOpen: "Provincias y municipios",
-      comingSoon: "Próximamente",
     },
     home: {
       eyebrow: "GovOps de código abierto",

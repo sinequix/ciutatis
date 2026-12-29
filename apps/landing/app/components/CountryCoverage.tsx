@@ -25,7 +25,10 @@ const copy = {
     missingLayers: "Capas pendientes",
     propose: "Proponer datasets oficiales",
     plannedNote: "Este país todavía no tiene mapa ni panel. Podés proponer datasets oficiales.",
-    selectorHint: "Elegí un país. Argentina abre el mapa. Un país en hoja de ruta abre Colaborá con ese país preseleccionado.",
+    selectorHint: "Elegí un país. Argentina abre el mapa. Un país en hoja de ruta abre Colaborá con ese país en el enlace.",
+    proposalFor: (name: string, iso: string) => `Propuesta para: ${name} (${iso}).`,
+    plannedCountry: "Este país está en la hoja de ruta.",
+    activeCountry: "Este país ya está activo.",
   },
   en: {
     country: "Country",
@@ -38,7 +41,10 @@ const copy = {
     missingLayers: "Missing layers",
     propose: "Propose official datasets",
     plannedNote: "This country does not have a map or a panel yet. You can propose official datasets.",
-    selectorHint: "Choose a country. Argentina opens the map. A roadmap country opens Collaborate with that country preselected.",
+    selectorHint: "Choose a country. Argentina opens the map. A roadmap country opens Collaborate with that country in the link.",
+    proposalFor: (name: string, iso: string) => `Proposal for: ${name} (${iso}).`,
+    plannedCountry: "This country is on the roadmap.",
+    activeCountry: "This country is already active.",
   },
 } as const;
 
@@ -69,7 +75,7 @@ export function CountrySelector({ locale }: { locale: Locale }) {
       <button
         type="button"
         className="inline-flex items-center gap-1.5 rounded border border-[var(--border-strong)] px-2.5 py-1.5 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
-        aria-haspopup="menu"
+        aria-haspopup="true"
         aria-expanded={open}
         aria-controls="country-menu"
         aria-label={t.countryCurrent(current.name[locale])}
@@ -80,19 +86,22 @@ export function CountrySelector({ locale }: { locale: Locale }) {
         <span className="uppercase tracking-widest sm:hidden">{current.iso}</span>
         <ChevronDown className={`h-3.5 w-3.5 text-[var(--muted-strong)] transition-transform ${open ? "rotate-180" : ""}`} aria-hidden="true" />
       </button>
-      <div
+      <nav
         id="country-menu"
-        role="menu"
         aria-label={t.country}
-        aria-hidden={!open}
-        className={`absolute left-4 right-4 top-full z-50 mt-1 max-h-[70vh] overflow-y-auto rounded border border-[var(--border)] bg-white py-1.5 shadow-sm sm:left-auto sm:right-0 sm:w-80 ${open ? "" : "invisible pointer-events-none"}`}
+        hidden={!open}
+        className="absolute left-4 right-4 top-full z-50 mt-1 max-h-[70vh] overflow-y-auto rounded border border-[var(--border)] bg-white py-1.5 shadow-sm sm:left-auto sm:right-0 sm:w-80"
       >
         <p className="px-3.5 pb-1.5 pt-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--muted-strong)]">{t.country}</p>
         <p className="px-3.5 pb-2 text-xs leading-relaxed text-[var(--muted-strong)]">{t.selectorHint}</p>
-        {COUNTRIES.map((country) => (
-          <CountryMenuItem key={country.code} locale={locale} country={country} current={current} open={open} onChoose={() => setOpen(false)} />
-        ))}
-      </div>
+        <ul>
+          {COUNTRIES.map((country) => (
+            <li key={country.code}>
+              <CountryMenuItem locale={locale} country={country} current={current} open={open} onChoose={() => setOpen(false)} />
+            </li>
+          ))}
+        </ul>
+      </nav>
     </div>
   );
 }
@@ -116,7 +125,6 @@ function CountryMenuItem({
   const selected = country.code === current.code;
   return (
     <a
-      role="menuitem"
       href={href}
       tabIndex={open ? 0 : -1}
       aria-current={selected ? "true" : undefined}
@@ -231,13 +239,11 @@ export function PlannedCountryNotice({ locale, country }: { locale: Locale; coun
 
 export function CollaborateCountryNotice({ locale, country }: { locale: Locale; country: Country }) {
   const t = copy[locale];
+  const status = country.status === "planned" ? t.plannedCountry : t.activeCountry;
   return (
     <p className="mx-auto max-w-2xl rounded-xl border border-[var(--border-strong)] bg-white/70 px-4 py-3 text-sm text-[var(--ink)]" role="status">
-      {locale === "es"
-        ? `País preseleccionado: ${country.name.es} (${country.iso}). ${country.status === "planned" ? "Este país está en la hoja de ruta." : "Este país ya está activo."}`
-        : `Preselected country: ${country.name.en} (${country.iso}). ${country.status === "planned" ? "This country is on the roadmap." : "This country is already active."}`}
-      {" "}
-      {country.status === "planned" ? t.plannedNote : null}
+      {t.proposalFor(country.name[locale], country.iso)} {status}
+      {country.status === "planned" ? ` ${t.plannedNote}` : null}
     </p>
   );
 }

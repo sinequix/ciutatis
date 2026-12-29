@@ -122,7 +122,10 @@ export function countryByCode(value: string | null | undefined): Country | null 
 }
 
 export function countryFromPath(pathPrefix: string): Country | null {
-  const code = pathPrefix.split("/").filter(Boolean)[0];
+  const parts = pathPrefix.split("/").filter(Boolean);
+  const code = parts[0];
+  if (!code) return null;
+  if (parts.length === 1 && (code === "es" || code === "en")) return null;
   return countryByCode(code);
 }
 

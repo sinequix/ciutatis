@@ -59,6 +59,13 @@ export default function GeoRegionRouter({ locale, pathPrefix }: { locale: Locale
   const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
+    const planned = countryFromPath(pathPrefix);
+    if (planned?.status === "planned") {
+      setDetail(null);
+      setState("legacy");
+      return;
+    }
+
     let cancelled = false;
     setState("loading");
     setDetail(null);
