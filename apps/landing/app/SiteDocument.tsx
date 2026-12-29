@@ -5,6 +5,7 @@ import CommandPalette from "./components/CommandPalette";
 import { OG_IMAGE_HEIGHT, OG_IMAGE_WIDTH, ogCardForRoute, ogFallbackImageUrl, ogImageUrl } from "../lib/og-image";
 import { layoutJsonLd, serializeJsonLd } from "../lib/json-ld";
 import { OG_LOCALE, SITE_NAME, SITE_URL, getRouteMeta } from "../lib/site-meta";
+import { MAIN_CONTENT_ID, skipLinkLabel } from "../lib/a11y";
 
 /**
  * The document of every page, and its default metadata. There are two root layouts, because the
@@ -54,6 +55,9 @@ export function SiteDocument({ lang, langScript, children }: { lang: "en" | "es"
   return (
     <html lang={lang} suppressHydrationWarning={langScript != null}>
       <body>
+        <a className="skip-link" href={`#${MAIN_CONTENT_ID}`}>
+          {skipLinkLabel(lang)}
+        </a>
         {langScript ? <script dangerouslySetInnerHTML={{ __html: langScript }} /> : null}
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(layoutJsonLd(lang)) }} />
         {children}

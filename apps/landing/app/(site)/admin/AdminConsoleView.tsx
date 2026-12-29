@@ -210,7 +210,11 @@ export function AdminConsoleView({
 }
 
 function Shell({ children }: { children: ReactNode }) {
-  return <main className="mx-auto flex min-h-screen max-w-6xl flex-col gap-8 px-6 py-10">{children}</main>;
+  return (
+    <main id="main-content" tabIndex={-1} className="mx-auto flex min-h-screen max-w-6xl flex-col gap-8 px-6 py-10">
+      {children}
+    </main>
+  );
 }
 
 function AccessCard({
@@ -257,7 +261,7 @@ function SignInForm({
       <label className="block">
         <span className="mb-1 block text-xs font-semibold uppercase tracking-[0.12em] text-[var(--muted)]">Correo</span>
         <input
-          className="w-full rounded-lg border border-[var(--border-strong)] bg-white/60 px-3 py-2 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+          className="w-full rounded-lg border border-[var(--border-strong)] bg-white/60 px-3 py-2 text-sm text-[var(--ink)] focus:border-[var(--accent)]"
           type="email"
           name="email"
           autoComplete="username"
@@ -268,7 +272,7 @@ function SignInForm({
       <label className="block">
         <span className="mb-1 block text-xs font-semibold uppercase tracking-[0.12em] text-[var(--muted)]">Contraseña</span>
         <input
-          className="w-full rounded-lg border border-[var(--border-strong)] bg-white/60 px-3 py-2 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+          className="w-full rounded-lg border border-[var(--border-strong)] bg-white/60 px-3 py-2 text-sm text-[var(--ink)] focus:border-[var(--accent)]"
           type="password"
           name="password"
           autoComplete="current-password"

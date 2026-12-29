@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { SOURCES, dayNumber } from "@ciutatis/economy";
+import { MAIN_CONTENT_ID } from "../../lib/a11y";
 import type { Locale } from "../../lib/routes";
 import { TimeChart } from "./Chart";
 import { COPY, buildSeries, formatDay, formatNumber, formatSigned, seriesColor } from "./lib";
@@ -15,11 +16,11 @@ const LIGHT: CSSProperties = {
   ["--panel" as string]: "#ffffff",
   ["--panel-strong" as string]: "#f9f8f5",
   ["--border" as string]: "rgba(28, 25, 23, 0.08)",
-  ["--border-strong" as string]: "rgba(28, 25, 23, 0.16)",
+  ["--border-strong" as string]: "#8a847c",
   ["--ink" as string]: "#1c1917",
   ["--muted" as string]: "#78716c",
   ["--muted-strong" as string]: "#57534e",
-  ["--accent" as string]: "#b39b56",
+  ["--accent" as string]: "#6f5c30",
   ["--accent-soft" as string]: "#e2dabc",
   ["--success" as string]: "#285e4b",
 };
@@ -30,7 +31,7 @@ const DARK: CSSProperties = {
   ["--panel" as string]: "#292524",
   ["--panel-strong" as string]: "#44403c",
   ["--border" as string]: "rgba(250, 250, 249, 0.08)",
-  ["--border-strong" as string]: "rgba(250, 250, 249, 0.16)",
+  ["--border-strong" as string]: "#8a847c",
   ["--ink" as string]: "#fafaf9",
   ["--muted" as string]: "#a8a29e",
   ["--muted-strong" as string]: "#d6d3d1",
@@ -114,7 +115,9 @@ export default function EconomyEmbed({ locale, search }: { locale: Locale; searc
     : panelPermalink(locale, { seriesId: resolved.seriesId, from: "2021-01-01", to: "2026-12-18" });
 
   return (
-    <div
+    <main
+      id={MAIN_CONTENT_ID}
+      tabIndex={-1}
       className="min-h-screen bg-[var(--page)] px-3 py-3 font-sans text-[var(--ink)]"
       style={themeStyle(resolved.theme)}
       data-embed-theme={resolved.theme}
@@ -206,6 +209,6 @@ export default function EconomyEmbed({ locale, search }: { locale: Locale; searc
           </>
         )}
       </article>
-    </div>
+    </main>
   );
 }

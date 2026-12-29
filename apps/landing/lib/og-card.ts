@@ -45,7 +45,7 @@ function ogCardElement(card: OgCard) {
       },
       createElement(
         "div",
-        { style: { color: "#b39b56", fontSize: 22, fontWeight: 600, letterSpacing: 3 } },
+        { style: { color: "#6f5c30", fontSize: 22, fontWeight: 600, letterSpacing: 3 } },
         "CIUTATIS",
       ),
       createElement("div", { style: { color: "#78716c", fontSize: 22, marginTop: 18 } }, card.kicker),

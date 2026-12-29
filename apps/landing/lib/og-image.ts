@@ -202,7 +202,7 @@ export function renderOgSvg(card: OgCard): string {
   <rect width="${OG_IMAGE_WIDTH}" height="${OG_IMAGE_HEIGHT}" fill="#fdfcfb"/>
   <rect width="18" height="${OG_IMAGE_HEIGHT}" fill="#b39b56"/>
   <rect x="18" y="0" width="${OG_IMAGE_WIDTH - 18}" height="10" fill="#e2dabc"/>
-  <text x="88" y="92" fill="#b39b56" font-family="Inter, system-ui, sans-serif" font-size="22" font-weight="600" letter-spacing="3">${escapeXml(SITE_NAME.toUpperCase())}</text>
+  <text x="88" y="92" fill="#6f5c30" font-family="Inter, system-ui, sans-serif" font-size="22" font-weight="600" letter-spacing="3">${escapeXml(SITE_NAME.toUpperCase())}</text>
   <text x="88" y="138" fill="#78716c" font-family="Inter, system-ui, sans-serif" font-size="22">${escapeXml(card.kicker)}</text>
   ${titleSvg}
   ${subtitleSvg}

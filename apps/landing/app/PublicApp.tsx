@@ -77,8 +77,9 @@ import { CommandPaletteTrigger } from "./components/CommandPalette";
 import { COUNTRIES, DEFAULT_COUNTRY } from "../lib/countries";
 import { jurisdictionLabel } from "../lib/geo-labels";
 import { SITE_REPOSITORY } from "../lib/site-meta";
+import { MAIN_CONTENT_ID, ariaCurrentPage, navLandmarkLabels } from "../lib/a11y";
 import { HOME_VIEWS, homeViewHref } from "./economy/home-views";
-import { ECONOMY_SHELL } from "./economy/shell";
+import { ECONOMY_SHELL, prefersReducedMotion } from "./economy/shell";
 
 const EconomyDashboard = dynamic(() => import("./economy/EconomyDashboard"));
 const AccountPanels = dynamic(() => import("./economy/AccountPanels"));
@@ -857,7 +858,10 @@ export default function PublicApp({ initialRouteState }: { initialRouteState: Ro
     const hash = window.location.hash.replace(/^#/, "");
     if (!hash) return;
     const frame = window.requestAnimationFrame(() => {
-      document.getElementById(hash)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      document.getElementById(hash)?.scrollIntoView({
+        behavior: prefersReducedMotion() ? "instant" : "smooth",
+        block: "start",
+      });
     });
     return () => window.cancelAnimationFrame(frame);
   }, [route]);
@@ -871,6 +875,8 @@ export default function PublicApp({ initialRouteState }: { initialRouteState: Ro
       <Header locale={locale} route={route} alternatePath={altPath} />
       {/* The economy panel lays out its own full-width columns: timeline, widgets and guide. */}
       <main
+        id={MAIN_CONTENT_ID}
+        tabIndex={-1}
         className={
           route === "economy"
             ? "flex w-full flex-col"
@@ -902,9 +908,18 @@ function rememberPage(event: React.MouseEvent<HTMLAnchorElement>) {
 
 function Header({ locale, route, alternatePath }: { locale: Locale; route: PublicRoute; alternatePath: string }) {
   const t = copy[locale];
+  const landmarks = navLandmarkLabels(locale);
   const [openGroup, setOpenGroup] = useState<string | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [hash, setHash] = useState("");
   const navRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    const readHash = () => setHash(window.location.hash.replace(/^#/, ""));
+    readHash();
+    window.addEventListener("hashchange", readHash);
+    return () => window.removeEventListener("hashchange", readHash);
+  }, []);
 
   useEffect(() => {
     function onPointerDown(event: MouseEvent) {
@@ -928,17 +943,18 @@ function Header({ locale, route, alternatePath }: { locale: Locale; route: Publi
     <header className="sticky top-0 z-40 border-b border-[var(--border)] bg-[var(--page)]/95 backdrop-blur-sm">
       <div className={`${shellFor(route)} flex items-center justify-between gap-4 py-3 lg:py-4`}>
         <a href={routePath(locale, "home")} className="flex shrink-0 items-center gap-2.5 text-sm uppercase tracking-[0.2em] text-[var(--ink)] font-serif">
-          <Landmark className="h-5 w-5 text-[var(--accent)]" />
+          <Landmark className="h-5 w-5 text-[var(--accent)]" aria-hidden="true" />
           <span className="font-semibold">Ciutatis</span>
         </a>
 
-        <nav ref={navRef} className="hidden items-center gap-1 md:flex" aria-label="Primary">
+        <nav ref={navRef} className="hidden items-center gap-1 md:flex" aria-label={landmarks.primary}>
           {NAV_GROUPS.map((group) => (
             <NavDropdown
               key={group.id}
               group={group}
               locale={locale}
               route={route}
+              hash={hash}
               open={openGroup === group.id}
               onOpenChange={(next) => setOpenGroup(next ? group.id : null)}
               labels={t.nav}
@@ -948,6 +964,7 @@ function Header({ locale, route, alternatePath }: { locale: Locale; route: Publi
             <a
               key={r}
               href={routePath(locale, r)}
+              aria-current={ariaCurrentPage(route === r)}
               className={`rounded px-3 py-2 text-sm transition-colors ${
                 route === r ? "font-semibold text-[var(--ink)]" : "text-[var(--muted-strong)] hover:text-[var(--ink)]"
               }`}
@@ -973,8 +990,14 @@ function Header({ locale, route, alternatePath }: { locale: Locale; route: Publi
           <a className="hidden text-sm font-medium text-[var(--muted-strong)] transition-colors hover:text-[var(--ink)] lg:block" href={SITE_REPOSITORY} target="_blank" rel="noreferrer">
             {t.nav.github}
           </a>
-          <a className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--ink)] transition-colors hover:text-[var(--accent)]" href={routePath(locale, "account")} onClick={rememberPage}>
-            <UserCircle className="h-4 w-4" />
+          <a
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--ink)] transition-colors hover:text-[var(--accent)]"
+            href={routePath(locale, "account")}
+            aria-label={t.nav.account}
+            aria-current={ariaCurrentPage(route === "account")}
+            onClick={rememberPage}
+          >
+            <UserCircle className="h-4 w-4" aria-hidden="true" />
             <span className="hidden sm:inline">{t.nav.account}</span>
           </a>
           <button
@@ -982,6 +1005,7 @@ function Header({ locale, route, alternatePath }: { locale: Locale; route: Publi
             className="inline-flex items-center gap-1 rounded border border-[var(--border-strong)] px-2.5 py-1.5 text-xs font-semibold uppercase tracking-widest text-[var(--muted-strong)] md:hidden"
             aria-expanded={mobileOpen}
             aria-controls="mobile-nav"
+            aria-label={mobileOpen ? t.nav.close : t.nav.menu}
             onClick={() => setMobileOpen((v) => !v)}
           >
             {mobileOpen ? t.nav.close : t.nav.menu}
@@ -989,38 +1013,49 @@ function Header({ locale, route, alternatePath }: { locale: Locale; route: Publi
         </div>
       </div>
 
-      {mobileOpen ? (
-        <div id="mobile-nav" className="border-t border-[var(--border)] bg-[var(--page)] md:hidden">
-          <div className={`${shellFor(route)} flex flex-col gap-4 py-4`}>
-            {NAV_GROUPS.map((group) => (
-              <div key={group.id} className="space-y-2">
-                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--accent)]">{t.nav[group.labelKey]}</p>
-                <div className="flex flex-col gap-1">
-                  {group.items.map((item) => {
-                    const href = navItemHref(locale, item);
-                    const label = t.nav[item.labelKey];
-                    return (
-                      <a
-                        key={href + item.labelKey}
-                        href={href}
-                        className={`rounded px-2 py-2 text-sm ${isNavItemActive(route, item) ? "font-semibold text-[var(--ink)]" : "text-[var(--muted-strong)]"}`}
-                        onClick={() => setMobileOpen(false)}
-                      >
-                        {label}
-                      </a>
-                    );
-                  })}
-                </div>
+      <nav
+        id="mobile-nav"
+        hidden={!mobileOpen}
+        aria-label={landmarks.mobile}
+        className="border-t border-[var(--border)] bg-[var(--page)] md:hidden"
+      >
+        <div className={`${shellFor(route)} flex flex-col gap-4 py-4`}>
+          {NAV_GROUPS.map((group) => (
+            <div key={group.id} className="space-y-2">
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--accent)]">{t.nav[group.labelKey]}</p>
+              <div className="flex flex-col gap-1">
+                {group.items.map((item) => {
+                  const href = navItemHref(locale, item);
+                  const label = t.nav[item.labelKey];
+                  const active = isNavItemActive(route, item, hash);
+                  return (
+                    <a
+                      key={href + item.labelKey}
+                      href={href}
+                      aria-current={ariaCurrentPage(active)}
+                      className={`rounded px-2 py-2 text-sm ${active ? "font-semibold text-[var(--ink)]" : "text-[var(--muted-strong)]"}`}
+                      onClick={() => setMobileOpen(false)}
+                    >
+                      {label}
+                    </a>
+                  );
+                })}
               </div>
-            ))}
-            {NAV_TOP_LINKS.map((r) => (
-              <a key={r} href={routePath(locale, r)} className="text-sm font-medium text-[var(--ink)]" onClick={() => setMobileOpen(false)}>
-                {t.nav[r]}
-              </a>
-            ))}
-          </div>
+            </div>
+          ))}
+          {NAV_TOP_LINKS.map((r) => (
+            <a
+              key={r}
+              href={routePath(locale, r)}
+              aria-current={ariaCurrentPage(route === r)}
+              className="text-sm font-medium text-[var(--ink)]"
+              onClick={() => setMobileOpen(false)}
+            >
+              {t.nav[r]}
+            </a>
+          ))}
         </div>
-      ) : null}
+      </nav>
     </header>
   );
 }
@@ -1029,6 +1064,7 @@ function NavDropdown({
   group,
   locale,
   route,
+  hash,
   open,
   onOpenChange,
   labels,
@@ -1036,6 +1072,7 @@ function NavDropdown({
   group: NavGroup;
   locale: Locale;
   route: PublicRoute;
+  hash: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   labels: (typeof copy)[keyof typeof copy]["nav"];
@@ -1057,7 +1094,7 @@ function NavDropdown({
         onMouseEnter={() => onOpenChange(true)}
       >
         {labels[group.labelKey]}
-        <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-180" : ""}`} />
+        <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden="true" />
       </button>
       <div
         id={panelId}
@@ -1071,14 +1108,16 @@ function NavDropdown({
         {group.items.map((item) => {
           const href = navItemHref(locale, item);
           const label = labels[item.labelKey];
+          const active = isNavItemActive(route, item, hash);
           return (
             <a
               key={href + item.labelKey}
               role="menuitem"
               href={href}
               tabIndex={open ? 0 : -1}
+              aria-current={ariaCurrentPage(active)}
               className={`block px-3.5 py-2 text-sm transition-colors hover:bg-[var(--panel-strong)] ${
-                isNavItemActive(route, item) ? "font-semibold text-[var(--ink)]" : "text-[var(--muted-strong)]"
+                active ? "font-semibold text-[var(--ink)]" : "text-[var(--muted-strong)]"
               }`}
               onClick={() => onOpenChange(false)}
             >
@@ -1194,7 +1233,7 @@ function SiteFooter({ locale, route }: { locale: Locale; route: PublicRoute }) {
   return (
     <footer className="w-full border-t border-[var(--border)]">
       <div className={`${shellFor(route)} flex flex-col gap-6 py-10`}>
-        <nav className="flex flex-wrap items-center justify-center gap-x-6 gap-y-3 text-sm text-[var(--muted-strong)]" aria-label="Footer">
+        <nav className="flex flex-wrap items-center justify-center gap-x-6 gap-y-3 text-sm text-[var(--muted-strong)]" aria-label={navLandmarkLabels(locale).footer}>
           {core.map((r) => (
             <a key={r} href={routePath(locale, r)} className="transition-colors hover:text-[var(--ink)]">
               {t.nav[r]}
@@ -1363,7 +1402,11 @@ function GovOpsPage({ locale, compact = false }: { locale: Locale; compact?: boo
             {index === 0 ? <FileSignature className="mb-4 h-6 w-6 text-[var(--ink)] opacity-80" /> : null}
             {index === 1 ? <Lock className="mb-4 h-6 w-6 text-[var(--ink)] opacity-80" /> : null}
             {index === 2 ? <Globe2 className="mb-4 h-6 w-6 text-[var(--ink)] opacity-80" /> : null}
-            <h3 className="text-xl font-medium text-[var(--ink)] font-serif">{card.title}</h3>
+            {compact ? (
+              <h3 className="text-xl font-medium text-[var(--ink)] font-serif">{card.title}</h3>
+            ) : (
+              <h2 className="text-xl font-medium text-[var(--ink)] font-serif">{card.title}</h2>
+            )}
             <div className="my-4 h-[1px] w-12 bg-[var(--accent)] opacity-50 transition-all duration-500 ease-out group-hover:w-full" />
             <p className="text-sm leading-relaxed text-[var(--muted-strong)]">{card.description}</p>
           </article>
@@ -1402,7 +1445,7 @@ function ScrutinyPage({ locale }: { locale: Locale }) {
         <div className="grid gap-8 lg:grid-cols-2">
           {t.liveData.map((card) => (
             <article key={card.title} className="service-card">
-              <h3 className="text-xl font-medium text-[var(--ink)] font-serif">{card.title}</h3>
+              <h2 className="text-xl font-medium text-[var(--ink)] font-serif">{card.title}</h2>
               <p className="mt-4 flex-1 text-sm leading-relaxed text-[var(--muted-strong)]">{card.body}</p>
               <a className="hero-button mt-6 w-fit" href={routePath(locale, card.to)}>
                 {card.cta}
@@ -1417,7 +1460,7 @@ function ScrutinyPage({ locale }: { locale: Locale }) {
         <div className="grid gap-8 lg:grid-cols-2">
           {t.roadmap.map((card) => (
             <article key={card.title} className="service-card">
-              <h3 className="text-xl font-medium text-[var(--ink)] font-serif">{card.title}</h3>
+              <h2 className="text-xl font-medium text-[var(--ink)] font-serif">{card.title}</h2>
               <p className="mt-4 text-sm leading-relaxed text-[var(--muted-strong)]">{card.body}</p>
             </article>
           ))}
@@ -1628,7 +1671,7 @@ function ExplorePage({ locale }: { locale: Locale }) {
             <Search className="absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--muted)]" />
             <input
               id="explore-search"
-              className="w-full rounded border border-[var(--border-strong)] bg-white py-3 pl-11 pr-4 text-base outline-none transition focus:border-[var(--accent)]"
+              className="w-full rounded border border-[var(--border-strong)] bg-white py-3 pl-11 pr-4 text-base transition focus:border-[var(--accent)]"
               placeholder={t.searchPlaceholder}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
@@ -1640,7 +1683,7 @@ function ExplorePage({ locale }: { locale: Locale }) {
 
         <div className="min-w-0 lg:col-start-2 lg:row-start-1 lg:row-span-2 lg:sticky lg:top-6">
           {selectedResult && parentTrail.length > 0 ? (
-            <nav aria-label="Breadcrumb" className="mb-3 flex flex-wrap items-center gap-1.5 text-xs">
+            <nav aria-label={locale === "es" ? "Migas de pan" : "Breadcrumb"} className="mb-3 flex flex-wrap items-center gap-1.5 text-xs">
               {parentTrail.map((name) => (
                 <span key={name} className="flex items-center gap-1.5">
                   <button
@@ -1788,7 +1831,7 @@ function PortalPage({ locale }: { locale: Locale }) {
             {index === 0 ? <Search className="mb-4 h-6 w-6 text-[var(--ink)] opacity-80" /> : null}
             {index === 1 ? <ScrollText className="mb-4 h-6 w-6 text-[var(--ink)] opacity-80" /> : null}
             {index === 2 ? <FileSignature className="mb-4 h-6 w-6 text-[var(--ink)] opacity-80" /> : null}
-            <h3 className="text-xl font-medium text-[var(--ink)] font-serif">{step.title}</h3>
+            <h2 className="text-xl font-medium text-[var(--ink)] font-serif">{step.title}</h2>
             <div className="my-4 h-[1px] w-12 bg-[var(--accent)] opacity-50 transition-all duration-500 ease-out group-hover:w-full" />
             <p className="text-sm leading-relaxed text-[var(--muted-strong)]">{step.body}</p>
           </article>
@@ -1888,7 +1931,7 @@ function CollaboratePage({ locale }: { locale: Locale }) {
             {index === 0 ? <UploadCloud className="mb-4 h-6 w-6 text-[var(--ink)] opacity-80" /> : null}
             {index === 1 ? <Scale className="mb-4 h-6 w-6 text-[var(--ink)] opacity-80" /> : null}
             {index === 2 ? <FileText className="mb-4 h-6 w-6 text-[var(--ink)] opacity-80" /> : null}
-            <h3 className="text-xl font-medium text-[var(--ink)] font-serif">{step.title}</h3>
+            <h2 className="text-xl font-medium text-[var(--ink)] font-serif">{step.title}</h2>
             <p className="mt-3 text-sm leading-relaxed text-[var(--muted-strong)]">{step.body}</p>
           </article>
         ))}
@@ -1979,9 +2022,9 @@ function CollaborateResultView({
           ) : (
             <CheckCircle2 className="h-5 w-5 text-[var(--success)]" />
           )}
-          <h3 className="text-lg font-medium text-[var(--ink)] font-serif">
+          <h2 className="text-lg font-medium text-[var(--ink)] font-serif">
             {isPending ? t.pendingTitle : isDuplicate ? t.duplicateTitle : t.newTitle}
-          </h3>
+          </h2>
         </div>
         <p className="text-sm leading-relaxed text-[var(--muted-strong)]">
           {isPending ? t.pendingBody : isDuplicate ? t.duplicateBody : t.newBody}
@@ -2264,6 +2307,7 @@ function AccountPage({ locale }: { locale: Locale }) {
     }
     return (
       <div className="mx-auto w-full max-w-2xl space-y-8">
+        <h1 className="text-4xl font-normal leading-tight text-[var(--ink)] sm:text-5xl font-serif">{t.title}</h1>
         {returnPath ? (
           <a className="ghost-button" href={returnPath}>
             {forms.returnLink}
@@ -2376,7 +2420,7 @@ function AccountDashboard({ locale, user, onSignedOut, onOtherPerson }: { locale
       />
 
       <section>
-        <h3 className="mb-3 text-lg font-medium text-[var(--ink)] font-serif">{t.requestsTitle}</h3>
+        <h2 className="mb-3 text-lg font-medium text-[var(--ink)] font-serif">{t.requestsTitle}</h2>
         {requests === null ? (
           <p className="text-sm text-[var(--muted-strong)]">{t.loading}</p>
         ) : requests.length ? (
@@ -2401,7 +2445,7 @@ function AccountDashboard({ locale, user, onSignedOut, onOtherPerson }: { locale
 
       <section>
         <div className="mb-3 flex items-center justify-between gap-3">
-          <h3 className="text-lg font-medium text-[var(--ink)] font-serif">{t.contributionsTitle}</h3>
+          <h2 className="text-lg font-medium text-[var(--ink)] font-serif">{t.contributionsTitle}</h2>
           <a className="ghost-button" href={routePath(locale, "collaborate")}>
             {t.contributeCta}
             <ArrowRight className="h-4 w-4" />
@@ -2478,7 +2522,7 @@ function InstitutionSearch({ locale }: { locale: Locale }) {
       </label>
       <input
         id="institution-search"
-        className="mt-4 w-full rounded border border-[var(--border-strong)] bg-white px-4 py-3 text-base outline-none transition focus:border-[var(--accent)]"
+        className="mt-4 w-full rounded border border-[var(--border-strong)] bg-white px-4 py-3 text-base transition focus:border-[var(--accent)]"
         placeholder={t.searchPlaceholder}
         value={query}
         onChange={(event) => setQuery(event.target.value)}
@@ -2495,7 +2539,7 @@ function InstitutionSearch({ locale }: { locale: Locale }) {
                   <span aria-hidden="true">/</span>
                   <span>{result.kind === "institution" ? result.issuePrefix : result.jurisdictionLabel}</span>
                 </p>
-                <h3 className="mt-1 text-xl font-medium font-serif">{result.name}</h3>
+                <h2 className="mt-1 text-xl font-medium font-serif">{result.name}</h2>
               </div>
               <ArrowRight className="h-5 w-5 text-[var(--accent)]" />
             </div>

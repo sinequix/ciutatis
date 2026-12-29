@@ -137,7 +137,7 @@ const copy = {
 
 // scroll-mt: a field that gets the focus after a failed send is not left under the fixed header.
 const inputClass =
-  "w-full scroll-mt-32 rounded-lg border border-[var(--border-strong)] bg-white/60 px-3 py-2 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)] aria-[invalid=true]:border-[var(--ink)]";
+  "w-full scroll-mt-32 rounded-lg border border-[var(--border-strong)] bg-white/60 px-3 py-2 text-sm text-[var(--ink)] focus:border-[var(--accent)] aria-[invalid=true]:border-[var(--ink)]";
 
 export interface RequestFormViewProps {
   locale: Locale;

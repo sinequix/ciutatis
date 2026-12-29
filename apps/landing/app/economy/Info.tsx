@@ -97,7 +97,7 @@ function InfoContent({ widget, title, context }: { widget: WidgetSpec; title: st
       <header className="flex items-start gap-2 border-b border-[var(--border)] px-3.5 py-2.5">
         <div className="min-w-0 flex-1">
           <p className="text-[11px] text-[var(--muted)]">{t.kinds[widget.kind]}</p>
-          <h4 className="font-serif text-base leading-snug text-[var(--ink)]">{title}</h4>
+          <h3 className="font-serif text-base leading-snug text-[var(--ink)]">{title}</h3>
         </div>
         <Popover.Close asChild>
           <button type="button" aria-label={t.close} className="-mr-1 grid h-6 w-6 shrink-0 place-items-center rounded text-[var(--muted)] hover:bg-[var(--panel-strong)] hover:text-[var(--ink)]">
@@ -118,7 +118,7 @@ function InfoContent({ widget, title, context }: { widget: WidgetSpec; title: st
 
         {forecast ? (
           <section className="space-y-1.5">
-            <h5 className="font-semibold text-[var(--ink)]">{t.forecast.mark}</h5>
+            <h4 className="font-semibold text-[var(--ink)]">{t.forecast.mark}</h4>
             <p>{t.forecast.label}</p>
             <p>{t.forecast.explain}</p>
             <p>
@@ -132,7 +132,7 @@ function InfoContent({ widget, title, context }: { widget: WidgetSpec; title: st
 
         {computed.length > 0 || (widget.series.length > 0 && widget.transform !== "level") ? (
           <section>
-            <h5 className="font-semibold text-[var(--ink)]">{t.info.calculation}</h5>
+            <h4 className="font-semibold text-[var(--ink)]">{t.info.calculation}</h4>
             {computed.map((item) => (
               <p key={item.key} className="mt-0.5 break-words">
                 {item.title === item.text ? null : <span className="block">{item.title}</span>}
@@ -152,7 +152,7 @@ function InfoContent({ widget, title, context }: { widget: WidgetSpec; title: st
 
         {metas.length > 0 ? (
           <section>
-            <h5 className="font-semibold text-[var(--ink)]">{t.info.series}</h5>
+            <h4 className="font-semibold text-[var(--ink)]">{t.info.series}</h4>
             {metas.length <= 2 ? (
               <ul className="mt-1 space-y-3">
                 {metas.map((meta) => (

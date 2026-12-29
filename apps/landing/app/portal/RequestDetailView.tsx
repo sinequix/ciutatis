@@ -125,7 +125,7 @@ export function RequestDetailView({
 
   return (
     <div className="space-y-10">
-      <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-2 text-sm">
+      <nav aria-label={locale === "es" ? "Migas de pan" : "Breadcrumb"} className="flex flex-wrap items-center gap-2 text-sm">
         <a href={routePath(locale, "portal")} className="text-[var(--muted-strong)] hover:text-[var(--ink)]">
           {t.portal}
         </a>
