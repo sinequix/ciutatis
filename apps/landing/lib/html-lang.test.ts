@@ -27,6 +27,9 @@ const PUBLIC_PATHS = [
   "/es/portal/ciu-ciutatis/r/tan-1",
   sharePath("en", "x1"),
   sharePath("es", "x1"),
+  "/economy/embed",
+  "/en/economy/embed",
+  "/es/economia/embed",
 ];
 
 test("htmlLang is en on English addresses and es on Spanish ones", () => {
@@ -37,6 +40,7 @@ test("htmlLang is en on English addresses and es on Spanish ones", () => {
     "/es/govops",
     "/es/economia",
     "/es/economia/p/x1",
+    "/es/economia/embed",
     "/ar",
     "/ar/municipio/7000-tandil",
     "/es/portal",
@@ -64,6 +68,8 @@ test("htmlLang is en on English addresses and es on Spanish ones", () => {
     "/en/economy",
     "/economy/p/x1",
     "/en/economy/p/x1",
+    "/economy/embed",
+    "/en/economy/embed",
     "/account",
     "/en/ar",
     "/en/ar/municipio/7000-tandil",
@@ -128,7 +134,7 @@ test("English public addresses are served by the English root layout, and Spanis
   const pages = [...englishPages, ...spanishPages];
 
   for (const path of PUBLIC_PATHS) {
-    assert.equal(isPublicPath(path) || path.includes("/p/"), true, path);
+    assert.equal(isPublicPath(path) || path.includes("/p/") || path.endsWith("/embed"), true, path);
     const owner = ownerOf(path, pages);
     const locale = resolveRoute(path).locale;
     assert.equal(owner, locale === "en" ? "en" : "site", `${path} is served by ${owner ?? "no page"}`);
@@ -136,6 +142,9 @@ test("English public addresses are served by the English root layout, and Spanis
 
   assert.equal(ownerOf("/economy/p/x1", pages), "en");
   assert.equal(ownerOf("/es/economia/p/x1", pages), "site");
+  assert.equal(ownerOf("/economy/embed", pages), "en");
+  assert.equal(ownerOf("/en/economy/embed", pages), "en");
+  assert.equal(ownerOf("/es/economia/embed", pages), "site");
 });
 
 test("the not-found documents keep a language the address can correct", async () => {

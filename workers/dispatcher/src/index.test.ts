@@ -35,14 +35,14 @@ async function proxiedResponse(
   request: Request,
 ) {
   const url = new URL(request.url);
-  return withSecurityHeaders(await proxyToLanding(env, request, url.pathname));
+  return withSecurityHeaders(await proxyToLanding(env, request, url.pathname), url.pathname);
 }
 
 test("dispatcher source uses the landing proxy and still applies security headers", async () => {
   const source = await readFile(new URL("./index.ts", import.meta.url), "utf8");
   const wrangler = await readFile(new URL("../wrangler.toml", import.meta.url), "utf8");
   assert.match(source, /proxyToLanding\(env, request, url\.pathname\)/);
-  assert.match(source, /withSecurityHeaders\(await handleRequest\(request, env\)\)/);
+  assert.match(source, /withSecurityHeaders\(await handleRequest\(request, env\), new URL\(request\.url\)\.pathname\)/);
   assert.match(source, /resolveTenantRoute/);
   assert.doesNotMatch(source, /TANDIL_CANONICAL_PATH/);
   assert.doesNotMatch(source, /TANDIL_SCOPE_ROUTES/);

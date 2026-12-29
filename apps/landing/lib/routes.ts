@@ -291,6 +291,10 @@ export function resolveRoute(pathname: string): RouteState {
   if (/^\/(?:en\/)?economy\/p\/[^/]+$/.test(path)) return { locale: "en", route: "economy" };
   if (/^\/es\/economia\/p\/[^/]+$/.test(path)) return { locale: "es", route: "economy" };
 
+  // The embeddable chart is not indexed. English is `/economy/embed`, Spanish is `/es/economia/embed`.
+  if (path === "/economy/embed" || path === "/en/economy/embed") return { locale: "en", route: "economy" };
+  if (path === "/es/economia/embed") return { locale: "es", route: "economy" };
+
   // Portal sub-paths keep the portal route. They are read before the map pages: "/es/portal/<slug>" has the
   // shape of one. One segment is the portal of an institution. `/<slug>/r/<publicId>` is the tracking page
   // of one request. Anything else deeper (/portal/requests/:publicId) is the portal page itself.
@@ -313,6 +317,7 @@ export function resolveRoute(pathname: string): RouteState {
 export function isPublicPath(pathname: string): boolean {
   const path = normalize(pathname);
   if (EXACT_LOOKUP[path]) return true;
+  if (path === "/economy/embed" || path === "/en/economy/embed" || path === "/es/economia/embed") return true;
 
   for (const [prefix] of PORTAL_PREFIXES) {
     if (path.startsWith(prefix) && path.length > prefix.length) return true;

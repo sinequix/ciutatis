@@ -3,6 +3,8 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import {
   adminSecurityHeaders,
+  embedContentSecurityPolicy,
+  embedSecurityHeaders,
   publicContentSecurityPolicy,
   publicSecurityHeaders,
 } from "./security-headers.ts";
@@ -34,6 +36,14 @@ test("admin CSP keeps Google Fonts and plugin blob modules working", () => {
   assert.match(csp, /font-src[^;]*https:\/\/fonts\.gstatic\.com/);
   assert.match(csp, /script-src[^;]*blob:/);
   assert.equal(headers["X-Frame-Options"], "SAMEORIGIN");
+});
+
+test("economy embed headers allow any ancestor and omit X-Frame-Options", () => {
+  const headers = Object.fromEntries(embedSecurityHeaders("production").map((header) => [header.key, header.value]));
+  assert.equal(headers["X-Frame-Options"], undefined);
+  assert.match(headers["Content-Security-Policy"] ?? "", /frame-ancestors \*/);
+  assert.doesNotMatch(headers["Content-Security-Policy"] ?? "", /frame-ancestors 'self'/);
+  assert.match(embedContentSecurityPolicy("production"), /frame-ancestors \*/);
 });
 
 test("legacy landing service worker has no Paperclip placeholders", async () => {

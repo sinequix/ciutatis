@@ -307,7 +307,7 @@ export function pageJsonLd(path: string, options?: { geo?: JsonLdGeo | null }): 
   const state = resolveRoute(normalized);
   if (state.route === "home") return null;
   if (state.route === "economy") {
-    if (/\/p\/[^/]+$/.test(normalized)) return null;
+    if (/\/p\/[^/]+$/.test(normalized) || normalized.endsWith("/embed")) return null;
     return economyJsonLd(state.locale, normalized);
   }
   if (state.route === "portal") return portalJsonLd(state.locale, normalized);
