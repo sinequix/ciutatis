@@ -8,7 +8,8 @@ import { RATE_WINDOW_MS, allowRequest } from "@ciutatis/economy";
  * count survives isolate eviction and is shared across workers. Tests and a
  * local worker without that binding keep the same window in isolate memory.
  * When the binding is present and the object cannot be reached, the request is
- * refused: the limit fails closed.
+ * refused: the limit fails closed. That refusal says `unreachable`, for the one
+ * route that must not be shut by it: cancelling a subscription (billing.ts).
  */
 
 export interface RateLimitAnswer {
@@ -19,6 +20,8 @@ export interface RateLimitAnswer {
   resetAt: number;
   /** Seconds to wait before another request may pass. Zero when `ok`. */
   retryAfter: number;
+  /** The refusal is not a count that is used up: the counter could not be reached, so nothing was counted. */
+  unreachable?: true;
 }
 
 export interface RateLimitCounter {
@@ -101,6 +104,7 @@ function closedWindow(limit: number, windowMs: number, now: number): RateLimitAn
     remaining: 0,
     resetAt: Math.ceil((now + windowMs) / 1000),
     retryAfter: Math.max(1, Math.ceil(windowMs / 1000)),
+    unreachable: true,
   };
 }
 

@@ -11,7 +11,7 @@ process.env.NEXT_PUBLIC_ECONOMY_API = "/api/economy";
 Object.assign(globalThis, { React });
 const { checkoutFrom, returnedAs, stageOf, subscriptionFailureFrom, subscriptionViewFrom, withoutReturn } = await import("./subscription-api");
 const { SUBSCRIPTION_COPY, money } = await import("./subscription-copy");
-const { SubscriptionCard, returnedNotice } = await import("./MySubscription");
+const { LOOK_MS, REFRESH_LOOKS, SubscriptionCard, returnedNotice } = await import("./MySubscription");
 type View = NonNullable<ReturnType<typeof subscriptionViewFrom>>;
 
 const nothing = { subscription: null, access: false, pending: false, available: ["rebill"] };
@@ -145,6 +145,15 @@ test("gives no button to pay again while a payment is being confirmed", () => {
   assert.deepEqual(buttons(draw("es", pending)), [t.resumeStart]);
   assert.deepEqual(buttons(draw("es", pending, { confirming: true, looking: true })), []);
   assert.deepEqual(buttons(draw("es", pending, { confirming: true })), [t.check]);
+});
+
+test("keeps reading until the worker can no longer be asking the provider, and stops before the worker asks again", () => {
+  const reading = REFRESH_LOOKS * LOOK_MS;
+  // The runtime stops what the worker does after its answer 30 seconds later (`ctx.waitUntil`).
+  assert.ok(reading > 30_000, String(reading));
+  // The worker asks again about a checkout a minute after it last did (`RECOVER_MS` in `billing.ts`), and says
+  // `refreshing` again: reads that last that long would never stop on an open page.
+  assert.ok(reading < 60_000, String(reading));
 });
 
 test("says a payment went through only when the worker shows the subscription, whatever the provider's page said", () => {

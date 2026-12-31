@@ -117,6 +117,12 @@ describe("distributed admit", () => {
     assert.equal(refused.ok, false);
     assert.equal(refused.remaining, 0);
     assert.equal(refused.retryAfter, 10);
+    // A route can tell this refusal from a count that is used up.
+    assert.equal(refused.unreachable, true);
+    const limiter = fakeLimiter();
+    await admitRateLimit(limiter, "guide", "203.0.113.13", 1, WINDOW_MS, 5_000);
+    const used = await admitRateLimit(limiter, "guide", "203.0.113.13", 1, WINDOW_MS, 6_000);
+    assert.deepEqual([used.ok, used.unreachable], [false, undefined]);
   });
 });
 

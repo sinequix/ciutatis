@@ -8,7 +8,7 @@ import { MemoryStore, PERSON_HEADER } from "@ciutatis/economy";
 import { createTestD1 } from "../../api/src/test-support/sqlite-d1.js";
 import { createEconomyApp, type EconomyEnv } from "./app.js";
 import { REBILL_API } from "./billing-rebill.js";
-import { resetMemoryRateLimits } from "./rate-limit.js";
+import { decideWindow, resetMemoryRateLimits } from "./rate-limit.js";
 import type { AccountsService } from "./session.js";
 
 /**
@@ -187,7 +187,28 @@ interface Call {
   noAfter?: boolean;
 }
 
-async function worker(extra: Record<string, string | undefined> = {}) {
+/** The counter of the limits as production binds it: one that outlives the worker, and that can stop answering. */
+function counter() {
+  const hits = new Map<string, number[]>();
+  const self = {
+    broken: false,
+    namespace: {
+      idFromName: (name: string) => ({ name }) as unknown as DurableObjectId,
+      get: (id: DurableObjectId) => ({
+        async admit(limit: number, windowMs: number, now = Date.now()) {
+          if (self.broken) throw new Error("unreachable");
+          const name = (id as unknown as { name: string }).name;
+          const decision = decideWindow(hits.get(name) ?? [], now, limit, windowMs);
+          hits.set(name, decision.hits);
+          return decision;
+        },
+      }),
+    },
+  };
+  return self;
+}
+
+async function worker(extra: Record<string, unknown> = {}) {
   const rebill = fakeRebill();
   mock.method(globalThis, "fetch", rebill.fetch);
   const db = createTestD1();
@@ -894,6 +915,38 @@ describe("subscribing with Rebill", () => {
     // Each person has a count of their own, and starting a checkout has another.
     assert.equal((await call("POST", "/cancel", { who: "beto" })).status, 404);
     assert.equal((await call("POST", "")).json.reason, "already-subscribed");
+  });
+
+  it("lets a person cancel when the counter of the limit does not answer", async () => {
+    const limit = counter();
+    const { call, rows, subscribed } = await worker({ ECONOMY_DECIDE_BUDGET: limit.namespace });
+    await subscribed();
+    limit.broken = true;
+    // Only the way out stays open: a checkout is not started on a count nobody can read.
+    assert.equal((await call("POST", "", { who: "beto" })).status, 429);
+    const cancelled = await call("POST", "/cancel");
+    assert.equal(cancelled.status, 200);
+    assert.equal(cancelled.json.subscription.status, "cancelled");
+    assert.equal((await rows())[0].status, "cancelled");
+  });
+
+  it("counts the cancellations in the worker's own memory while the counter does not answer", async () => {
+    const limit = counter();
+    const { call, rebill, rows, subscribed } = await worker({ ECONOMY_DECIDE_BUDGET: limit.namespace });
+    await subscribed();
+    limit.broken = true;
+    rebill.down = true;
+    const before = rebill.seen.length;
+    const statuses: number[] = [];
+    for (let attempt = 0; attempt < 10; attempt += 1) statuses.push((await call("POST", "/cancel")).status);
+    // Each of them got as far as Rebill.
+    assert.deepEqual(statuses, Array(10).fill(503));
+    const asked = rebill.seen.length;
+    assert.ok(asked > before);
+    const refused = await call("POST", "/cancel");
+    assert.deepEqual([refused.status, refused.json.reason], [429, "rate-limit"]);
+    assert.equal(rebill.seen.length, asked);
+    assert.equal((await rows())[0].status, "active");
   });
 
   it("closes at Rebill a link that was never paid when the person cancels, so that nobody pays it afterwards", async () => {
