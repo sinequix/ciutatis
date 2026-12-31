@@ -6,6 +6,10 @@ import { authUsers } from "./auth.js";
  * What a person pays for on the public site: one row per attempt to subscribe. A row that is not
  * `pending` and whose `paid_until` has not passed gives access to the model routes of the economy
  * dashboard (`workers/economy/src/entitlement.ts`). No card number, document or address is here.
+ *
+ * The rows go with the person. The trigger `user_keep_while_charged` (migration 0018; a trigger has no
+ * place in this file) refuses to delete a person who has a row that is `pending`, `active`, `past_due`
+ * or `paused`: the subscription is cancelled at the provider first.
  */
 export const accountSubscriptions = sqliteTable(
   "account_subscriptions",
