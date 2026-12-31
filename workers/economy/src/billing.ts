@@ -1,4 +1,4 @@
-import type { Hono } from "hono";
+import type { Context, Hono } from "hono";
 
 import { billingFor, rebill, RebillError, type Billing, type BillingEnv, type Rebill, type RebillLink, type RebillSubscription } from "./billing-rebill.js";
 import { hasAccess, testMode, type EntitlementEnv } from "./entitlement.js";
@@ -13,6 +13,9 @@ import { admitRateLimit, rateLimitHeaders, type RateLimitNamespace } from "./rat
  * subscription (`follow`), asked after a notice Rebill signed (billing-webhooks.ts) or, now and then, when the
  * person looks at their account and the date passed without a notice. What a person sends starts a checkout or
  * stops the charges, and never more.
+ *
+ * Looking at the account never waits for Rebill: the answer is what the table says, and Rebill is asked after it
+ * went out. Starting and cancelling do wait, because what they answer is what Rebill said.
  */
 export interface SubscriptionEnv extends EntitlementEnv, BillingEnv {
   /** The Durable Object that counts (budget-object.ts). Without it the count is the isolate's own. */
@@ -48,6 +51,19 @@ const MAX_BODY_BYTES = 1024;
 const START_LIMIT = 5;
 const START_WINDOW_MS = 10 * 60 * 1000;
 /**
+ * Times a person may ask to cancel in ten minutes: each one is several calls to Rebill. More than somebody presses
+ * who is told that Rebill did not answer, and one that goes through ends the need for another. As every count here,
+ * it refuses when the counter cannot be reached (rate-limit.ts).
+ */
+const CANCEL_LIMIT = 10;
+const CANCEL_WINDOW_MS = 10 * 60 * 1000;
+/**
+ * For how long a row with no link is a checkout that another request of its owner is starting. Making the link is
+ * one call to Rebill, a few seconds at most. After that the request that made the row ended without one, so nobody
+ * was given an address to pay, and the row is taken away.
+ */
+const STARTING_MS = 60 * 1000;
+/**
  * How long a person has to pay a link. After that Rebill refuses it and the next start makes another. Not less
  * than a day: Rebill takes only an expiry on a later date than today ("Date must be greater than today", seen in
  * its test mode on 2026-12-30), and a day from now is a later date whatever the time zone it counts in.
@@ -69,6 +85,18 @@ const CLOCK_SLACK_MS = 5 * 60 * 1000;
 
 const providerUnavailable = () => new Refusal(503, "provider-unavailable", "payment provider unavailable");
 const notFound = () => new Refusal(404, "not-found", "not found");
+/** Another request of the same person is starting a checkout in this moment. Asked again, they get its link. */
+const starting = () => new Refusal(409, "checkout-starting", "a checkout is being started");
+
+/** What takes work that goes on after the answer went out, or null where the runtime gives nothing for it. */
+function afterAnswer(c: Context<PersonVars>): Pick<ExecutionContext, "waitUntil"> | null {
+  try {
+    return c.executionCtx;
+  } catch {
+    // Hono has none to give: a caller that passed none, as a test may.
+    return null;
+  }
+}
 
 /** A call to Rebill made for a person: when Rebill does not answer, the person is told so, and why stays in the log. */
 async function asked<T>(call: Promise<T>): Promise<T> {
@@ -274,57 +302,94 @@ export function subscriptionRoutes(env: SubscriptionEnv): Hono<PersonVars> {
     return { billing, api: rebill(billing), test: billing.test ? 1 : 0 };
   };
 
+  /** A question for Rebill about one row, to be asked after the person was answered. */
+  type Ask = () => Promise<unknown>;
+
   /**
    * A notice can be lost: Rebill sends it again three times in a day and then no more. So when the paid date of a
    * subscription passed, or a payment was being processed, Rebill is asked once in a while as its owner looks.
    * The routes that call a model never do this: they read the table.
+   *
+   * This picks the row and marks it, in one statement, and gives back the question. Marked before Rebill is asked:
+   * two looks in the same moment do not both ask, and when Rebill does not answer the next look does not ask again
+   * at once either.
    */
-  async function refresh(userId: string, billing: Billing, now: Date): Promise<void> {
+  async function refresh(userId: string, billing: Billing, now: Date): Promise<Ask | null> {
     const stale = await env.DB.prepare(
-      `SELECT ${COLUMNS} FROM account_subscriptions
-       WHERE user_id = ?1 AND provider = 'rebill' AND test = ?2 AND provider_subscription_id IS NOT NULL
-         AND status IN ('pending', 'active', 'past_due', 'paused') AND (paid_until IS NULL OR paid_until <= ?3) AND updated_at < ?4
-       ORDER BY updated_at LIMIT 1`,
+      `UPDATE account_subscriptions SET updated_at = ?3
+       WHERE id = (
+         SELECT id FROM account_subscriptions
+         WHERE user_id = ?1 AND provider = 'rebill' AND test = ?2 AND provider_subscription_id IS NOT NULL
+           AND status IN ('pending', 'active', 'past_due', 'paused') AND (paid_until IS NULL OR paid_until <= ?3) AND updated_at < ?4
+         ORDER BY updated_at LIMIT 1)
+       RETURNING ${COLUMNS}`,
     )
       .bind(userId, billing.test ? 1 : 0, now.toISOString(), new Date(now.getTime() - REFRESH_MS).toISOString())
       .first<AccountRow>();
-    if (!stale) return;
-    // Marked before the call: when Rebill does not answer, the next look does not ask again at once either.
-    await env.DB.prepare(`UPDATE account_subscriptions SET updated_at = ?2 WHERE id = ?1`).bind(stale.id, now.toISOString()).run();
-    const api = rebill(billing);
-    const subscription = await api.getSubscription(stale.provider_subscription_id!);
-    if (subscription && subscription.planId === billing.planId) await follow(env.DB, api, stale, subscription, now);
+    if (!stale) return null;
+    return async () => {
+      const api = rebill(billing);
+      const subscription = await api.getSubscription(stale.provider_subscription_id!);
+      if (subscription && subscription.planId === billing.planId) await follow(env.DB, api, stale, subscription, now);
+    };
   }
 
   /**
    * The same for a checkout that nothing says was paid: every notice of a first payment can be lost too, and then
    * nothing would ever join the row and what was paid. Asked once a minute at most, for a week.
    */
-  async function lookForPayment(userId: string, billing: Billing, now: Date): Promise<void> {
+  async function lookForPayment(userId: string, billing: Billing, now: Date): Promise<Ask | null> {
     const open = await env.DB.prepare(
-      `SELECT ${COLUMNS} FROM account_subscriptions
-       WHERE user_id = ?1 AND provider = 'rebill' AND test = ?2 AND status = 'pending' AND checkout_ref IS NOT NULL AND provider_subscription_id IS NULL
-         AND created_at > ?3 AND updated_at < ?4
-       ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+      `UPDATE account_subscriptions SET updated_at = ?5
+       WHERE id = (
+         SELECT id FROM account_subscriptions
+         WHERE user_id = ?1 AND provider = 'rebill' AND test = ?2 AND status = 'pending' AND checkout_ref IS NOT NULL AND provider_subscription_id IS NULL
+           AND created_at > ?3 AND updated_at < ?4
+         ORDER BY created_at DESC, rowid DESC LIMIT 1)
+       RETURNING ${COLUMNS}`,
     )
-      .bind(userId, billing.test ? 1 : 0, new Date(now.getTime() - RECOVER_DAYS * 86_400_000).toISOString(), new Date(now.getTime() - RECOVER_MS).toISOString())
+      .bind(userId, billing.test ? 1 : 0, new Date(now.getTime() - RECOVER_DAYS * 86_400_000).toISOString(), new Date(now.getTime() - RECOVER_MS).toISOString(), now.toISOString())
       .first<AccountRow>();
-    if (!open) return;
-    await env.DB.prepare(`UPDATE account_subscriptions SET updated_at = ?2 WHERE id = ?1`).bind(open.id, now.toISOString()).run();
-    await recover(env.DB, billing, rebill(billing), open, now);
+    if (!open) return null;
+    return () => recover(env.DB, billing, rebill(billing), open, now);
   }
 
+  /**
+   * What the table says, at once. When something of the person's is due a look at Rebill, Rebill is asked after
+   * this answer went out, and the answer says so (`refreshing`): what Rebill says is in the table for the next
+   * look, so the page looks again. Rebill can take half a minute in all, and a person who opens their account
+   * does not wait for it.
+   *
+   * The runtime gives that work half a minute after the answer and then stops it. Work that was stopped, or that
+   * failed, changed nothing that the next look does not do again: the row was marked first, and joining a payment
+   * to its row and following Rebill can both be done twice.
+   */
   app.get("/", async (c) => {
     const now = new Date();
+    const userId = c.get("userId");
     const billing = billingFor(env);
+    const failed = (error: unknown) => console.error("[economy] billing refresh", error instanceof Error ? error.message : error);
+    const asks: Ask[] = [];
     if (billing) {
       for (const look of [refresh, lookForPayment]) {
-        await look(c.get("userId"), billing, now).catch((error) => {
-          console.error("[economy] billing refresh", error instanceof Error ? error.message : error);
-        });
+        const ask = await look(userId, billing, now).catch(failed);
+        if (ask) asks.push(ask);
       }
     }
-    return c.json(await view(env, c.get("userId"), now));
+    // One after the other, as the notices of Rebill are acted on.
+    const askAll = async () => {
+      for (const ask of asks) await ask().catch(failed);
+    };
+    const seen = await view(env, userId, now);
+    if (asks.length === 0) return c.json({ ...seen, refreshing: false });
+    const later = afterAnswer(c);
+    if (later) {
+      later.waitUntil(askAll());
+      return c.json({ ...seen, refreshing: true });
+    }
+    // Nothing goes on after this answer, so Rebill is asked before it.
+    await askAll();
+    return c.json({ ...(await view(env, userId, now)), refreshing: false });
   });
 
   // Starts a checkout: the answer is the address of Rebill's page where the person pays with a card.
@@ -344,14 +409,18 @@ export function subscriptionRoutes(env: SubscriptionEnv): Hono<PersonVars> {
     if (live) throw new Refusal(409, "already-subscribed", "there is a subscription already");
 
     // Somebody who asks again before paying goes back to the link they have, while Rebill still takes it.
+    // There is one such row at most: the table takes no second one (`account_subscriptions_open_uq`).
     const open = await env.DB.prepare(
       `SELECT ${COLUMNS} FROM account_subscriptions
-       WHERE user_id = ?1 AND provider = 'rebill' AND test = ?2 AND status = 'pending' AND checkout_ref IS NOT NULL AND provider_subscription_id IS NULL
+       WHERE user_id = ?1 AND provider = 'rebill' AND test = ?2 AND status = 'pending' AND provider_subscription_id IS NULL
        ORDER BY created_at DESC, rowid DESC LIMIT 1`,
     )
       .bind(userId, test)
       .first<AccountRow>();
-    if (open) {
+    if (open && !open.checkout_ref) {
+      // No link yet: another request of this person is making it. An older one never got it, and goes below.
+      if (Date.parse(open.created_at) + STARTING_MS > now.getTime()) throw starting();
+    } else if (open) {
       const link = await asked(api.getLink(open.checkout_ref!));
       if (link?.status === "active") return c.json({ checkoutUrl: link.url });
       // A link that ended may have been paid with no notice of it. Rebill is asked before another link is made:
@@ -378,8 +447,21 @@ export function subscriptionRoutes(env: SubscriptionEnv): Hono<PersonVars> {
       env.DB.prepare(
         `DELETE FROM account_subscriptions WHERE user_id = ?1 AND provider_subscription_id IS NULL AND status IN ('pending', 'cancelled') AND created_at < ?2`,
       ).bind(userId, new Date(now.getTime() - ABANDONED_DAYS * 86_400_000).toISOString()),
-      env.DB.prepare(`INSERT INTO account_subscriptions (id, user_id, provider, status, test, created_at, updated_at) VALUES (?1, ?2, 'rebill', 'pending', ?3, ?4, ?4)`).bind(id, userId, test, at),
+      // A row that never got its link: nobody has an address to pay it, and left there it would be the one
+      // checkout its owner may have.
+      env.DB.prepare(
+        `DELETE FROM account_subscriptions WHERE user_id = ?1 AND test = ?2 AND status = 'pending' AND checkout_ref IS NULL AND provider_subscription_id IS NULL AND created_at <= ?3`,
+      ).bind(userId, test, new Date(now.getTime() - STARTING_MS).toISOString()),
     ]);
+    // Two requests that come in the same moment both found no checkout above. The table takes the row of one
+    // (`account_subscriptions_open_uq`), and the other makes no link: a person who paid two would be charged twice.
+    const written = await env.DB.prepare(
+      `INSERT INTO account_subscriptions (id, user_id, provider, status, test, created_at, updated_at) VALUES (?1, ?2, 'rebill', 'pending', ?3, ?4, ?4)
+       ON CONFLICT DO NOTHING RETURNING id`,
+    )
+      .bind(id, userId, test, at)
+      .first<{ id: string }>();
+    if (!written) throw starting();
     let link;
     try {
       link = await asked(
@@ -395,7 +477,10 @@ export function subscriptionRoutes(env: SubscriptionEnv): Hono<PersonVars> {
       await env.DB.prepare(`DELETE FROM account_subscriptions WHERE id = ?1 AND status = 'pending' AND provider_subscription_id IS NULL`).bind(id).run();
       throw error;
     }
-    await env.DB.prepare(`UPDATE account_subscriptions SET checkout_ref = ?2, updated_at = ?3 WHERE id = ?1`).bind(id, link.id, at).run();
+    const kept = await env.DB.prepare(`UPDATE account_subscriptions SET checkout_ref = ?2, updated_at = ?3 WHERE id = ?1 RETURNING id`).bind(id, link.id, at).first<{ id: string }>();
+    // The row is gone: this request took so long that another one took its row for one that never got a link.
+    // What is paid through a link with no row gives nothing, so nobody is sent to this one.
+    if (!kept) throw starting();
     return c.json({ checkoutUrl: link.url }, 201);
   });
 
@@ -403,6 +488,8 @@ export function subscriptionRoutes(env: SubscriptionEnv): Hono<PersonVars> {
   app.post("/cancel", async (c) => {
     const { billing, api, test } = charging();
     const userId = c.get("userId");
+    const decision = await admitRateLimit(env.ECONOMY_DECIDE_BUDGET, "unsubscribe", userId, CANCEL_LIMIT, CANCEL_WINDOW_MS);
+    if (!decision.ok) throw new Refusal(429, "rate-limit", "rate limit", {}, rateLimitHeaders(decision));
     const now = new Date();
     const at = now.toISOString();
     const { results } = await env.DB.prepare(

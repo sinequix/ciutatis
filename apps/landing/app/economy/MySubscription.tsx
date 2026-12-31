@@ -18,12 +18,15 @@ import {
 import { SUBSCRIPTION_COPY, money } from "./subscription-copy";
 
 /**
- * How many times, and how far apart, the page looks again for a payment the worker has not heard of. Past a
- * minute in all: that is when the worker, with no notice of the payment, asks the provider itself
- * (`workers/economy/src/billing.ts`, `RECOVER_MS`).
+ * How many times, and how far apart, the page looks again for a payment the worker has not heard of. A minute and
+ * two looks more in all: at a minute the worker, with no notice of the payment, asks the provider itself
+ * (`workers/economy/src/billing.ts`, `RECOVER_MS`), and it asks after it answered, so what the provider says is in
+ * the look after that one.
  */
 const LOOKS = 14;
 const LOOK_MS = 5000;
+/** How many times the page reads again after the worker said it was asking the provider (`refreshing`). */
+const REFRESH_LOOKS = 2;
 
 type Busy = "start" | "cancel" | "check";
 
@@ -188,6 +191,8 @@ export function MySubscription({ locale, person, onOtherPerson }: { locale: Loca
   /** The person paid, by the provider's word or the worker's, and the worker has no subscription yet. */
   const [confirming, setConfirming] = useState(false);
   const [looks, setLooks] = useState(0);
+  /** Reads the page still owes because the worker was asking the provider when it answered. */
+  const [owed, setOwed] = useState(0);
   const root = useRef<HTMLDivElement>(null);
 
   const changedPerson = useRef(onOtherPerson);
@@ -206,6 +211,7 @@ export function MySubscription({ locale, person, onOtherPerson }: { locale: Loca
     if (!answer.ok) return failed(answer.failure);
     setView(answer.data);
     setFailure(null);
+    if (answer.data.refreshing) setOwed(REFRESH_LOOKS);
   }, [person, failed]);
 
   useEffect(() => {
@@ -236,6 +242,18 @@ export function MySubscription({ locale, person, onOtherPerson }: { locale: Loca
     }, LOOK_MS);
     return () => window.clearTimeout(timer);
   }, [looking, looks, refresh]);
+
+  // The worker answered with what it had and went on to ask the provider: what the provider said is in a later
+  // answer. Without this a renewal whose notice was lost would show as unpaid until the person loaded the page again.
+  useEffect(() => {
+    // While a payment is being confirmed the page is reading already: these wait until that is over.
+    if (owed === 0 || looking) return;
+    const timer = window.setTimeout(() => {
+      setOwed((left) => Math.max(0, left - 1));
+      void refresh();
+    }, LOOK_MS);
+    return () => window.clearTimeout(timer);
+  }, [looking, owed, refresh]);
 
   // The chat's link comes here before this block is drawn, so the browser found nothing to go to.
   const drawn = stage !== "none";

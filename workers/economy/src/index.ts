@@ -5,9 +5,10 @@ export { EconomyGuide } from "./agent.js";
 export { DecideBudget } from "./budget-object.js";
 
 export default {
-  async fetch(request: Request, env: EconomyEnv): Promise<Response> {
+  async fetch(request: Request, env: EconomyEnv, ctx: ExecutionContext): Promise<Response> {
     const store = await storeFor(env);
-    return createEconomyApp(store, env).fetch(request);
+    // `ctx` is what lets a route go on after its answer went out (billing.ts asks the payment provider that way).
+    return createEconomyApp(store, env).fetch(request, env, ctx);
   },
 
   async scheduled(_controller: ScheduledController, env: EconomyEnv): Promise<void> {

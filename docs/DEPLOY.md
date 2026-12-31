@@ -72,9 +72,20 @@ Confirm the deploy output still shows `ECONOMY_DECIDE_ENABLED="false"`, `ECONOMY
 
 `GET /api/economy/me/subscription` does read that table, with charging on or off, and the account page asks it on every visit. Without migration `0015` it answers 500: the page then draws no subscription block and the worker logs an error for each visit. So apply the D1 migrations before deploying the worker that has these routes, and deploy that worker before the page.
 
+That route never waits for Rebill. It answers with what the table says, and when Rebill has to be asked it asks after the answer went out (`ctx.waitUntil`), which the runtime stops 30 seconds after the response. The answer then carries `refreshing: true` and the page reads again by itself. A page deployed before the worker ignores a missing `refreshing`, so the order of those two deploys does not matter for it.
+
+Migration `0017` adds a unique index: one checkout that waits to be paid per person. The worker runs without it, but then two requests of one person that start a checkout at the same moment each make a payment link, and a person who pays both is charged twice. Apply it before `BILLING_MODE` is set.
+
 Charging is off in `wrangler.toml`, and a deploy must leave it off until the decision to charge is made: the deploy output must show no `BILLING_MODE`. Turning it on takes migration `0016`, `BILLING_MODE`, `REBILL_PLAN_ID`, and two secrets loaded with `wrangler secret put` by whoever holds them: `REBILL_API_KEY` and `REBILL_WEBHOOK_SECRET`. The webhook is created in Rebill's Developer Center for `https://ciutatis.com/api/economy/billing/rebill` with the events `payment.created`, `payment.updated`, `subscription.created` and `subscription.updated`; its signing secret is shown once. `BILLING_MODE = "test"` with the keys of Rebill's test organization makes a test card buy access on that worker, so it never goes to production.
 
-Two calls the worker makes were seen only in Rebill's test mode, and there they differ from Rebill's documentation: the search of subscriptions, and closing an unpaid checkout's link (`PATCH` with `archive`, after which the link is no longer found). Right after turning charging on, start one checkout and cancel it without paying: the cancel must answer 200 and the link's page must say it was not found. A 503 there means live mode does not behave as test mode did, and nobody can cancel an unpaid checkout until the worker is changed.
+Two calls the worker makes were seen only in Rebill's test mode, and there they differ from Rebill's documentation: the search of subscriptions, and closing an unpaid checkout's link (`PATCH` with `archive`, after which the link is no longer found). Right after turning charging on, start one checkout and cancel it without paying: the cancel must answer 200 and the link's page must say it was not found. A 503 there means live mode does not behave as test mode did, and nobody can cancel an unpaid checkout until the worker is changed. That one cancel makes both calls.
+
+Before `BILLING_MODE = "live"`, all of these must be true:
+
+- Migrations `0015`, `0016` and `0017` are applied to the production database.
+- Nothing deletes a row of `user` while that person has a subscription that charges. The rows of `account_subscriptions` are deleted with the person, and Rebill then keeps charging a subscription that nothing here can find. No code deletes an account today. Code that does, or a deletion by hand, must first cancel at Rebill: `POST /api/economy/me/subscription/cancel` does that for the person who is signed in.
+- The check of the two undocumented calls, above, was done in live mode and answered 200.
+- The model routes are turned on in the same change, by the owner's decision: with charging on and the models off, the account page sells something that does not work.
 
 ### `ciutatis-web`
 

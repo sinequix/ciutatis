@@ -14,6 +14,8 @@ export const SUBSCRIPTION_FAILURES = [
   "email-unverified",
   "already-subscribed",
   "payment-confirming",
+  /** Another request of the same person is opening a checkout in this moment. */
+  "checkout-starting",
   "rate-limit",
   "provider-unavailable",
   /** These routes are not on this site, or it does not charge: there is nothing to show and nothing to say. */
@@ -46,6 +48,11 @@ export interface SubscriptionView {
   pending: boolean;
   /** This site can start a checkout. */
   canStart: boolean;
+  /**
+   * The worker is asking the provider about this person right now, after it answered. What the provider says is
+   * in a later answer, so the page reads again.
+   */
+  refreshing: boolean;
 }
 
 export type SubscriptionAnswer<T> = { ok: true; data: T } | { ok: false; failure: SubscriptionFailure };
@@ -83,6 +90,7 @@ export function subscriptionViewFrom(body: unknown): SubscriptionView | null {
     access: view.access,
     pending: view.pending === true,
     canStart: view.available.includes("rebill"),
+    refreshing: view.refreshing === true,
   };
 }
 
