@@ -137,7 +137,7 @@ See [DEPLOY.md](DEPLOY.md) for the operator commands.
 `.github/workflows/pr.yml` runs on every pull request. Its `scope` job lists the changed paths and passes them to `.github/scripts/ciutatis-pr-scope.mjs`.
 
 - **A path outside the Ciutatis list changed.** The workflow runs the Paperclip suite (`paperclipai/paperclip/.github/workflows/pr-trusted.yml@master`), about 250 runner minutes for each push.
-- **Only Ciutatis paths changed.** The suite is skipped. The workflow reports `ci / policy`, `ci / verify`, and `ci / e2e` itself, because the `main` ruleset requires those three names. `ci / policy` runs the Node version policy. `ci / verify` and `ci / e2e` run nothing.
+- **Only Ciutatis paths changed.** The suite is skipped. `.github/workflows/pr-ciutatis.yml` reports `ci / policy`, `ci / verify`, and `ci / e2e` instead, because the `main` ruleset requires those three names. `ci / policy` runs the Node version policy. `ci / verify` and `ci / e2e` run nothing.
 
 The Paperclip suite does not run the Ciutatis tests, but its Build job (`pnpm -r build`) builds the Ciutatis packages. A pull request that skips the suite skips that build, so no job builds, typechecks, or tests the Ciutatis packages on it. Run the package checks locally.
 

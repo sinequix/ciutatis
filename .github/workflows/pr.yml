@@ -61,31 +61,12 @@ jobs:
 
   # Ciutatis: the main ruleset requires the checks `ci / policy`, `ci / verify`
   # and `ci / e2e`, which the Paperclip suite reports. When the suite is
-  # skipped, these jobs report the three names instead. The name falls back to
-  # another one whenever the suite runs, so a skipped copy of this job can
-  # never stand in for a real result.
+  # skipped, pr-ciutatis.yml reports the three names instead: a check is named
+  # after the calling job and the called job, and this job is named `ci` too.
+  # When this job is skipped, GitHub reports one skipped check named `ci` and
+  # none of the three, so it can never stand in for a result of the suite.
   ciutatis:
-    name: ${{ needs.scope.outputs.core == 'false' && format('ci / {0}', matrix.check) || 'ciutatis / not needed' }}
+    name: ci
     needs: [scope]
     if: needs.scope.outputs.core == 'false'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    strategy:
-      fail-fast: false
-      matrix:
-        check: [policy, verify, e2e]
-    steps:
-      # The one Paperclip policy that reads every package manifest, so a
-      # Ciutatis package can break it.
-      - name: Checkout repository
-        if: matrix.check == 'policy'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - name: Validate Node version policy
-        if: matrix.check == 'policy'
-        run: node scripts/check-node-version-policy.mjs
-      - name: Report that the Paperclip suite does not apply
-        env:
-          CHECK: ${{ matrix.check }}
-        run: echo "::notice title=PR scope::no Paperclip path changed, so the Paperclip $CHECK suite does not apply to this pull request"
+    uses: ./.github/workflows/pr-ciutatis.yml
