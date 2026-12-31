@@ -87,6 +87,10 @@ function fakeRebill() {
     closing: null as null | (() => void),
     /** Rebill says it archived a link and did not. */
     closeIgnored: false,
+    /** What happens in the moment a link is being made, before Rebill gives it. */
+    linking: null as null | (() => Promise<void> | void),
+    /** While this is pending Rebill answers nothing: every call to it waits. */
+    held: null as null | Promise<void>,
     /**
      * The search of subscriptions, as strict as Rebill's test mode was on 2026-12-30, which is not what its
      * documentation says: filters and paging each in an object of their own, any other name refused, a hundred to a
@@ -124,6 +128,7 @@ function fakeRebill() {
       const path = url.pathname.replace(/^\/v3/, "");
       const body: any = request.method === "GET" ? null : await request.json().catch(() => null);
       self.seen.push({ method: request.method, path, key: request.headers.get("x-api-key"), body });
+      if (self.held) await self.held;
       if (self.down) return Response.json({ message: "unavailable" }, { status: 503 });
       const [, kind, id] = path.split("/");
       if (request.method === "GET" && kind === "subscriptions" && self.later && (self.later.reads -= 1) < 0) {
@@ -131,6 +136,9 @@ function fakeRebill() {
         self.later = null;
       }
       if (request.method === "POST" && path === "/payment-links") {
+        const linking = self.linking;
+        self.linking = null;
+        await linking?.();
         self.count += 1;
         const link = { ...body, id: `${self.prefix}pl_${self.count}`, url: `https://pay.rebill.com/thc/${self.prefix}pl_${self.count}`, status: "active", type: "plan" };
         self.links.set(link.id, link);
@@ -175,6 +183,8 @@ interface Call {
   who?: string | null;
   body?: unknown;
   origin?: string | null;
+  /** The runtime gives the worker no way to go on after its answer. */
+  noAfter?: boolean;
 }
 
 async function worker(extra: Record<string, string | undefined> = {}) {
@@ -197,17 +207,30 @@ async function worker(extra: Record<string, string | undefined> = {}) {
   for (const [name, value] of Object.entries(extra)) if (value === undefined) delete (env as unknown as Record<string, unknown>)[name];
   const app = createEconomyApp(new MemoryStore(), env);
 
-  const call = async (method: string, path: string, { who = "ana", body, origin = SITE }: Call = {}) => {
+  /** What the worker left to go on after an answer, as the runtime takes it (`waitUntil`). */
+  const after: Promise<unknown>[] = [];
+  const runtime = { waitUntil: (work: Promise<unknown>) => void after.push(work), passThroughOnException: () => {}, props: {} };
+  /** All of it is done, as some moments after the answer went out. No call waits for this by itself. */
+  const settled = async () => {
+    while (after.length > 0) await Promise.all(after.splice(0));
+  };
+
+  const call = async (method: string, path: string, { who = "ana", body, origin = SITE, noAfter = false }: Call = {}) => {
     const write = method !== "GET";
-    const response = await app.request(`${SITE}${ME}${path}`, {
-      method,
-      headers: {
-        ...(write ? { "content-type": "application/json" } : {}),
-        ...(write && origin ? { origin } : {}),
-        ...(who ? { cookie: `session=${who}`, [PERSON_HEADER]: who } : {}),
+    const response = await app.request(
+      `${SITE}${ME}${path}`,
+      {
+        method,
+        headers: {
+          ...(write ? { "content-type": "application/json" } : {}),
+          ...(write && origin ? { origin } : {}),
+          ...(who ? { cookie: `session=${who}`, [PERSON_HEADER]: who } : {}),
+        },
+        ...(write ? { body: JSON.stringify(body ?? {}) } : {}),
       },
-      ...(write ? { body: JSON.stringify(body ?? {}) } : {}),
-    });
+      env,
+      noAfter ? undefined : (runtime as unknown as ExecutionContext),
+    );
     return { status: response.status, headers: response.headers, json: (await response.json()) as any };
   };
 
@@ -250,7 +273,7 @@ async function worker(extra: Record<string, string | undefined> = {}) {
   /** Some minutes go by since anything was written about a person's rows. */
   const minutesLater = (who = "ana") => db.prepare(`UPDATE account_subscriptions SET updated_at = ?1 WHERE user_id = ?2`).bind(fromNow(-0.003), who).run();
 
-  return { rebill, db, env, app, call, notify, rows, events, subscribed, lost, minutesLater };
+  return { rebill, db, env, app, call, settled, notify, rows, events, subscribed, lost, minutesLater };
 }
 
 describe("subscribing with Rebill", () => {
@@ -277,7 +300,7 @@ describe("subscribing with Rebill", () => {
       assert.equal((await notify("payment.created", {})).status, 404, JSON.stringify(off));
       const seen = await call("GET", "");
       assert.equal(seen.status, 200);
-      assert.deepEqual(seen.json, { subscription: null, access: false, pending: false, available: [] });
+      assert.deepEqual(seen.json, { subscription: null, access: false, pending: false, available: [], refreshing: false });
       assert.equal(rebill.seen.length, 0);
     }
     // Without the secret of the notices there is nobody to say that somebody paid, so nobody is sent to pay.
@@ -322,7 +345,7 @@ describe("subscribing with Rebill", () => {
     assert.ok(Date.parse(created!.body.expirationDate) > Date.now());
 
     const seen = await call("GET", "");
-    assert.deepEqual(seen.json, { subscription: null, access: false, pending: true, available: ["rebill"] });
+    assert.deepEqual(seen.json, { subscription: null, access: false, pending: true, available: ["rebill"], refreshing: false });
   });
 
   it("goes back to the Spanish account page unless the page says English", async () => {
@@ -430,6 +453,77 @@ describe("subscribing with Rebill", () => {
     assert.equal((await call("POST", "", { who: "beto" })).status, 201);
   });
 
+  it("makes one link for a person who asks twice in the same moment", async () => {
+    const { call, rebill, rows } = await worker();
+    // The second request comes while Rebill is making the link of the first.
+    let second: Awaited<ReturnType<typeof call>> | undefined;
+    rebill.linking = async () => void (second = await call("POST", ""));
+    const first = await call("POST", "");
+    assert.equal(first.status, 201);
+    assert.equal(second!.status, 409);
+    assert.equal(second!.json.reason, "checkout-starting");
+    assert.equal(second!.json.checkoutUrl, undefined);
+    assert.equal(rebill.calls("POST", "/payment-links").length, 1);
+    assert.deepEqual((await rows()).map((row) => [row.checkout_ref, row.status]), [["test_pl_1", "pending"]]);
+    // Asked again a moment later, the person gets the link there is.
+    const third = await call("POST", "");
+    assert.deepEqual([third.status, third.json], [200, first.json]);
+  });
+
+  it("lets the table refuse the second checkout of two requests that both found none", async () => {
+    const { call, rebill, db, rows } = await worker();
+    const open = (id: string, test: number, at = new Date().toISOString()) =>
+      db.prepare(`INSERT INTO account_subscriptions (id, user_id, provider, status, test, created_at, updated_at) VALUES (?1, 'ana', 'rebill', 'pending', ?2, ?3, ?3)`).bind(id, test, at).run();
+    // Another request of the same person writes its row after this one looked and before it wrote its own.
+    const batch = db.batch.bind(db);
+    mock.method(
+      db,
+      "batch",
+      async (statements: D1PreparedStatement[]) => {
+        await open("other", 1);
+        return batch(statements);
+      },
+      { times: 1 },
+    );
+    const answer = await call("POST", "");
+    assert.equal(answer.status, 409);
+    assert.equal(answer.json.reason, "checkout-starting");
+    assert.equal(rebill.calls("POST", "/payment-links").length, 0);
+    assert.deepEqual((await rows()).map((row) => row.id), ["other"]);
+
+    // One checkout that waits to be paid per person, whatever writes the row. The ones of a test mode are counted
+    // apart, and a row that has its subscription, or that was given up, is not one that waits.
+    await assert.rejects(open("third", 1), /UNIQUE/);
+    await open("real", 0);
+    await db.prepare(`UPDATE account_subscriptions SET status = 'cancelled' WHERE id = 'other'`).run();
+    await open("fourth", 1);
+    await db.prepare(`UPDATE account_subscriptions SET provider_subscription_id = 'test_sub_77' WHERE id = 'fourth'`).run();
+    await open("fifth", 1);
+    assert.deepEqual((await rows()).map((row) => row.id).sort(), ["fifth", "fourth", "other", "real"]);
+  });
+
+  it("takes away a checkout that never got its link, a minute after it was started, and makes another", async () => {
+    const { call, db, rows } = await worker();
+    // The request that made it ended before Rebill gave a link: nobody has an address to pay.
+    await db
+      .prepare(`INSERT INTO account_subscriptions (id, user_id, provider, status, test, created_at, updated_at) VALUES ('stuck', 'ana', 'rebill', 'pending', 1, ?1, ?1)`)
+      .bind(new Date(Date.now() - 2 * 60_000).toISOString())
+      .run();
+    const started = await call("POST", "");
+    assert.equal(started.status, 201, JSON.stringify(started.json));
+    assert.deepEqual((await rows()).map((row) => [row.id === "stuck", row.checkout_ref, row.status]), [[false, "test_pl_1", "pending"]]);
+  });
+
+  it("sends nobody to pay a link whose row is gone", async () => {
+    const { call, rebill, db, rows } = await worker();
+    rebill.linking = async () => void (await db.prepare(`DELETE FROM account_subscriptions`).run());
+    const answer = await call("POST", "");
+    assert.equal(answer.status, 409);
+    assert.equal(answer.json.reason, "checkout-starting");
+    assert.equal(answer.json.checkoutUrl, undefined);
+    assert.deepEqual(await rows(), []);
+  });
+
   it("gives access when Rebill says, signed, that the link was paid, and Rebill itself confirms it", async () => {
     const { call, rebill, rows, events, subscribed } = await worker();
     const next = "2027-01-30T12:00:00Z";
@@ -451,6 +545,7 @@ describe("subscribing with Rebill", () => {
       access: true,
       pending: false,
       available: ["rebill"],
+      refreshing: false,
     });
     const again = await call("POST", "");
     assert.equal(again.status, 409);
@@ -747,7 +842,7 @@ describe("subscribing with Rebill", () => {
       .bind(fromNow(10))
       .run();
     // A worker that charges for real does not see it, and it gives nothing there.
-    assert.deepEqual((await call("GET", "")).json, { subscription: null, access: false, pending: false, available: ["rebill"] });
+    assert.deepEqual((await call("GET", "")).json, { subscription: null, access: false, pending: false, available: ["rebill"], refreshing: false });
     assert.equal((await call("POST", "")).status, 201);
     const paid = rebill.pay((await rows()).at(-1)!.checkout_ref, { plan: "pln_real" });
     assert.equal((await notify("payment.created", paid.data)).json.outcome, "granted");
@@ -779,6 +874,26 @@ describe("subscribing with Rebill", () => {
     assert.equal(answer.status, 503);
     assert.equal(answer.json.reason, "provider-unavailable");
     assert.equal((await rows())[0].status, "active");
+  });
+
+  it("lets a person ask to cancel a few times in ten minutes and no more", async () => {
+    const { call, rebill, rows, subscribed } = await worker();
+    await subscribed();
+    rebill.down = true;
+    const statuses: number[] = [];
+    for (let attempt = 0; attempt < 10; attempt += 1) statuses.push((await call("POST", "/cancel")).status);
+    assert.deepEqual(statuses, Array(10).fill(503));
+    // From here on Rebill is not asked.
+    const asked = rebill.seen.length;
+    const refused = await call("POST", "/cancel");
+    assert.equal(refused.status, 429);
+    assert.equal(refused.json.reason, "rate-limit");
+    assert.ok(Number(refused.headers.get("retry-after")) > 0);
+    assert.equal(rebill.seen.length, asked);
+    assert.equal((await rows())[0].status, "active");
+    // Each person has a count of their own, and starting a checkout has another.
+    assert.equal((await call("POST", "/cancel", { who: "beto" })).status, 404);
+    assert.equal((await call("POST", "")).json.reason, "already-subscribed");
   });
 
   it("closes at Rebill a link that was never paid when the person cancels, so that nobody pays it afterwards", async () => {
@@ -848,47 +963,97 @@ describe("subscribing with Rebill", () => {
 
   it("looks for the payment of a link Rebill no longer has, as for one that ended", async () => {
     const next = fromNow(30);
-    const { call, rebill, rows, lost, minutesLater } = await worker();
+    const { call, settled, rebill, rows, lost, minutesLater } = await worker();
     const paid = await lost("ana", next);
     rebill.links.get(paid.linkId).archived = true;
     await minutesLater();
+    assert.equal((await call("GET", "")).json.access, false);
+    await settled();
     assert.equal((await call("GET", "")).json.access, true);
     assert.deepEqual((await rows()).map((row) => [row.provider_subscription_id, row.status, row.paid_until]), [[paid.subscriptionId, "active", next]]);
   });
 
+  it("answers with what the table says without waiting for Rebill, and says that Rebill is being asked", async () => {
+    const next = fromNow(30);
+    const { call, settled, rebill, rows, lost, minutesLater } = await worker();
+    const paid = await lost("ana", next);
+    await minutesLater();
+    // Rebill takes its time.
+    let answer = () => {};
+    rebill.held = new Promise<void>((resolve) => (answer = resolve));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const seen = await Promise.race([call("GET", ""), new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), 500)))]);
+    clearTimeout(timer);
+    assert.ok(seen, "the answer waited for Rebill");
+    assert.equal(seen.status, 200);
+    assert.deepEqual(seen.json, { subscription: null, access: false, pending: true, available: ["rebill"], refreshing: true });
+    assert.equal(rebill.calls("GET", "/payment-links").length, 1);
+    assert.deepEqual((await rows()).map((row) => [row.provider_subscription_id, row.status]), [[null, "pending"]]);
+
+    // Rebill answers after the person was answered, and the next look shows what it said.
+    rebill.held = null;
+    answer();
+    await settled();
+    const then = await call("GET", "");
+    assert.deepEqual([then.json.access, then.json.pending, then.json.refreshing, then.json.subscription.paidUntil], [true, false, false, next]);
+    assert.deepEqual((await rows()).map((row) => [row.provider_subscription_id, row.status]), [[paid.subscriptionId, "active"]]);
+  });
+
+  it("asks Rebill before it answers where nothing can go on after the answer", async () => {
+    const next = fromNow(30);
+    const { call, lost, minutesLater } = await worker();
+    await lost("ana", next);
+    await minutesLater();
+    const seen = await call("GET", "", { noAfter: true });
+    assert.deepEqual([seen.json.access, seen.json.pending, seen.json.refreshing, seen.json.subscription.paidUntil], [true, false, false, next]);
+  });
+
   it("asks Rebill itself, now and then, about a subscription whose paid date passed without a notice", async () => {
-    const { call, rebill, db, rows, subscribed } = await worker();
+    const { call, settled, rebill, db, rows, subscribed } = await worker();
     const paid = await subscribed();
     const renewed = fromNow(29);
     rebill.subscriptions.get(paid.subscriptionId).nextChargeDate = renewed;
-    // The renewal was charged and its notice never came.
-    await db.prepare(`UPDATE account_subscriptions SET paid_until = ?1, updated_at = ?2`).bind(fromNow(-1), fromNow(-1)).run();
+    // The renewal was charged and its notice never came. Two days ago: the day after the paid date is the
+    // renewal's, and the person still has access in it.
+    const lapsed = fromNow(-2);
+    await db.prepare(`UPDATE account_subscriptions SET paid_until = ?1, updated_at = ?1`).bind(lapsed).run();
     const before = rebill.seen.length;
+    // This look says what the table has, and that Rebill is being asked. The next one says what Rebill said.
+    const stale = await call("GET", "");
+    assert.deepEqual([stale.json.access, stale.json.subscription.paidUntil, stale.json.refreshing], [false, lapsed, true]);
+    await settled();
     const seen = await call("GET", "");
-    assert.equal(seen.json.access, true);
-    assert.equal(seen.json.subscription.paidUntil, renewed);
+    assert.deepEqual([seen.json.access, seen.json.subscription.paidUntil, seen.json.refreshing], [true, renewed, false]);
     assert.equal(rebill.seen.length, before + 1);
 
     // Not on every look: a subscription Rebill has not renewed is asked about once in a while.
-    // Two days: the day after the paid date is the renewal's, and the person still has access in it.
-    await db.prepare(`UPDATE account_subscriptions SET paid_until = ?1`).bind(fromNow(-2)).run();
-    rebill.subscriptions.get(paid.subscriptionId).nextChargeDate = fromNow(-2);
-    for (let look = 0; look < 3; look += 1) assert.equal((await call("GET", "")).json.access, false);
+    await db.prepare(`UPDATE account_subscriptions SET paid_until = ?1`).bind(lapsed).run();
+    rebill.subscriptions.get(paid.subscriptionId).nextChargeDate = lapsed;
+    for (let look = 0; look < 3; look += 1) {
+      const again = await call("GET", "");
+      assert.deepEqual([again.json.access, again.json.refreshing], [false, false]);
+      await settled();
+    }
     assert.equal(rebill.seen.length, before + 1);
     assert.equal((await rows())[0].status, "active");
   });
 
   it("finds at Rebill a payment that no notice ever told of, as its owner looks at their account", async () => {
     const next = fromNow(30);
-    const { call, notify, rebill, rows, events, lost, minutesLater } = await worker();
+    const { call, settled, notify, rebill, rows, events, lost, minutesLater } = await worker();
     const paid = await lost("ana", next);
     const before = rebill.seen.length;
 
     // Not in the first minute: the notice is on its way, and it is what says so nearly always.
-    assert.deepEqual([(await call("GET", "")).json.access, (await call("GET", "")).json.pending], [false, true]);
+    const early = await call("GET", "");
+    assert.deepEqual([early.json.access, early.json.pending, early.json.refreshing], [false, true, false]);
+    await settled();
     assert.equal(rebill.seen.length, before);
 
     await minutesLater();
+    const stale = await call("GET", "");
+    assert.deepEqual([stale.json.access, stale.json.pending, stale.json.refreshing], [false, true, true]);
+    await settled();
     const seen = await call("GET", "");
     assert.equal(seen.json.access, true);
     assert.equal(seen.json.pending, false);
@@ -920,53 +1085,69 @@ describe("subscribing with Rebill", () => {
   });
 
   it("asks only whether the link is still to be paid, and once a minute at most, while nobody paid it", async () => {
-    const { call, rebill, rows, minutesLater } = await worker();
+    const { call, settled, rebill, rows, minutesLater } = await worker();
     await call("POST", "");
     // A card that was refused leaves the link as it was.
     rebill.pay("test_pl_1", { status: "rejected", subscription: null });
     await minutesLater();
     const before = rebill.seen.length;
-    for (let look = 0; look < 3; look += 1) assert.equal((await call("GET", "")).json.pending, true);
+    const asked: boolean[] = [];
+    for (let look = 0; look < 3; look += 1) {
+      const seen = await call("GET", "");
+      assert.equal(seen.json.pending, true);
+      asked.push(seen.json.refreshing);
+      await settled();
+    }
+    assert.deepEqual(asked, [true, false, false]);
     assert.deepEqual(rebill.seen.slice(before).map((item) => [item.method, item.path]), [["GET", "/payment-links/test_pl_1"]]);
     assert.deepEqual((await rows()).map((row) => [row.provider_subscription_id, row.status]), [[null, "pending"]]);
   });
 
   it("stops asking about a link a week after it was started", async () => {
-    const { rebill, call, db, lost, minutesLater } = await worker();
+    const { rebill, call, settled, db, lost, minutesLater } = await worker();
     await lost();
     await db.prepare(`UPDATE account_subscriptions SET created_at = ?1`).bind(fromNow(-7.1)).run();
     await minutesLater();
     const before = rebill.seen.length;
-    assert.equal((await call("GET", "")).json.access, false);
+    const seen = await call("GET", "");
+    assert.deepEqual([seen.json.access, seen.json.refreshing], [false, false]);
+    await settled();
     assert.equal(rebill.seen.length, before);
   });
 
   it("gives each of two people who paid in the same minute the subscription of their own link", async () => {
-    const { call, rows, lost, minutesLater } = await worker();
+    const { call, settled, rows, lost, minutesLater } = await worker();
     const ana = await lost("ana", fromNow(30));
     const betoPaidUntil = fromNow(31);
     const beto = await lost("beto", betoPaidUntil);
     await minutesLater("ana");
+    await call("GET", "", { who: "ana" });
+    await settled();
     assert.equal((await call("GET", "", { who: "ana" })).json.access, true);
     assert.deepEqual((await rows("ana")).map((row) => row.provider_subscription_id), [ana.subscriptionId]);
     // Beto has not looked: his row waits.
     assert.deepEqual((await rows("beto")).map((row) => [row.provider_subscription_id, row.status]), [[null, "pending"]]);
     await minutesLater("beto");
+    await call("GET", "", { who: "beto" });
+    await settled();
     assert.equal((await call("GET", "", { who: "beto" })).json.subscription.paidUntil, betoPaidUntil);
     assert.deepEqual((await rows("beto")).map((row) => row.provider_subscription_id), [beto.subscriptionId]);
   });
 
   it("takes no subscription that does not carry the reference of the row", async () => {
-    const { call, rebill, rows, lost, minutesLater } = await worker();
+    const { call, settled, rebill, rows, lost, minutesLater } = await worker();
     const paid = await lost();
     rebill.subscriptions.get(paid.subscriptionId).metadata.reference = "somebody-else";
     await minutesLater();
+    await call("GET", "");
+    await settled();
+    assert.equal(rebill.calls("POST", "/subscriptions/search").length, 1);
     assert.equal((await call("GET", "")).json.access, false);
     assert.deepEqual((await rows()).map((row) => [row.provider_subscription_id, row.status]), [[null, "pending"]]);
   });
 
   it("reads on past the first hundred subscriptions of those days, and gives up after a thousand", async () => {
-    const { call, rebill, rows, lost, minutesLater } = await worker();
+    const { call, settled, rebill, rows, lost, minutesLater } = await worker();
     // Others subscribed first, in the same days.
     const others = (count: number) => {
       for (let at = 0; at < count; at += 1) {
@@ -977,6 +1158,8 @@ describe("subscribing with Rebill", () => {
     others(150);
     const paid = await lost();
     await minutesLater();
+    await call("GET", "");
+    await settled();
     assert.equal((await call("GET", "")).json.access, true);
     assert.deepEqual(rebill.calls("POST", "/subscriptions/search").map((item) => item.body.pagination.offset), [0, 100]);
     assert.deepEqual((await rows()).map((row) => row.provider_subscription_id), [paid.subscriptionId]);
@@ -988,6 +1171,8 @@ describe("subscribing with Rebill", () => {
     }
     await crowded.lost();
     await crowded.minutesLater();
+    await crowded.call("GET", "");
+    await crowded.settled();
     assert.equal((await crowded.call("GET", "")).json.access, false);
     assert.equal(crowded.rebill.calls("POST", "/subscriptions/search").length, 10);
     assert.deepEqual((await crowded.rows()).map((row) => [row.provider_subscription_id, row.status]), [[null, "pending"]]);
@@ -995,13 +1180,21 @@ describe("subscribing with Rebill", () => {
 
   it("still says what a person has when Rebill does not answer, or refuses the search, and links nothing", async () => {
     for (const broken of ["down", "searchRefused"] as const) {
-      const { call, rebill, rows, lost, minutesLater } = await worker();
+      const { call, settled, rebill, rows, lost, minutesLater } = await worker();
       await lost();
       await minutesLater();
       rebill[broken] = true;
+      const before = rebill.seen.length;
+      const first = await call("GET", "");
+      assert.deepEqual([first.status, first.json.access, first.json.pending, first.json.refreshing], [200, false, true, true], broken);
+      // What went on after the answer failed, and nobody is told: the next look says what the table has.
+      await settled();
+      const asked = rebill.seen.length;
+      assert.ok(asked > before, broken);
       const seen = await call("GET", "");
       assert.equal(seen.status, 200);
-      assert.deepEqual([seen.json.access, seen.json.pending], [false, true]);
+      assert.deepEqual([seen.json.access, seen.json.pending, seen.json.refreshing], [false, true, false]);
+      assert.equal(rebill.seen.length, asked);
       assert.deepEqual((await rows()).map((row) => [row.provider_subscription_id, row.status]), [[null, "pending"]]);
     }
   });
@@ -1044,7 +1237,7 @@ describe("subscribing with Rebill", () => {
   it("shows a person only what is theirs", async () => {
     const { call, subscribed } = await worker();
     await subscribed("ana");
-    assert.deepEqual((await call("GET", "", { who: "beto" })).json, { subscription: null, access: false, pending: false, available: ["rebill"] });
+    assert.deepEqual((await call("GET", "", { who: "beto" })).json, { subscription: null, access: false, pending: false, available: ["rebill"], refreshing: false });
     assert.equal((await call("GET", "", { who: null })).status, 401);
   });
 });
