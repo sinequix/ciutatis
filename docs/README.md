@@ -12,3 +12,6 @@ This folder holds the current Ciutatis operator docs.
 The repository [README](../README.md) is the public product overview.
 
 `doc/` still holds inherited control-plane notes for `server/` and `ui/`. Those files describe the Paperclip fork that Ciutatis still uses for the internal operations panel. They are not the public-site architecture.
+
+<!-- Throwaway line to exercise pr.yml on a docs-only pull request. Do not merge. -->
+
