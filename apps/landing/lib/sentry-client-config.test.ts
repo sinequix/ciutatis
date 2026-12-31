@@ -68,17 +68,25 @@ test("instrumentation-client does not load replayIntegration", async () => {
   assert.match(source, /feedbackIntegration/);
 });
 
-test("admin and ui browser Sentry configs keep replay sample rates at 0", async () => {
-  const files = [
-    join(landingRoot, "src/admin/lib/sentry.ts"),
-    join(landingRoot, "../../ui/src/lib/sentry.ts"),
-  ];
+test("the admin browser Sentry config keeps replay sample rates at 0", async () => {
+  const file = join(landingRoot, "src/admin/lib/sentry.ts");
+  const source = await readFile(file, "utf8");
+  assert.doesNotMatch(source, /replayIntegration/, file);
+  assert.doesNotMatch(source, /Sentry\.Replay/, file);
+  assert.match(source, /replaysSessionSampleRate:\s*0/, file);
+  assert.match(source, /replaysOnErrorSampleRate:\s*0/, file);
+});
 
-  for (const file of files) {
-    const source = await readFile(file, "utf8");
-    assert.doesNotMatch(source, /replayIntegration/, file);
-    assert.doesNotMatch(source, /Sentry\.Replay/, file);
-    assert.match(source, /replaysSessionSampleRate:\s*0/, file);
-    assert.match(source, /replaysOnErrorSampleRate:\s*0/, file);
-  }
+test("the inherited ui ships no Sentry browser SDK", async () => {
+  // Paperclip removed its own Sentry setup (ui/src/lib/sentry.ts), so ui/ has no
+  // replay setting left to check. If a Sentry package comes back to ui/, its
+  // config needs the same replay check as the admin one above.
+  const manifest = JSON.parse(
+    await readFile(join(landingRoot, "../../ui/package.json"), "utf8"),
+  ) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
+  const names = Object.keys({ ...manifest.dependencies, ...manifest.devDependencies });
+  assert.deepEqual(
+    names.filter((name) => name.startsWith("@sentry/")),
+    [],
+  );
 });

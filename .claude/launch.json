@@ -25,15 +25,6 @@
       "port": 4173
     },
     {
-      "name": "artifact-directions-dev",
-      "runtimeExecutable": "/bin/sh",
-      "runtimeArgs": [
-        "-c",
-        "cd ui && npx vite --config vite.artifact-directions.config.mjs --port 5180 --strictPort"
-      ],
-      "port": 5180
-    },
-    {
       "name": "landing",
       "runtimeExecutable": "/bin/sh",
       "runtimeArgs": [
@@ -86,15 +77,6 @@
         "cd workers/economy && pnpm exec wrangler dev --port 8791 --var ECONOMY_DECIDE_LIMIT:100000 --var ECONOMY_PRIVATE_SERIES:true --var ECONOMY_PANEL_ORIGINS:http://localhost:3210,http://127.0.0.1:3210"
       ],
       "port": 8791
-    },
-    {
-      "name": "artifact-directions",
-      "runtimeExecutable": "/bin/sh",
-      "runtimeArgs": [
-        "-c",
-        "cd ui && export ARTIFACT_DIRECTIONS_OUT_DIR=node_modules/.artifact-directions-dist && npx vite build --config vite.artifact-directions.config.mjs && npx vite preview --config vite.artifact-directions.config.mjs --port 5190 --strictPort"
-      ],
-      "port": 5190
     }
   ]
 }
