@@ -132,6 +132,21 @@ Two GitHub Actions rebuild published data and open a pull request. Neither workf
 
 See [DEPLOY.md](DEPLOY.md) for the operator commands.
 
+## Pull request checks
+
+`.github/workflows/pr.yml` runs on every pull request. Its `scope` job lists the changed paths and passes them to `.github/scripts/ciutatis-pr-scope.mjs`.
+
+- **A path outside the Ciutatis list changed.** The workflow runs the Paperclip suite (`paperclipai/paperclip/.github/workflows/pr-trusted.yml@master`), about 250 runner minutes for each push.
+- **Only Ciutatis paths changed.** The suite is skipped. The workflow reports `ci / policy`, `ci / verify`, and `ci / e2e` itself, because the `main` ruleset requires those three names. `ci / policy` runs the Node version policy. `ci / verify` and `ci / e2e` run nothing.
+
+The Paperclip suite does not run the Ciutatis tests, but its Build job (`pnpm -r build`) builds the Ciutatis packages. A pull request that skips the suite skips that build, so no job builds, typechecks, or tests the Ciutatis packages on it. Run the package checks locally.
+
+The Ciutatis list is `CIUTATIS_DIRECTORIES` and `CIUTATIS_FILES` in the script: `apps/`, `workers/`, `packages/economy/`, `packages/civic-shared/`, `packages/db-cloudflare/`, `docs/`, `.cursor/`, `workfiles/`, and `CLOUDFLARE-MIGRATION.md`. Every other path counts as Paperclip, and so does a diff the job cannot read. Add a directory to the list only if no Paperclip package depends on it.
+
+A `package.json` under a Ciutatis directory counts as Paperclip when the pull request adds it, removes it, or changes anything the shared workspace install reads: dependencies, `engines`, `name`, `pnpm` settings, or an install script (`preinstall`, `install`, `postinstall`, `prepare`). A change to its other scripts, `exports`, `files`, or `description` does not.
+
+To run the Paperclip suite on a pull request that changes only Ciutatis paths, add the `full-ci` label.
+
 ## What this document does not replace
 
 - [DEPLOY.md](DEPLOY.md) is the deploy and smoke runbook.
