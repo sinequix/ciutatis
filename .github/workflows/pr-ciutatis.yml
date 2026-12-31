@@ -1,0 +1,45 @@
+name: Ciutatis PR checks
+
+# pr.yml calls this workflow when a pull request changes only Ciutatis paths
+# and the Paperclip suite is skipped. The calling job is named `ci`, so these
+# jobs report as `ci / policy`, `ci / verify` and `ci / e2e`: the three checks
+# that the main ruleset requires and that the Paperclip suite reports
+# otherwise. Keep the three job names.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  policy:
+    name: policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # The one Paperclip policy that reads files under the Ciutatis
+      # directories: every package manifest and every Dockerfile.
+      - name: Validate Node version policy
+        run: node scripts/check-node-version-policy.mjs
+
+  # No job builds, typechecks or tests the Ciutatis packages yet. These two
+  # jobs only report that the Paperclip suites do not apply.
+  verify:
+    name: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Report that the Paperclip suite does not apply
+        run: echo '::notice title=PR scope::no Paperclip path changed, so the Paperclip build and test suites do not apply to this pull request'
+
+  e2e:
+    name: e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Report that the Paperclip suite does not apply
+        run: echo '::notice title=PR scope::no Paperclip path changed, so the Paperclip e2e suite does not apply to this pull request'

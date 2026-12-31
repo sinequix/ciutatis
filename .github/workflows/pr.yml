@@ -12,8 +12,61 @@ permissions:
   pull-requests: read
 
 jobs:
-  ci:
+  # Ciutatis: the Paperclip suite below costs about 250 runner minutes for
+  # each push. Its tests cover Paperclip's own packages; of the Ciutatis
+  # packages it only builds them (`pnpm -r build`). This job reads the changed
+  # paths and reports whether any of them reaches Paperclip. Only an explicit
+  # core=false skips the suite; a failure here still runs it.
+  scope:
+    name: scope
     if: github.event.action != 'labeled' || github.event.label.name == 'profile-ci' || github.event.label.name == 'full-ci'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      core: ${{ steps.classify.outputs.core }}
+    steps:
+      # The merge commit and its two parent trees are the complete diff. The
+      # sparse checkout fetches the script; the script then fetches both
+      # versions of each changed Ciutatis package.json and no other file.
+      - name: Checkout the scope script and the diff
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          sparse-checkout: .github/scripts
+      - name: Classify the changed paths
+        id: classify
+        env:
+          FORCE_SUITE: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') || contains(github.event.pull_request.labels.*.name, 'profile-ci') }}
+        run: |
+          set -uo pipefail
+          if [[ "$FORCE_SUITE" == 'true' ]]; then
+            echo 'core=true' >> "$GITHUB_OUTPUT"
+            echo '::notice title=PR scope::the full-ci or profile-ci label requests the Paperclip suite'
+            exit 0
+          fi
+          # --no-renames lists both the old and the new path of a moved file.
+          if ! git diff --name-only -z --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed-paths" ||
+             ! node .github/scripts/ciutatis-pr-scope.mjs < "$RUNNER_TEMP/changed-paths"; then
+            echo 'core=true' >> "$GITHUB_OUTPUT"
+            echo '::notice title=PR scope::the changed paths could not be classified; running the Paperclip suite'
+          fi
+
+  ci:
+    needs: [scope]
+    if: ${{ !cancelled() && needs.scope.result != 'skipped' && needs.scope.outputs.core != 'false' }}
     # Master requires CODEOWNERS review for .github/**, including this workflow.
     # The AWS runner group permits pr-trusted.yml@refs/heads/master.
     uses: paperclipai/paperclip/.github/workflows/pr-trusted.yml@master
+
+  # Ciutatis: the main ruleset requires the checks `ci / policy`, `ci / verify`
+  # and `ci / e2e`, which the Paperclip suite reports. When the suite is
+  # skipped, pr-ciutatis.yml reports the three names instead: a check is named
+  # after the calling job and the called job, and this job is named `ci` too.
+  # When this job is skipped, GitHub reports one skipped check named `ci` and
+  # none of the three, so it can never stand in for a result of the suite.
+  ciutatis:
+    name: ci
+    needs: [scope]
+    if: needs.scope.outputs.core == 'false'
+    uses: ./.github/workflows/pr-ciutatis.yml
