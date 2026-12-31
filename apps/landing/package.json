@@ -10,6 +10,7 @@
     "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
     "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts",
     "typecheck": "tsc --noEmit",
+    "scope-test": "echo throwaway script to exercise the PR scope job",
     "data:pba": "node scripts/civic-data/pba-municipios.mjs",
     "data:subnational": "node scripts/civic-data/registry.mjs",
     "test": "node --experimental-strip-types --test lib/security-headers.test.ts && pnpm run test:tsx -- lib/og-image.test.ts lib/site-meta.test.ts lib/json-ld.test.ts lib/geo-canonical.test.ts lib/command-palette.test.ts lib/municipal-fiscal-export.test.ts lib/a11y.test.ts lib/public-search.test.ts lib/countries.test.ts lib/assets-cwv.test.ts lib/sentry-client-config.test.ts && pnpm run test:civic-data && pnpm run test:admin && pnpm run test:portal && pnpm run test:economy",
