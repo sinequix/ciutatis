@@ -52,8 +52,9 @@ const START_LIMIT = 5;
 const START_WINDOW_MS = 10 * 60 * 1000;
 /**
  * Times a person may ask to cancel in ten minutes: each one is several calls to Rebill. More than somebody presses
- * who is told that Rebill did not answer, and one that goes through ends the need for another. As every count here,
- * it refuses when the counter cannot be reached (rate-limit.ts).
+ * who is told that Rebill did not answer, and one that goes through ends the need for another. Unlike every other
+ * count here, it does not refuse when the counter cannot be reached (rate-limit.ts): a person who cannot stop a
+ * charge keeps being charged. The count is then the one this worker keeps in its own memory.
  */
 const CANCEL_LIMIT = 10;
 const CANCEL_WINDOW_MS = 10 * 60 * 1000;
@@ -488,7 +489,9 @@ export function subscriptionRoutes(env: SubscriptionEnv): Hono<PersonVars> {
   app.post("/cancel", async (c) => {
     const { billing, api, test } = charging();
     const userId = c.get("userId");
-    const decision = await admitRateLimit(env.ECONOMY_DECIDE_BUDGET, "unsubscribe", userId, CANCEL_LIMIT, CANCEL_WINDOW_MS);
+    let decision = await admitRateLimit(env.ECONOMY_DECIDE_BUDGET, "unsubscribe", userId, CANCEL_LIMIT, CANCEL_WINDOW_MS);
+    // The counter did not answer. Nobody is kept from cancelling for that: this worker counts by itself meanwhile.
+    if (decision.unreachable) decision = await admitRateLimit(undefined, "unsubscribe", userId, CANCEL_LIMIT, CANCEL_WINDOW_MS);
     if (!decision.ok) throw new Refusal(429, "rate-limit", "rate limit", {}, rateLimitHeaders(decision));
     const now = new Date();
     const at = now.toISOString();

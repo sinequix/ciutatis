@@ -24,9 +24,14 @@ import { SUBSCRIPTION_COPY, money } from "./subscription-copy";
  * the look after that one.
  */
 const LOOKS = 14;
-const LOOK_MS = 5000;
-/** How many times the page reads again after the worker said it was asking the provider (`refreshing`). */
-const REFRESH_LOOKS = 2;
+export const LOOK_MS = 5000;
+/**
+ * How many times the page reads again after the worker said it was asking the provider (`refreshing`). The worker
+ * may go on asking for 30 seconds after its answer, and only the first answer says so: the reads go on past that
+ * time whatever the later answers say. They end before a minute, when the worker asks again about a checkout
+ * (`RECOVER_MS`) and says `refreshing` again: reads that lasted that long would never stop on an open page.
+ */
+export const REFRESH_LOOKS = 7;
 
 type Busy = "start" | "cancel" | "check";
 
