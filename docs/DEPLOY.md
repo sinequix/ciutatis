@@ -84,8 +84,8 @@ Two calls the worker makes were seen only in Rebill's test mode, and there they 
 
 Before `BILLING_MODE = "live"`, all of these must be true:
 
-- Migrations `0015`, `0016` and `0017` are applied to the production database. They are, since 2026-12-31: `wrangler d1 migrations list ciutatis-db --remote` must show none to apply.
-- Nothing deletes a row of `user` while that person has a subscription that charges. The rows of `account_subscriptions` are deleted with the person, and Rebill then keeps charging a subscription that nothing here can find. No code deletes an account today. Code that does, or a deletion by hand, must first cancel at Rebill: `POST /api/economy/me/subscription/cancel` does that for the person who is signed in.
+- Migrations `0015` to `0018` are applied to the production database: `wrangler d1 migrations list ciutatis-db --remote` must show none to apply. `0015`, `0016` and `0017` are, since 2026-12-31. `0018` goes in with the deploy of the change that brings it.
+- Nothing deletes a row of `user` while that person has a subscription that charges. The rows of `account_subscriptions` are deleted with the person, and Rebill then keeps charging a subscription that nothing here can find. Migration `0018` makes the database refuse it: a `DELETE` on `user` fails while the person has a row that is `pending`, `active`, `past_due` or `paused`, in test mode or not. This applies to code and to a deletion by hand. The way through is to cancel at Rebill first: `POST /api/economy/me/subscription/cancel` does that for the person who is signed in, and only then sets the rows to `cancelled`. Do not set a row to `cancelled` by hand to get past the refusal: cancel the subscription at Rebill, then the row. No code deletes an account today.
 - The check of the two undocumented calls, above, was done in live mode and answered 200.
 - The model routes are turned on in the same change, by the owner's decision: with charging on and the models off, the account page sells something that does not work.
 

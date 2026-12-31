@@ -917,6 +917,49 @@ describe("subscribing with Rebill", () => {
     assert.equal((await call("POST", "")).json.reason, "already-subscribed");
   });
 
+  it("lets a person be deleted only after their cancellation went through at Rebill", async () => {
+    const { call, db, rebill, rows, events, subscribed } = await worker();
+    const remove = (who: string) => db.prepare(`DELETE FROM "user" WHERE id = ?1`).bind(who).run();
+    const there = async (who: string) => (await db.prepare(`SELECT COUNT(*) AS people FROM "user" WHERE id = ?1`).bind(who).first<{ people: number }>())?.people;
+    const kept = /cancel it at the provider first/;
+
+    // Ana pays. The table takes her rows with her, and Rebill would go on charging a person nothing here knows.
+    const paid = await subscribed();
+    await assert.rejects(remove("ana"), kept);
+    // Rebill did not answer: nothing was cancelled, and she stays.
+    rebill.down = true;
+    assert.equal((await call("POST", "/cancel")).status, 503);
+    await assert.rejects(remove("ana"), kept);
+    assert.equal(await there("ana"), 1);
+    rebill.down = false;
+    assert.equal((await call("POST", "/cancel")).status, 200);
+    assert.deepEqual(rebill.calls("PATCH").map((item) => item.path), [`/subscriptions/${paid.subscriptionId}`]);
+    await remove("ana");
+    assert.equal(await there("ana"), 0);
+    assert.deepEqual(await rows(), []);
+    // What was written of Rebill's notices about her subscription went with it.
+    assert.deepEqual(await events(), []);
+
+    // Beto started a checkout and did not pay: the link can still be paid.
+    assert.equal((await call("POST", "", { who: "beto" })).status, 201);
+    await assert.rejects(remove("beto"), kept);
+    assert.equal((await call("POST", "/cancel", { who: "beto" })).status, 200);
+    await remove("beto");
+    assert.equal(await there("beto"), 0);
+
+  });
+
+  it("stops at Rebill a payment that no notice told of before the person who made it can be deleted", async () => {
+    const { call, db, rebill, lost } = await worker();
+    const remove = () => db.prepare(`DELETE FROM "user" WHERE id = 'ana'`).run();
+    const unseen = await lost();
+    await assert.rejects(remove(), /cancel it at the provider first/);
+    assert.equal((await call("POST", "/cancel")).status, 200);
+    assert.deepEqual(rebill.calls("PATCH").map((item) => item.path), [`/subscriptions/${unseen.subscriptionId}`]);
+    await remove();
+    assert.equal((await db.prepare(`SELECT COUNT(*) AS people FROM "user" WHERE id = 'ana'`).first<{ people: number }>())?.people, 0);
+  });
+
   it("lets a person cancel when the counter of the limit does not answer", async () => {
     const limit = counter();
     const { call, rows, subscribed } = await worker({ ECONOMY_DECIDE_BUDGET: limit.namespace });

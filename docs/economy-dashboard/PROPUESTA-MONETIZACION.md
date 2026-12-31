@@ -153,14 +153,14 @@ Dos cosas de Mercado Pago que hay que probar con cuentas de prueba antes de escr
 
 ## 4. Datos
 
-Migraciones `0015_account_subscriptions.sql`, `0016_billing_events.sql` y `0017_account_subscriptions_open.sql`, en `packages/db-cloudflare`. Las tres están **aplicadas en la base de producción desde el 2026-12-31**. Cuando se aplicó la `0017` la tabla no tenía filas.
+Migraciones `0015_account_subscriptions.sql`, `0016_billing_events.sql` y `0017_account_subscriptions_open.sql`, en `packages/db-cloudflare`. Las tres están **aplicadas en la base de producción desde el 2026-12-31**. Cuando se aplicó la `0017` la tabla no tenía filas. La `0018_user_keep_while_charged.sql` (la regla que no deja borrar a una persona con una suscripción que cobra, más abajo) se aplica con el deploy del cambio que la trae: está aplicada cuando `wrangler d1 migrations list ciutatis-db --remote` no muestra ninguna por aplicar.
 
 **`account_subscriptions`** (construida): una fila por intento de suscripción de una persona.
 
 | Columna | Qué guarda |
 |---|---|
 | `id` | Id propio. Es el `external_reference` de Mercado Pago |
-| `user_id` | La persona. Borrarla borra la fila |
+| `user_id` | La persona. Borrarla borra la fila, y la base no deja borrarla mientras una fila suya esté `pending`, `active`, `past_due` o `paused` |
 | `provider` | `rebill` o `mercadopago` |
 | `checkout_ref` | Id del enlace de pago de Rebill o de la `preapproval` de Mercado Pago |
 | `provider_subscription_id` | Id de la suscripción en el proveedor, cuando existe |
@@ -180,7 +180,7 @@ La base misma rechaza una segunda suscripción que cobre o pueda volver a cobrar
 
 La tabla no guarda números de tarjeta, documento ni domicilio: eso queda en el proveedor. Pertenece a la persona y no a una compañía, igual que los paneles guardados. Eso pide cambiar una regla del repositorio (decisión 8): el cambio está en `rules/company-scope-exceptions.mdc`, con el visto bueno de Jorge del 2026-12-31.
 
-Borrar a la persona borra sus filas. Cuando exista la baja de cuenta, tiene que cancelar la suscripción en el proveedor antes de borrar: si no, el cobro sigue y ya no queda con qué encontrarlo. Hoy ningún código borra cuentas, y esto es una condición para cobrar en serio (sección 7).
+Borrar a la persona borra sus filas. Si eso pasa con una suscripción que cobra, el cobro sigue en el proveedor y ya no queda con qué encontrarlo. Por eso la base lo rechaza (migración `0018`, disparador `user_keep_while_charged`): un `DELETE` sobre `user` falla mientras la persona tenga una fila `pending`, `active`, `past_due` o `paused`, sea de prueba o no, y vale igual para el código y para un borrado a mano. Se destraba cancelando: `POST /api/economy/me/subscription/cancel` corta el cobro en Rebill, cierra el enlace de un pago empezado y sin pagar, y recién entonces deja las filas en `cancelled`. Hoy ningún código borra cuentas; la baja de cuenta, cuando exista, tiene que cancelar antes de borrar, y si no lo hace la base la frena (sección 7).
 
 ## 5. Dónde va el código
 
@@ -267,7 +267,7 @@ Lo que hay que resolver con el estudio contable antes de cobrar el primer peso. 
 
 **Condiciones antes de cobrar en serio** (`BILLING_MODE=live`), de la revisión del código del cobro del 2026-12-31:
 
-- **Baja de cuenta.** El código que borre una cuenta tiene que cancelar antes la suscripción en Rebill. Hoy no existe ese código. Si una cuenta con una suscripción activa se borra a mano, la fila desaparece y Rebill sigue cobrando.
+- **Baja de cuenta.** Una cuenta con una suscripción que cobra, o con un pago empezado que todavía se puede pagar, no se puede borrar: la base lo rechaza hasta que esté cancelada en Rebill (migración `0018`, sección 4). Vale también para un borrado a mano. La condición es que la `0018` esté aplicada en producción. El código de la baja de cuenta todavía no existe ([BAJA-DE-CUENTA.md](BAJA-DE-CUENTA.md)); cuando exista tiene que cancelar antes de borrar, y con una fila hecha en el otro modo (prueba o real) hay que cancelarla con las claves de ese modo.
 - **Comprobar en producción las llamadas a Rebill que su documentación no describe** y que solo se vieron en el modo de prueba: la búsqueda de suscripciones y el cierre de un enlace. El paso está en `docs/DEPLOY.md`.
 
 Quedaron resueltos en el código el 2026-12-31, con pruebas: el doble enlace de dos pedidos simultáneos (índice único, migración `0017`, aplicada ese día), el límite de pedidos en la baja, y la cuenta que esperaba a Rebill para responder. De la revisión de ese arreglo se resolvieron dos puntos más: la baja ya no se cierra cuando el contador del límite no responde, y la página relee durante 35 segundos en vez de 10.

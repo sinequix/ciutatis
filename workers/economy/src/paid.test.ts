@@ -507,9 +507,33 @@ describe("the paid gate of the model routes", () => {
       db.prepare(`INSERT INTO account_subscriptions (id, user_id, provider, checkout_ref, amount_cents, created_at, updated_at) VALUES ('again', 'beto', 'rebill', 'link-1', 1650000, 'now', 'now')`).run(),
       /UNIQUE/,
     );
-    // Deleting the person deletes what they paid for.
+    // Deleting the person deletes what they paid for, once nothing of theirs charges or can be paid.
+    await db.prepare(`UPDATE account_subscriptions SET status = 'cancelled' WHERE user_id = 'ana'`).run();
     await db.prepare(`DELETE FROM "user" WHERE id = 'ana'`).run();
     assert.equal((await db.prepare(`SELECT COUNT(*) AS rows FROM account_subscriptions`).first<{ rows: number }>())?.rows, 0);
+  });
+
+  it("does not let a person be deleted while a subscription charges them or a checkout of theirs can be paid", async () => {
+    const { subscribe, db } = await worker();
+    const remove = (id: string) => db.prepare(`DELETE FROM "user" WHERE id = ?1`).bind(id).run();
+    const people = async () => (await db.prepare(`SELECT id FROM "user" ORDER BY id`).all<{ id: string }>()).results.map((row) => row.id);
+    const everyone = await people();
+    // Rebill would go on charging, or somebody would pay the link, and nothing here would find it again.
+    for (const status of ["pending", "active", "past_due", "paused"]) {
+      await db.prepare(`DELETE FROM account_subscriptions`).run();
+      await subscribe("ana", status, status === "pending" ? null : fromNow(10));
+      await assert.rejects(remove("ana"), /cancel it at the provider first/, status);
+      assert.deepEqual(await people(), everyone, status);
+      assert.equal((await db.prepare(`SELECT COUNT(*) AS rows FROM account_subscriptions`).first<{ rows: number }>())?.rows, 1, status);
+    }
+    // A row made with the provider's test mode counts as well: this worker may not be the one that can cancel it.
+    await db.prepare(`UPDATE account_subscriptions SET test = 1`).run();
+    await assert.rejects(remove("ana"), /cancel it at the provider first/);
+    // What another person has does not keep this one, and what ended keeps nobody.
+    await remove("beto");
+    await db.prepare(`UPDATE account_subscriptions SET status = 'cancelled'`).run();
+    await remove("ana");
+    assert.deepEqual(await people(), everyone.filter((id) => id !== "ana" && id !== "beto"));
   });
 
   it("does not count a request that is not a message", async () => {
