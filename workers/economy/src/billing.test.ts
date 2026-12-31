@@ -946,7 +946,6 @@ describe("subscribing with Rebill", () => {
     assert.equal((await call("POST", "/cancel", { who: "beto" })).status, 200);
     await remove("beto");
     assert.equal(await there("beto"), 0);
-
   });
 
   it("stops at Rebill a payment that no notice told of before the person who made it can be deleted", async () => {
