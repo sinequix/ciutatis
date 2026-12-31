@@ -85,7 +85,7 @@ Only `ciutatis-economy` declares Durable Objects:
 | Binding | Class | Use |
 | --- | --- | --- |
 | `ECONOMY_GUIDE` | `EconomyGuide` | Guide session state |
-| `ECONOMY_DECIDE_BUDGET` | `DecideBudget` | Daily model-run budget (`all`) and per-address rate-limit windows (`rate:<bucket>:<address>`) |
+| `ECONOMY_DECIDE_BUDGET` | `DecideBudget` | Daily model-run budget (`all`), per-address rate-limit windows (`rate:<bucket>:<address>`) and, with the paid gate, per-person windows (`rate:<bucket>:user:<id>`) and quotas (`person:<id>`) |
 
 Economy also binds queue `ciutatis-economy-ingest` as producer `INGEST_QUEUE` and as a consumer. Ingest stays off, so the consumer drops messages.
 
@@ -100,6 +100,9 @@ Workers AI is off in production config. A deploy of the committed Wrangler files
 | `CLOUDFLARE_WORKERS_AI_ENABLED` | `ciutatis-admin-api`, `ciutatis-api` | `"false"` | Heartbeats and the environment probe call `ai/run` only when this is `"true"` |
 | `ECONOMY_DECIDE_ENABLED` | `ciutatis-economy` | `"false"` | `POST /api/economy/decide`, `/decide/shape`, and `/decide/formula` stay closed |
 | `ECONOMY_DECIDE_DAILY_CAP` | `ciutatis-economy` | `"0"` | Zero refuses every model run. A missing or invalid value also means 0 |
+| `ECONOMY_DECIDE_PAID` | `ciutatis-economy` | `"true"` | Anything but `"false"` keeps the paid gate: once the three routes are open, only a signed-in person with a paid row in `account_subscriptions` reaches a model |
+| `ECONOMY_DECIDE_USER_DAILY`, `ECONOMY_DECIDE_USER_MONTHLY` | `ciutatis-economy` | `"600"`, `"3300"` | Model runs for one paying person, a UTC day and a UTC month. They divide the daily cap and never add to it. A missing or invalid value means 0 |
+| `BILLING_MODE`, `REBILL_PLAN_ID`, and the secrets `REBILL_API_KEY`, `REBILL_WEBHOOK_SECRET` | `ciutatis-economy` | not set | Charging is off: `/api/economy/me/subscription` shows what a person has and starts nothing, and `POST /api/economy/billing/rebill` answers 404. With all four, a person starts a card subscription at Rebill and Rebill's signed notices update `account_subscriptions`. `"test"` takes only Rebill's test organization, and only then does a test payment give access |
 | `ECONOMY_INGEST_ENABLED` | `ciutatis-economy` | `"false"` | Ingest routes and the queue consumer stay off |
 | `ECONOMY_PRIVATE_SERIES` | `ciutatis-economy` | `"false"` | `/api/economy/panel` does not serve private series |
 

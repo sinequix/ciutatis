@@ -47,7 +47,8 @@ function headersOf(response: Response) {
   };
 }
 
-const base = { DB: {} as D1Database, ECONOMY_INGEST_ENABLED: "false" } as EconomyEnv;
+// The paid gate (paid.test.ts) is off here: these are the windows by address.
+const base = { DB: {} as D1Database, ECONOMY_INGEST_ENABLED: "false", ECONOMY_DECIDE_PAID: "false" } as EconomyEnv;
 
 afterEach(() => resetMemoryRateLimits());
 

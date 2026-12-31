@@ -761,6 +761,7 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
           >
             <ChatPanel
               context={context}
+              person={saved.owner}
               serials={serials}
               asking={asking}
               onStopAsking={stopAsking}

@@ -17,7 +17,7 @@ export interface PersonEnv {
   ECONOMY_PANEL_ORIGINS?: string;
 }
 
-export type PersonVars = { Variables: { userId: string; emailVerified: boolean } };
+export type PersonVars = { Variables: { userId: string; emailVerified: boolean; email: string | null } };
 
 export class Refusal extends Error {
   constructor(
@@ -55,13 +55,18 @@ export function newRoutes(what: string): Hono<PersonVars> {
   return app;
 }
 
+/** The request says it comes from a page of this site, or of one of the other origins that may write. */
+export function fromHere(env: PersonEnv, request: Request): boolean {
+  const origin = request.headers.get("origin");
+  const allowed = new Set([new URL(request.url).origin, ...(env.ECONOMY_PANEL_ORIGINS ?? "").split(",").map((item) => item.trim())].filter(Boolean));
+  return Boolean(origin) && allowed.has(origin!);
+}
+
 /** A write comes from a page of this site and says it is JSON. A form of another site can do neither. */
 export function writesFromHere(env: PersonEnv): MiddlewareHandler<PersonVars> {
   return async (c, next) => {
     if (c.req.method !== "GET" && c.req.method !== "HEAD") {
-      const origin = c.req.header("origin");
-      const allowed = new Set([new URL(c.req.url).origin, ...(env.ECONOMY_PANEL_ORIGINS ?? "").split(",").map((item) => item.trim())].filter(Boolean));
-      if (!origin || !allowed.has(origin)) throw new Refusal(403, "origin", "origin not allowed");
+      if (!fromHere(env, c.req.raw)) throw new Refusal(403, "origin", "origin not allowed");
       const type = (c.req.header("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
       if (type !== "application/json") throw new Refusal(415, "content-type", "content type must be application/json");
     }
@@ -82,11 +87,13 @@ export function signedIn(env: PersonEnv): MiddlewareHandler<PersonVars> {
     if (c.req.header(PERSON_HEADER) !== who.userId) throw new Refusal(403, "other-person", "another person is signed in");
     c.set("userId", who.userId);
     c.set("emailVerified", who.emailVerified);
+    c.set("email", who.email);
     await next();
   };
 }
 
-export async function readBody(request: Request, maxBytes: number): Promise<Record<string, unknown>> {
+/** The bytes of a body, as they came, and no more than `maxBytes` of them. */
+export async function readBytes(request: Request, maxBytes: number): Promise<Uint8Array> {
   const tooLarge = () => new Refusal(413, "too-large", "too large");
   if (Number(request.headers.get("content-length") ?? "0") > maxBytes) throw tooLarge();
   // The length is what the sender says. The bytes are counted as they come, and the reading stops at the limit.
@@ -107,6 +114,15 @@ export async function readBody(request: Request, maxBytes: number): Promise<Reco
     bytes.set(chunk, at);
     at += chunk.byteLength;
   }
+  return bytes;
+}
+
+export async function readBody(request: Request, maxBytes: number): Promise<Record<string, unknown>> {
+  return parseBody(await readBytes(request, maxBytes));
+}
+
+/** The object a body of JSON holds. */
+export function parseBody(bytes: Uint8Array): Record<string, unknown> {
   let body: unknown;
   try {
     body = JSON.parse(new TextDecoder().decode(bytes));

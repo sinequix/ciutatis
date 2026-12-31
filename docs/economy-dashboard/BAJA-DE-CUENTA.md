@@ -24,6 +24,7 @@ Así la institución no pierde el expediente que está trabajando ni el público
 | Pedido interno de la institución: título y `created_by_user_id` | Título original e id de la persona | El id queda vacío. El título queda |
 | Comentarios del pedido | Texto e id de quien escribió | El id queda vacío. El texto queda |
 | `public_contributions` | Id de la persona, nombre del archivo, huella y fecha | Se borra la fila |
+| `account_subscriptions` (desde el 2026-12-30, ver [PROPUESTA-MONETIZACION.md](PROPUESTA-MONETIZACION.md)) | Proveedor, id del enlace de pago y de la suscripción en el proveedor, estado, hasta cuándo está pago y monto. `billing_events` guarda qué aviso del proveedor se procesó y sobre qué fila, sin el cuerpo | Se borran con la persona. **Antes hay que cancelar la suscripción en el proveedor** (lo hace `POST /api/economy/me/subscription/cancel`, que también cierra el enlace de un pago empezado y sin pagar): si no, el cobro sigue, o alguien paga ese enlace, y no queda con qué encontrarlo. En Rebill quedan el cliente, su email y sus pagos: borrarlos ahí es un paso aparte |
 | Superparser, servicio aparte | El documento | Queda |
 
 Lo que más fácil se pasa por alto es el pedido interno. Vaciar solo las columnas de `public_requests` dejaría el nombre y el email escritos en la descripción que ve la institución.

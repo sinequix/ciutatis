@@ -32,6 +32,18 @@ ECONOMY_DECIDE_ENABLED = "false"
 # Model runs a day for the whole worker (src/budget.ts). "0" refuses every model run.
 # A missing or invalid value also means 0. Raise this only together with ECONOMY_DECIDE_ENABLED.
 ECONOMY_DECIDE_DAILY_CAP = "0"
+# The paid gate of those three routes (src/entitlement.ts). Anything but "false" keeps it: only a person
+# who is signed in and has a paid subscription (table account_subscriptions) reaches a model. It changes
+# nothing while ECONOMY_DECIDE_ENABLED is "false": the routes answer 404 before they ask who it is.
+ECONOMY_DECIDE_PAID = "true"
+# Model runs for one person who pays, a UTC day and a UTC month (src/quota.ts). A missing or invalid
+# value means 0. They divide ECONOMY_DECIDE_DAILY_CAP among the people who pay and never add to it.
+ECONOMY_DECIDE_USER_DAILY = "600"
+ECONOMY_DECIDE_USER_MONTHLY = "3300"
+# Charging (src/billing.ts, src/billing-webhooks.ts) is off in this file on purpose: without BILLING_MODE
+# the subscription and notice routes answer 404, and nobody is sent to pay. Turning it on takes
+# BILLING_MODE ("live", or "test" for Rebill's test organization), REBILL_PLAN_ID, and the secrets
+# REBILL_API_KEY and REBILL_WEBHOOK_SECRET (`wrangler secret put`). See docs/DEPLOY.md.
 # "true" makes /api/economy/panel serve snapshots/panel-private.json, which also holds the series whose
 # terms keep them private (BYMA's indices: see docs/economy-dashboard/DESIGN.md, section 2.8). It stays
 # "false" here so that a deploy of this file cannot give them out. A local `wrangler dev` turns it on

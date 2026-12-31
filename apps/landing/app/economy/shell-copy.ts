@@ -26,6 +26,10 @@ const es = {
   aboutPlaceholder: "Preguntá o pedí un cambio de este widget",
   // Why the model did not read the message. Each one ends in who read it instead.
   failures: {
+    signedOut: "Leído con el vocabulario fijo. El modelo lee los mensajes de quien inició sesión y tiene la suscripción.",
+    subscription: "Leído con el vocabulario fijo. El modelo lee los mensajes de quien tiene la suscripción.",
+    quotaMonth: "Usaste los mensajes al modelo de este mes: leído con el vocabulario fijo.",
+    quotaDay: "Usaste los mensajes al modelo de hoy: leído con el vocabulario fijo. Mañana vuelve a leer.",
     dailyCap: "El modelo llegó a su límite diario: leído con el vocabulario fijo.",
     rateLimit: "Muchos pedidos seguidos: leído con el vocabulario fijo. El modelo vuelve a leer en unos minutos.",
     off: "El modelo está apagado: leído con el vocabulario fijo.",
@@ -33,6 +37,8 @@ const es = {
     offline: "No hubo conexión con el modelo: leído con el vocabulario fijo.",
     unavailable: "El modelo falló: leído con el vocabulario fijo.",
   } as Record<ModelFailure, string>,
+  // What the reader can do about it, as a link to their account.
+  failureSteps: { signIn: "Iniciar sesión", subscribe: "Ver la suscripción" },
 };
 
 export type ShellCopy = typeof es;
@@ -55,6 +61,10 @@ const en: ShellCopy = {
   aboutSuggestions: "Questions about this widget",
   aboutPlaceholder: "Ask about this widget or change it",
   failures: {
+    signedOut: "Read with the fixed vocabulary. The model reads the messages of people who are signed in and have the subscription.",
+    subscription: "Read with the fixed vocabulary. The model reads the messages of people who have the subscription.",
+    quotaMonth: "You used this month's messages to the model: read with the fixed vocabulary.",
+    quotaDay: "You used today's messages to the model: read with the fixed vocabulary. It reads again tomorrow.",
     dailyCap: "The model reached its daily limit: read with the fixed vocabulary.",
     rateLimit: "Many requests in a row: read with the fixed vocabulary. The model reads again in a few minutes.",
     off: "The model is off: read with the fixed vocabulary.",
@@ -62,6 +72,7 @@ const en: ShellCopy = {
     offline: "The model could not be reached: read with the fixed vocabulary.",
     unavailable: "The model failed: read with the fixed vocabulary.",
   },
+  failureSteps: { signIn: "Sign in", subscribe: "See the subscription" },
 };
 
 export const SHELL_COPY: Record<Locale, ShellCopy> = { es, en };

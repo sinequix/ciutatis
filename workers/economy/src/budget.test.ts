@@ -45,7 +45,8 @@ function countingModel(calls: string[]) {
   };
 }
 
-const base = { DB: {} as D1Database, ECONOMY_INGEST_ENABLED: "false", ECONOMY_DECIDE_ENABLED: "true" } as EconomyEnv;
+// The paid gate (paid.test.ts) is off here: these are the counts by address of a worker that answers anybody.
+const base = { DB: {} as D1Database, ECONOMY_INGEST_ENABLED: "false", ECONOMY_DECIDE_ENABLED: "true", ECONOMY_DECIDE_PAID: "false" } as EconomyEnv;
 
 describe("daily budget", () => {
   it("counts up to the cap and then refuses without counting", () => {

@@ -59,7 +59,8 @@ function fakeBucket() {
   };
 }
 
-const base = { DB: {} as D1Database, ECONOMY_INGEST_ENABLED: "false" } as EconomyEnv;
+// The paid gate (paid.test.ts) is off here: this is what the routes answer once somebody may ask.
+const base = { DB: {} as D1Database, ECONOMY_INGEST_ENABLED: "false", ECONOMY_DECIDE_PAID: "false" } as EconomyEnv;
 const post = (app: ReturnType<typeof createEconomyApp>, body: string, ip = "203.0.113.20") =>
   app.request("http://economy.internal/api/economy/decide", { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": ip }, body });
 

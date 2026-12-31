@@ -1,6 +1,6 @@
 ---
-description: The known instance-wide data is announcement dismissals, the announcement publication-ID registry, personal workspace presentation preferences, the per-user sidebar company order, the instance-admin server metrics snapshot, and the economy panels a person saves in their account or publishes with a link; these grant no authority, and a new exception must be added to this list.
-globs: "packages/db/src/schema/announcement_dismissals.ts,packages/shared/src/announcements.ts,server/src/routes/announcements.ts,server/src/services/announcements.ts,server/src/services/announcement-feed.ts,packages/db/src/schema/user_workspace_preferences.ts,packages/shared/src/workspace-preferences.ts,server/src/routes/workspace-preferences.ts,server/src/services/workspace-preferences.ts,packages/db/src/schema/user_sidebar_preferences.ts,packages/shared/src/types/sidebar-preferences.ts,server/src/routes/sidebar-preferences.ts,server/src/services/sidebar-preferences.ts,server/src/routes/instance-server-metrics.ts,server/src/services/server-metrics.ts,packages/db-cloudflare/src/schema/economy_panels.ts,packages/db-cloudflare/src/schema/economy_shares.ts,workers/economy/src/panels.ts,workers/economy/src/shares.ts,workers/economy/src/http.ts,workers/economy/src/session.ts"
+description: The known instance-wide data is announcement dismissals, the announcement publication-ID registry, personal workspace presentation preferences, the per-user sidebar company order, the instance-admin server metrics snapshot, the economy panels a person saves in their account or publishes with a link, and a person's paid subscription to the public site; these grant no authority over a company, an agent or another person's data, and a new exception must be added to this list.
+globs: "packages/db/src/schema/announcement_dismissals.ts,packages/shared/src/announcements.ts,server/src/routes/announcements.ts,server/src/services/announcements.ts,server/src/services/announcement-feed.ts,packages/db/src/schema/user_workspace_preferences.ts,packages/shared/src/workspace-preferences.ts,server/src/routes/workspace-preferences.ts,server/src/services/workspace-preferences.ts,packages/db/src/schema/user_sidebar_preferences.ts,packages/shared/src/types/sidebar-preferences.ts,server/src/routes/sidebar-preferences.ts,server/src/services/sidebar-preferences.ts,server/src/routes/instance-server-metrics.ts,server/src/services/server-metrics.ts,packages/db-cloudflare/src/schema/economy_panels.ts,packages/db-cloudflare/src/schema/economy_shares.ts,workers/economy/src/panels.ts,workers/economy/src/shares.ts,workers/economy/src/http.ts,workers/economy/src/session.ts,packages/db-cloudflare/src/schema/account_subscriptions.ts,workers/economy/src/entitlement.ts,workers/economy/src/quota.ts,workers/economy/src/billing.ts,workers/economy/src/billing-rebill.ts,workers/economy/src/billing-webhooks.ts"
 alwaysApply: false
 ---
 
@@ -51,16 +51,44 @@ company scope here.
   id, or that they have other panels. A report stores a short hash of a
   connection and no address. Deleting the user deletes the three. None of them
   grants authority.
+- **A person's subscription** (`account_subscriptions` and `billing_events` in
+  `packages/db-cloudflare`, and the count of model runs that
+  `workers/economy/src/quota.ts` keeps per person) belongs to the person who
+  pays, for the same reason: a reader of the public site has an account and no
+  company. Unlike every other entry, it does change what its owner may do, and
+  that is its purpose: a paid row opens the model routes of the public economy
+  dashboard (`/api/economy/decide*`) to that person, up to a quota. It opens
+  nothing else. It gives no access to a company, an agent, a control-plane
+  route or another person's data. Only `workers/economy/src/entitlement.ts`
+  reads it to decide access; `workers/economy/src/billing.ts` shows a person
+  their own row and nobody else's. A person may start a checkout, which is a
+  `pending` row that gives nothing, and stop the charges of their own
+  subscription. A paid date, and any status that gives access, is written only
+  from what the payment provider itself answers about the subscription, asked
+  after a notice the provider signed or when the paid date has passed: never
+  from what a person sends, and never from the body of a notice. A payment made
+  with a provider's test mode gives access only on a worker that is in test
+  mode. The tables store no card number, document, address or notice body; the
+  provider is told the email of the account, to fill its payment form, and a
+  reference that is the id of the row. Deleting the user deletes the rows.
 
 ## Requirements
 
 - Do not add another instance-wide entity unless you add it to this list in the
   same pull request and state why company scope does not fit.
 - An instance-wide preference must not change what an actor is allowed to do.
+- Instance-wide data may open a paid feature of the public site to the person it
+  belongs to, and only that. It must never grant authority over a company, an
+  agent, a governed action or another person's data, and the entry that lists it
+  must name the routes it opens.
 
 ## Review criteria
 
 Flag a new table, route, or service that holds domain data without a company
 scope and is not listed here. Flag an exception that skips company membership
 validation for its audit context. Flag a preference that grants authority,
-changes company or agent configuration, or rewrites work records.
+changes company or agent configuration, or rewrites work records. Flag a
+subscription or other paid entitlement that decides access outside the routes
+its entry names, whose paid date or access a person or the body of a notice can
+write, that takes a notice without checking the provider's signature, or that
+opens anything in the control plane.

@@ -68,6 +68,14 @@ pnpm exec wrangler deploy
 
 Confirm the deploy output still shows `ECONOMY_DECIDE_ENABLED="false"`, `ECONOMY_DECIDE_DAILY_CAP="0"`, and `ECONOMY_INGEST_ENABLED="false"`.
 
+`ECONOMY_DECIDE_PAID` must not be `"false"` in a deploy: any other value keeps the paid gate in front of the model routes. The gate reads `account_subscriptions` (migration `0015`), so apply the D1 migrations before `ECONOMY_DECIDE_ENABLED` is ever set to `"true"`. While the routes are off they answer 404 without reading that table.
+
+`GET /api/economy/me/subscription` does read that table, with charging on or off, and the account page asks it on every visit. Without migration `0015` it answers 500: the page then draws no subscription block and the worker logs an error for each visit. So apply the D1 migrations before deploying the worker that has these routes, and deploy that worker before the page.
+
+Charging is off in `wrangler.toml`, and a deploy must leave it off until the decision to charge is made: the deploy output must show no `BILLING_MODE`. Turning it on takes migration `0016`, `BILLING_MODE`, `REBILL_PLAN_ID`, and two secrets loaded with `wrangler secret put` by whoever holds them: `REBILL_API_KEY` and `REBILL_WEBHOOK_SECRET`. The webhook is created in Rebill's Developer Center for `https://ciutatis.com/api/economy/billing/rebill` with the events `payment.created`, `payment.updated`, `subscription.created` and `subscription.updated`; its signing secret is shown once. `BILLING_MODE = "test"` with the keys of Rebill's test organization makes a test card buy access on that worker, so it never goes to production.
+
+Two calls the worker makes were seen only in Rebill's test mode, and there they differ from Rebill's documentation: the search of subscriptions, and closing an unpaid checkout's link (`PATCH` with `archive`, after which the link is no longer found). Right after turning charging on, start one checkout and cancel it without paying: the cancel must answer 200 and the link's page must say it was not found. A 503 there means live mode does not behave as test mode did, and nobody can cancel an unpaid checkout until the worker is changed.
+
 ### `ciutatis-web`
 
 ```sh

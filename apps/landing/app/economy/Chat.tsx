@@ -19,7 +19,9 @@ import { loadDebtProfile } from "./Money";
 import { panelChanges, type ChangeKind, type ChangedWidget } from "./changes";
 import { COMPARE_COPY } from "./compare-copy";
 import { dayNumber, formatDay, formatNumber, type Copy, type PanelContext } from "./lib";
-import { ASK_MODEL, mainFailure, modelFor, readerFailure, type ModelFailure } from "./model";
+import { accountHref } from "../../lib/account";
+import { routePath } from "../../lib/routes";
+import { ASK_MODEL, SUBSCRIPTION_ANCHOR, failureStep, mainFailure, modelFor, readerFailure, type ModelFailure } from "./model";
 import { FOCUS_RING, scrollBehavior } from "./shell";
 import { SHELL_COPY, widgetQuestions } from "./shell-copy";
 import type { Serials } from "./views";
@@ -58,6 +60,8 @@ const NEAR_END = 40;
 
 interface ChatProps {
   context: PanelContext;
+  /** Who is signed in on this page, or null. The model reads for a person, and the worker checks it is this one. */
+  person: string | null;
   /** The number of each widget on the panel, which tells it from an earlier or a later one with the same id. */
   serials: Serials;
   /** The card the reader asks about. `tick` changes every time they press its button. */
@@ -79,7 +83,7 @@ interface ChatProps {
  * Without those routes, or when they do not answer, the fixed vocabulary reads
  * the message in this page. A model that is off is not reported to the reader.
  */
-export function ChatPanel({ context, serials, asking, onStopAsking, onShow, onChanged, onHide }: ChatProps) {
+export function ChatPanel({ context, person, serials, asking, onStopAsking, onShow, onChanged, onHide }: ChatProps) {
   const { t, locale, index, state, dispatch } = context;
   const s = SHELL_COPY[locale];
   const [messages, setMessages] = useState<Message[]>([]);
@@ -99,8 +103,8 @@ export function ChatPanel({ context, serials, asking, onStopAsking, onShow, onCh
   const atEnd = useRef(false);
   const lastTop = useRef(0);
   // The panel can change while the model answers. The reply is built on the panel as it is then.
-  const latest = useRef({ context, serials });
-  latest.current = { context, serials };
+  const latest = useRef({ context, serials, person });
+  latest.current = { context, serials, person };
   const busy = useRef(false);
   /** The series the last reply that drew something added. The guide uses them only while they are still on the panel. */
   const drawnBefore = useRef<SeriesRef[]>([]);
@@ -237,7 +241,7 @@ export function ChatPanel({ context, serials, asking, onStopAsking, onShow, onCh
         // The model says where the message splits into requests and what each one asks for. The guide builds the rest.
         setThinking(true);
         try {
-          const read = await assistWithWriter(panel, text, modelFor((failure) => failures.add(failure)));
+          const read = await assistWithWriter(panel, text, modelFor(latest.current.person, (failure) => failures.add(failure)));
           result = read.reply;
           decision = read.answered;
           asked = read.asked !== false;
@@ -353,6 +357,22 @@ export function ChatPanel({ context, serials, asking, onStopAsking, onShow, onCh
     return shown ? s.failures[shown] : t.chatReadWords;
   }
 
+  /** Where a reader the model did not read for can change that: their account, to sign in or to see the subscription. */
+  function nextStep(message: Message) {
+    const step = message.read === "alone" ? failureStep(message.failure) : undefined;
+    if (!step) return null;
+    const account = routePath(locale, "account");
+    const href = step === "signIn" ? accountHref(account, window.location) : `${account}#${SUBSCRIPTION_ANCHOR}`;
+    return (
+      <>
+        {" "}
+        <a href={href} className={`font-medium text-[var(--ink)] underline underline-offset-2 ${FOCUS_RING}`}>
+          {s.failureSteps[step]}
+        </a>
+      </>
+    );
+  }
+
   return (
     <div className="flex h-full min-h-0 flex-col rounded-md border border-[var(--border)] bg-[var(--panel)] shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
       <header className="flex items-start gap-2 border-b border-[var(--border)] px-3 py-2.5">
@@ -440,7 +460,10 @@ export function ChatPanel({ context, serials, asking, onStopAsking, onShow, onCh
                       {t.chatReadWritten} <code className="break-all">{message.written.formula}</code>
                     </p>
                   ) : message.read ? (
-                    <p className="mt-2 text-[10px] text-[var(--muted)]">{readBy(message)}</p>
+                    <p className="mt-2 text-[10px] text-[var(--muted)]">
+                      {readBy(message)}
+                      {nextStep(message)}
+                    </p>
                   ) : null}
                 </div>
               ),
