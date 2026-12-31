@@ -13,7 +13,7 @@ process.env.NEXT_PUBLIC_ECONOMY_API = "/api/economy";
 /** Whether the worker says it is asking the provider, answer by answer. Past the last one, it does not. */
 let asking: boolean[] = [];
 let reads: { what: string; person: string | null }[] = [];
-let unmount = () => {};
+let unmount: () => Promise<void> = async () => {};
 
 beforeEach(() => {
   // Before `window` is made, so that the page's clock is this one.
@@ -29,9 +29,9 @@ beforeEach(() => {
     return Response.json({ subscription: null, access: false, pending: false, available: [], refreshing });
   });
 });
-afterEach(() => {
-  unmount();
-  unmount = () => {};
+afterEach(async () => {
+  await unmount();
+  unmount = async () => {};
   mock.timers.reset();
   mock.restoreAll();
   for (const key of ["window", "document", "IS_REACT_ACT_ENVIRONMENT"]) Reflect.deleteProperty(globalThis, key);
@@ -51,10 +51,13 @@ const pass = (ms: number) =>
 /** The account page of Ana with the block on it, after its first read. */
 async function open() {
   const { LOOK_MS, REFRESH_LOOKS, MySubscription } = await import("./MySubscription");
+  const { SAVING } = await import("./saved-api");
+  // On a site without accounts the block asks nothing, and every count below would be of something else.
+  assert.equal(SAVING, true, "the site of this test has accounts");
   const { createRoot } = await import("react-dom/client");
   const container = Object.assign(new EventTarget(), { nodeType: 1, nodeName: "DIV", tagName: "DIV", namespaceURI: "http://www.w3.org/1999/xhtml", ownerDocument: document, textContent: "" });
   const root = createRoot(container as unknown as Element);
-  unmount = () => act(() => root.unmount());
+  unmount = () => act(async () => root.unmount());
   await act(async () => {
     root.render(createElement(MySubscription, { locale: "es", person: "ana", onOtherPerson: () => {} }));
     await breathe();
@@ -81,7 +84,8 @@ test("reads again every few seconds after the worker said it was asking the prov
     assert.equal(reads.length, look + 1, `look ${look}`);
   }
   assert.ok(reads.every((read) => read.what === "GET /api/economy/me/subscription" && read.person === "ana"));
-  // The worker can no longer be asking: the page leaves it there.
+  // The worker can no longer be asking: the page leaves it there. One look at a time: the next read is set only
+  // after an answer came, so one long step would show a single read of a page that never stops.
   for (let more = 0; more < 24; more += 1) await pass(LOOK_MS);
   assert.equal(reads.length, 1 + REFRESH_LOOKS);
 });
@@ -99,8 +103,8 @@ test("reads no more once the block has left the page", async () => {
   const { LOOK_MS } = await open();
   await pass(LOOK_MS);
   assert.equal(reads.length, 2);
-  unmount();
-  unmount = () => {};
+  await unmount();
+  unmount = async () => {};
   mock.timers.tick(LOOK_MS * 20);
   await breathe();
   assert.equal(reads.length, 2);
