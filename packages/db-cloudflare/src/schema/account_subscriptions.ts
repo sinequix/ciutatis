@@ -36,6 +36,8 @@ export const accountSubscriptions = sqliteTable(
     userIdx: index("account_subscriptions_user_idx").on(table.userId, table.paidUntil),
     /** One subscription that charges, or that can charge again, per person. The ones of a test mode are counted apart. */
     liveUq: uniqueIndex("account_subscriptions_live_uq").on(table.userId, table.test).where(sql`${table.status} IN ('active', 'past_due', 'paused')`),
+    /** One checkout that waits to be paid per person, so two requests in the same moment do not make two payment links. */
+    openUq: uniqueIndex("account_subscriptions_open_uq").on(table.userId, table.test).where(sql`${table.status} = 'pending' AND ${table.providerSubscriptionId} IS NULL`),
     checkoutUq: uniqueIndex("account_subscriptions_checkout_uq").on(table.provider, table.checkoutRef),
     providerUq: uniqueIndex("account_subscriptions_provider_uq").on(table.provider, table.providerSubscriptionId),
     providerCheck: check("account_subscriptions_provider_check", sql`${table.provider} IN ('rebill', 'mercadopago')`),

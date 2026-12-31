@@ -48,8 +48,13 @@ test("reads the worker's view, and takes nothing from an answer that is not one"
     access: true,
     pending: false,
     canStart: true,
+    refreshing: false,
   });
   assert.equal(view({ ...nothing, available: [] }).canStart, false);
+  // The worker is asking the provider after its answer. Only its own word for it counts, and a worker that
+  // does not say it is not asking.
+  assert.equal(view({ ...nothing, refreshing: true }).refreshing, true);
+  assert.equal(view({ ...nothing, refreshing: "yes" }).refreshing, false);
   // A status this page has no words for is no subscription to show.
   assert.equal(view({ ...nothing, subscription: { ...paid, status: "pending" } }).subscription, null);
   assert.equal(subscriptionViewFrom(null), null);
@@ -69,6 +74,8 @@ test("says why the worker refused, and that a site without the routes or without
   assert.equal(subscriptionFailureFrom(403, { reason: "other-person" }), "other-person");
   assert.equal(subscriptionFailureFrom(409, { reason: "already-subscribed" }), "already-subscribed");
   assert.equal(subscriptionFailureFrom(409, { reason: "payment-confirming" }), "payment-confirming");
+  assert.equal(subscriptionFailureFrom(409, { reason: "checkout-starting" }), "checkout-starting");
+  for (const locale of ["es", "en"] as const) assert.ok(SUBSCRIPTION_COPY[locale].failures["checkout-starting"].length > 0, locale);
   assert.equal(subscriptionFailureFrom(429, { reason: "rate-limit" }), "rate-limit");
   assert.equal(subscriptionFailureFrom(503, { reason: "provider-unavailable" }), "provider-unavailable");
   assert.equal(subscriptionFailureFrom(404, null), "off");
