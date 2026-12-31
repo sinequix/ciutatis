@@ -87,7 +87,8 @@ function fakeBucket() {
   return { head: async () => view(), get: async () => view(), put: async () => undefined } as unknown as R2Bucket;
 }
 
-const base = { DB: {} as D1Database, ECONOMY_INGEST_ENABLED: "false", ECONOMY_DECIDE_ENABLED: "true", RAW: fakeBucket() } as EconomyEnv;
+// The paid gate (paid.test.ts) is off here: this is what the formula route answers once somebody may ask.
+const base = { DB: {} as D1Database, ECONOMY_INGEST_ENABLED: "false", ECONOMY_DECIDE_ENABLED: "true", ECONOMY_DECIDE_PAID: "false", RAW: fakeBucket() } as EconomyEnv;
 let address = 0;
 const post = (app: ReturnType<typeof createEconomyApp>, body: unknown) =>
   app.request("http://economy.internal/api/economy/decide/formula", {

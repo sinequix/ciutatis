@@ -2,5 +2,19 @@
 # Without both values /api/economy/store/* answers 404.
 # "true" lets POST /api/economy/decide call Workers AI from `wrangler dev`. It is billed on the account.
 ECONOMY_DECIDE_ENABLED=true
+# "false" lets those routes answer anybody, counted by address. Without it they ask for a signed-in
+# person with a paid subscription, which a local worker with no accounts worker cannot have.
+ECONOMY_DECIDE_PAID=false
+# Charging with Rebill's test mode (src/billing.ts). Leave these out and the subscription and notice routes
+# answer 404. BILLING_MODE=test only takes a plan and objects whose ids start with `test_`, and only a worker
+# in test mode gives access for a payment made with a test card. The key is the private one of the TEST
+# organization (Rebill > Developer Center); the secret is shown once, when the webhook is created.
+# Never the keys of the real organization here, and never any of them in a tracked file.
+# BILLING_MODE=test
+# REBILL_PLAN_ID=test_pln_...
+# REBILL_API_KEY=sk_...
+# REBILL_WEBHOOK_SECRET=whsec_...
+# Rebill refuses to send a payer back to localhost: the https origin they return to after paying.
+# BILLING_RETURN_ORIGIN=https://ciutatis.com
 ECONOMY_INGEST_ENABLED=true
 ECONOMY_INGEST_TOKEN=choose-a-long-random-value

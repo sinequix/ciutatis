@@ -83,7 +83,8 @@ const fakeCaches = {
   }),
 };
 
-const base = { DB: {} as D1Database, ECONOMY_INGEST_ENABLED: "false", ECONOMY_DECIDE_ENABLED: "true", RAW: bucket } as EconomyEnv;
+// The paid gate (paid.test.ts) is off here: this is what a run costs, whoever asks for it.
+const base = { DB: {} as D1Database, ECONOMY_INGEST_ENABLED: "false", ECONOMY_DECIDE_ENABLED: "true", ECONOMY_DECIDE_PAID: "false", RAW: bucket } as EconomyEnv;
 let address = 0;
 /** An address no other test used: the per-address counts live in the module. */
 const newAddress = () => `198.51.100.${(address += 1)}`;

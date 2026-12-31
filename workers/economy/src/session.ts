@@ -11,8 +11,11 @@ export interface AccountsService {
   fetch(request: Request): Promise<Response>;
 }
 
-/** `emailVerified` is false unless the other worker says true in so many words. */
-export type Who = { kind: "person"; userId: string; emailVerified: boolean } |{ kind: "nobody" } | { kind: "unknown" };
+/**
+ * `emailVerified` is false unless the other worker says true in so many words. `email` is the address of the
+ * account, or null when the other worker did not say one: only the payment page is told it (billing.ts).
+ */
+export type Who = { kind: "person"; userId: string; emailVerified: boolean; email: string | null } | { kind: "nobody" } | { kind: "unknown" };
 
 export const SESSION_PATH = "/api/public/auth/session";
 export const SESSION_TIMEOUT_MS = 3000;
@@ -45,6 +48,7 @@ export async function whoIs(accounts: AccountsService | undefined, request: Requ
 /** `null` is how the other worker says "nobody". Anything else that is not a user with an id is an answer nobody can read. */
 function readUser(user: unknown): Who {
   if (user === null) return { kind: "nobody" };
-  const { id, emailVerified } = (user && typeof user === "object" ? user : {}) as { id?: unknown; emailVerified?: unknown };
-  return typeof id === "string" && id.length > 0 ? { kind: "person", userId: id, emailVerified: emailVerified === true } : { kind: "unknown" };
+  const { id, emailVerified, email } = (user && typeof user === "object" ? user : {}) as { id?: unknown; emailVerified?: unknown; email?: unknown };
+  if (typeof id !== "string" || id.length === 0) return { kind: "unknown" };
+  return { kind: "person", userId: id, emailVerified: emailVerified === true, email: typeof email === "string" && email.includes("@") && email.length <= 320 ? email : null };
 }

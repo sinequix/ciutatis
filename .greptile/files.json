@@ -145,7 +145,7 @@
     },
     {
       "path": "rules/company-scope-exceptions.mdc",
-      "description": "The known instance-wide data (announcement dismissals, publication-ID registry, personal workspace preferences, sidebar company order) and the conditions that keep company boundaries intact.",
+      "description": "The known instance-wide data (announcement dismissals, publication-ID registry, personal workspace preferences, sidebar company order, server metrics snapshot, a person's saved and published economy panels, a person's paid subscription to the public site) and the conditions that keep company boundaries intact.",
       "scope": [
         "packages/db/src/schema/announcement_dismissals.ts",
         "packages/shared/src/announcements.ts",
@@ -159,7 +159,21 @@
         "packages/db/src/schema/user_sidebar_preferences.ts",
         "packages/shared/src/types/sidebar-preferences.ts",
         "server/src/routes/sidebar-preferences.ts",
-        "server/src/services/sidebar-preferences.ts"
+        "server/src/services/sidebar-preferences.ts",
+        "server/src/routes/instance-server-metrics.ts",
+        "server/src/services/server-metrics.ts",
+        "packages/db-cloudflare/src/schema/economy_panels.ts",
+        "packages/db-cloudflare/src/schema/economy_shares.ts",
+        "workers/economy/src/panels.ts",
+        "workers/economy/src/shares.ts",
+        "workers/economy/src/http.ts",
+        "workers/economy/src/session.ts",
+        "packages/db-cloudflare/src/schema/account_subscriptions.ts",
+        "workers/economy/src/entitlement.ts",
+        "workers/economy/src/quota.ts",
+        "workers/economy/src/billing.ts",
+        "workers/economy/src/billing-rebill.ts",
+        "workers/economy/src/billing-webhooks.ts"
       ]
     },
     {

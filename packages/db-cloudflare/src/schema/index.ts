@@ -40,6 +40,7 @@ export { pluginCompanySettings } from "./plugin_company_settings.js";
 
 // Unchanged exports
 export { authUsers, authSessions, authAccounts, authVerifications } from "./auth.js";
+export { accountSubscriptions, billingEvents } from "./account_subscriptions.js";
 export { economyPanels } from "./economy_panels.js";
 export { economyProfiles, economyShareReports, economyShares } from "./economy_shares.js";
 export { instanceSettings } from "./instance_settings.js";

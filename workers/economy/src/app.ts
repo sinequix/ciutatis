@@ -18,16 +18,20 @@ import {
 import { Hono, type Context } from "hono";
 
 import type { EconomyGuide } from "./agent.js";
+import { billingWebhookRoutes } from "./billing-webhooks.js";
+import { subscriptionRoutes, type SubscriptionEnv } from "./billing.js";
 import { meterModel, spendFromBudget, type BudgetNamespace } from "./budget.js";
 import { DecisionUnavailable, PANEL_KEY, decide, shape, type DecisionModel } from "./decide.js";
+import { admitSubscriber, gateOn, type EntitlementEnv } from "./entitlement.js";
 import { guideResponse } from "./guide-http.js";
 import { panelRoutes, type PanelsEnv } from "./panels.js";
+import { parseQuota, refundQuota, spendFromQuota, type QuotaAnswer } from "./quota.js";
 import { admitRateLimit, applyRateLimitHeaders, type RateLimitAnswer } from "./rate-limit.js";
 import { networkOf, ownShareRoutes, profileRoutes, shareRoutes } from "./shares.js";
 import { writeFormula } from "./written.js";
 
 /** `ACCOUNTS`, `ECONOMY_PANEL_ORIGINS` and `SHARES`, for the panels people save and publish, are described in http.ts and shares.ts. */
-export interface EconomyEnv extends PanelsEnv {
+export interface EconomyEnv extends PanelsEnv, EntitlementEnv, SubscriptionEnv {
   DB: D1Database;
   /** Every download and the snapshots built from them. Private: it has no public address. */
   RAW?: R2Bucket;
@@ -59,6 +63,13 @@ export interface EconomyEnv extends PanelsEnv {
    * single request makes about ten. Defaults to 500.
    */
   ECONOMY_DECIDE_DAILY_CAP?: string;
+  /**
+   * Model runs a UTC day and a UTC month for one person who pays (quota.ts), when the paid gate is on
+   * (`ECONOMY_DECIDE_PAID`, in entitlement.ts). A missing or invalid value is 0: no run. They divide the worker's
+   * daily cap among the people who pay and never add to it.
+   */
+  ECONOMY_DECIDE_USER_DAILY?: string;
+  ECONOMY_DECIDE_USER_MONTHLY?: string;
 }
 
 /** Reports of one connection in ten minutes. */
@@ -101,25 +112,53 @@ function jsonError(error: unknown): Response {
  * One of the three routes that call a model. The order is the point: the body is read and checked, `answer` looks in
  * the cache, and only a run of the model asks the two limits (`meterModel`). A request that is not a message, or that
  * was answered in the last day, spends nothing and is not counted against its address.
+ *
+ * Before any of that, and after the 404 of a worker whose routes are off, comes the paid gate (entitlement.ts): who
+ * is not signed in, or has not paid, gets no further. For who did, the window is the person's and not the address's,
+ * and a run is taken from the person's quota and then from the worker's day.
  */
 function modelRoute(env: EconomyEnv, hits: string, answer: (env: EconomyEnv, body: { message: string; whole?: unknown }) => Promise<unknown>) {
   return async (c: Context): Promise<Response> => {
     if (env.ECONOMY_DECIDE_ENABLED !== "true" || !env.AI) return c.json({ error: "not found" }, 404);
     if (Number(c.req.header("content-length") ?? "0") > MAX_MESSAGE_BYTES) return c.json({ error: "too large" }, 413);
-    const key = clientAddress(c.req.header("cf-connecting-ip"));
+    // With the gate, the one who asks is a person who paid, and the limits below are that person's, not an address's.
+    let subscriber: string | null = null;
+    if (gateOn(env)) {
+      // The answer depends on who asks and on what they paid: nothing in between may keep it.
+      c.header("cache-control", "no-store");
+      const admission = await admitSubscriber(env, c.req.raw);
+      if (!admission.ok) return c.json({ error: admission.error, reason: admission.reason }, admission.status);
+      subscriber = admission.userId;
+    }
+    const key = subscriber ? `user:${subscriber}` : clientAddress(c.req.header("cf-connecting-ip"));
     let limited: RateLimitAnswer | null = null;
+    let spentPeriod: QuotaAnswer["period"];
     const metered = meterModel(
       env.AI,
       async () => {
         limited = await admitAddress(env, hits, key, decideLimit(env));
         return limited.ok;
       },
-      (runs) => spendFromBudget(env.ECONOMY_DECIDE_BUDGET, env.ECONOMY_DECIDE_DAILY_CAP, runs),
+      async (runs) => {
+        if (!subscriber) return spendFromBudget(env.ECONOMY_DECIDE_BUDGET, env.ECONOMY_DECIDE_DAILY_CAP, runs);
+        // The person's own runs first: somebody who has none left takes nothing from everybody's day.
+        const caps = { daily: parseQuota(env.ECONOMY_DECIDE_USER_DAILY), monthly: parseQuota(env.ECONOMY_DECIDE_USER_MONTHLY) };
+        const own = await spendFromQuota(env.ECONOMY_DECIDE_BUDGET, subscriber, caps, runs);
+        if (!own.ok) {
+          spentPeriod = own.period;
+          return { ok: false, reason: "user-quota" as const };
+        }
+        const all = await spendFromBudget(env.ECONOMY_DECIDE_BUDGET, env.ECONOMY_DECIDE_DAILY_CAP, runs);
+        // Runs that were not made are not the person's: without this, a day the worker has spent would spend theirs too.
+        if (!all.ok) await refundQuota(env.ECONOMY_DECIDE_BUDGET, subscriber, runs);
+        return all;
+      },
     );
     // The page reads `reason` to say which limit it was. `error` keeps the text it always had.
     const refused = (): Response | null => {
       const reason = metered.refusal();
       if (!reason) return null;
+      if (reason === "user-quota") return c.json({ error: "user limit", reason, ...(spentPeriod ? { period: spentPeriod } : {}) }, 429);
       const response = c.json({ error: reason === "daily-cap" ? "daily limit" : "rate limit", reason }, 429);
       return reason === "rate-limit" && limited ? applyRateLimitHeaders(response, limited) : response;
     };
@@ -263,6 +302,10 @@ export function createEconomyApp(store: EconomyStore, env: EconomyEnv): Hono {
   // What they published, the name they publish under, and what anybody with a link reads.
   app.route("/api/economy/me/shares", ownShareRoutes(env));
   app.route("/api/economy/me/profile", profileRoutes(env));
+  // The subscription that opens the model routes: what a person has, starting one and cancelling it. The second is
+  // where the payment provider says what was paid, signed. Both answer 404 until the worker is told how to charge.
+  app.route("/api/economy/me/subscription", subscriptionRoutes(env));
+  app.route("/api/economy/billing", billingWebhookRoutes(env));
   app.route("/api/economy/shares", shareRoutes(env, (address) => admitAddress(env, "report", networkOf(clientAddress(address)), REPORT_LIMIT)));
 
   // The snapshot the panel draws, read from the bucket.

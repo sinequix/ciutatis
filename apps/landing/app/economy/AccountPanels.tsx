@@ -4,6 +4,7 @@ import { routePath, type Locale } from "../../lib/routes";
 import { Dialog } from "./Dialog";
 import { MyPanels } from "./MyPanels";
 import { MyShares } from "./MyShares";
+import { MySubscription } from "./MySubscription";
 import { SHELF_KEY, unsavedIn } from "./saved";
 import { SAVING } from "./saved-api";
 import { SAVED_COPY } from "./saved-copy";
@@ -57,6 +58,10 @@ export default function AccountPanels({
   const economy = routePath(locale, "economy");
   return (
     <section>
+      {/* Above the panels: somebody who comes back from paying looks for this first. It draws nothing on a site that does not charge. */}
+      <div className="mb-8 empty:hidden">
+        <MySubscription key={owner} person={owner} locale={locale} onOtherPerson={onOtherPerson} />
+      </div>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <h2 className="font-serif text-lg font-medium text-[var(--ink)]">{t.myPanels}</h2>
         <a className="ghost-button" href={economy}>

@@ -1,4 +1,5 @@
 import type { DecisionModel } from "./decide.js";
+import type { QuotaAnswer } from "./quota.js";
 import type { RateLimitAnswer } from "./rate-limit.js";
 
 /**
@@ -33,6 +34,10 @@ export interface BudgetCounter {
   take(day: string, cap: number, runs?: number): Promise<BudgetAnswer>;
   /** Per-address window. Missing on older fakes: the worker then keeps the window in isolate memory. */
   admit?(limit: number, windowMs: number, now?: number): Promise<RateLimitAnswer>;
+  /** One person's runs of the day and of the month (quota.ts), taken together or not at all. Missing on older fakes: the person is refused. */
+  takePerson?(day: string, month: string, daily: number, monthly: number, runs: number): Promise<QuotaAnswer>;
+  /** Undoes a `takePerson` whose runs were not made. */
+  giveBack?(day: string, month: string, runs: number): Promise<void>;
 }
 
 export interface BudgetNamespace {
@@ -79,8 +84,17 @@ export async function spendFromBudget(
   }
 }
 
-/** Why a request got no model: its address asked too much, or the day's runs are spent. It travels in the 429. */
-export type Refusal = "rate-limit" | "daily-cap";
+/**
+ * Why a request got no model: its address or its person asked too much, the person's own runs are spent, or the
+ * day's runs of the whole worker are. It travels in the 429.
+ */
+export type Refusal = "rate-limit" | "user-quota" | "daily-cap";
+
+/** What `spend` answers. `reason` says which count refused; without it, it was the worker's day. */
+export interface SpendAnswer {
+  ok: boolean;
+  reason?: Refusal;
+}
 
 export interface MeteredModel {
   model: DecisionModel;
@@ -93,7 +107,7 @@ export interface MeteredModel {
  * `spend` for every group of runs started together (the questions of one decision), in one call to the counter.
  * After a refusal the request makes no more runs, not even one that would fit.
  */
-export function meterModel(ai: DecisionModel, admit: () => boolean | Promise<boolean>, spend: (runs: number) => Promise<BudgetAnswer>): MeteredModel {
+export function meterModel(ai: DecisionModel, admit: () => boolean | Promise<boolean>, spend: (runs: number) => Promise<SpendAnswer>): MeteredModel {
   let refusal: Refusal | null = null;
   let admitted = false;
   let group: { runs: number; open: Promise<boolean> } | null = null;
@@ -105,8 +119,9 @@ export function meterModel(ai: DecisionModel, admit: () => boolean | Promise<boo
       return false;
     }
     admitted = true;
-    if ((await spend(runs)).ok) return true;
-    refusal = "daily-cap";
+    const spent = await spend(runs);
+    if (spent.ok) return true;
+    refusal = spent.reason ?? "daily-cap";
     return false;
   };
   const enter = (): Promise<boolean> => {
