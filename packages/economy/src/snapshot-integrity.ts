@@ -139,11 +139,16 @@ export function inspectPackedSnapshot(value: unknown): SnapshotIntegrity {
 }
 
 /** Content that matters for a refresh: series, columns and runs. Vintage and generatedAt are ignored. */
+/**
+ * The content of a packed file as one text. The place of an entry in a list is not content: a file written
+ * before the series had a fixed order holds them in the order their downloads ended. The lists are sorted
+ * here, so the same entries in other places compare as equal.
+ */
 export function snapshotContentKey(packed: PackedSnapshot): string {
   return JSON.stringify({
-    series: packed.series,
-    data: packed.data,
-    runs: packed.runs,
+    series: [...packed.series].sort((a, b) => a.id.localeCompare(b.id)),
+    data: [...packed.data].sort((a, b) => a.id.localeCompare(b.id)),
+    runs: [...packed.runs].sort((a, b) => a.sourceId.localeCompare(b.sourceId)),
   });
 }
 

@@ -99,6 +99,28 @@ describe("packed snapshot integrity", () => {
     assert.match(formatVintageSummary(summary), /Vintage: 2026-12-18 → 2026-12-27/);
   });
 
+  it("ignores the order of the lists when comparing content", () => {
+    // The refresh of 2027-01-01 wrote the same 337 series with 21 of them in other places, and a pull request with no new data.
+    const before = packedFixture({
+      runs: [
+        { sourceId: "bcra-monetarias", ok: true, detail: "fetched", rows: 2 },
+        { sourceId: "datosgobar-series", ok: true, detail: "fetched", rows: 2 },
+      ],
+    });
+    const after: PackedSnapshot = {
+      ...before,
+      generatedAt: "2026-12-18T04:00:00.000Z",
+      series: [...before.series].reverse(),
+      data: [...before.data].reverse(),
+      runs: [...before.runs].reverse(),
+    };
+    assert.equal(snapshotsDiffer(before, after), false);
+
+    // A changed field of one series is still a change.
+    const retitled: PackedSnapshot = { ...after, series: after.series.map((item, index) => (index === 0 ? { ...item, title: `${item.title} (rev.)` } : item)) };
+    assert.equal(snapshotsDiffer(before, retitled), true);
+  });
+
   it("rejects a snapshot that drops a published series", () => {
     const packed = packedFixture();
     packed.series = packed.series.slice(1);

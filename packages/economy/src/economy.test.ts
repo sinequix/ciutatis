@@ -217,6 +217,28 @@ describe("parsers", () => {
     assert.equal(snapshot.observations.length, 0);
   });
 
+  it("lists the series of a source in catalog order, whichever answer arrives first", async () => {
+    // Series are read a few at a time. The first one asked answers last here, as a slow source does.
+    const paged = PUBLISHED_SERIES.filter((item) => item.sourceId === "datosgobar-series");
+    const slow = encodeURIComponent(paged[0]?.sourceKey ?? "");
+    const fetchImpl = (async (input: Parameters<typeof fetch>[0]) => {
+      if (String(input).includes(`ids=${slow}&`)) await new Promise((resolve) => setTimeout(resolve, 40));
+      return new Response(JSON.stringify({ data: [["2024-01-02", 1]] }), { status: 200 });
+    }) as typeof fetch;
+    const snapshot = await backfill(new MemoryStore(), {
+      from: "2003-01-01",
+      to: "2024-01-03",
+      vintage: "2024-01-03",
+      fetchImpl,
+      only: ["datosgobar-series"],
+    });
+    assert.equal(snapshot.runs[0]?.ok, true);
+    assert.deepEqual(
+      snapshot.series.map((item) => item.id),
+      paged.map((item) => item.id),
+    );
+  });
+
   it("parses bond yield columns and skips empty cells", () => {
     const csv = [
       "indice_tiempo,aa26_cotizacion,aa26_yield,aa26_ppv_en_anios",
