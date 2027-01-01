@@ -8,7 +8,7 @@ import { fxShockOnPesoStock, purchaseVersusStock, purchasesOff, rebaseRealExchan
 import { allowRequest, guide } from "./guide.js";
 import { parseArgentinaDatos, parseBcraDetail, parseBcraFx, parseBondCsv, parseDatosGobAr, parseImfGrowth, parseWorldBankGrowth, parseWorldBankMonthly } from "./parse.js";
 import { MemoryStore } from "./store.js";
-import { EconomyInputError, isSeriesId, parseSeriesIds, tokensMatch } from "./validate.js";
+import { EconomyInputError, isSeriesId, parseSeriesIds, todayInArgentina, tokensMatch } from "./validate.js";
 
 const VINTAGE = "2026-12-18";
 
@@ -143,6 +143,51 @@ describe("parsers", () => {
     ]);
     assert.ok(snapshot.series.every(isUnofficialSeries));
     assert.ok(snapshot.series.every((item) => /no oficial/.test(item.publisher) && /argentinadatos\.com/.test(item.license)));
+  });
+
+  it("asks the BCRA for quotes up to the day in Argentina, not the day in UTC", async () => {
+    assert.equal(todayInArgentina(new Date("2027-01-01T02:59:59Z")), "2026-12-31");
+    assert.equal(todayInArgentina(new Date("2027-01-01T03:00:00Z")), "2027-01-01");
+
+    // The BCRA answers 400 to a `fechaHasta` after its own today, and UTC runs three hours ahead of Argentina.
+    const run = async (now: string, from: string) => {
+      const today = todayInArgentina(new Date(now));
+      const asked: string[] = [];
+      const fetchImpl = (async (input: Parameters<typeof fetch>[0]) => {
+        const query = String(input).split("?")[1] ?? "";
+        asked.push(query);
+        const since = /fechaDesde=([\d-]+)/.exec(query)?.[1] ?? "";
+        const until = /fechaHasta=([\d-]+)/.exec(query)?.[1] ?? "";
+        if (until > today || since > until) {
+          return new Response(JSON.stringify({ status: 400, errorMessages: ["Parámetro erróneo: La fecha no puede ser mayor al día actual."] }), { status: 400 });
+        }
+        return new Response(JSON.stringify({ results: [{ fecha: "2026-12-30", detalle: [{ codigoMoneda: "USD", tipoCotizacion: 1450 }] }] }), { status: 200 });
+      }) as typeof fetch;
+      const snapshot = await backfill(new MemoryStore(), {
+        from,
+        to: "2027-01-01",
+        vintage: "2027-01-01",
+        now: new Date(now),
+        fetchImpl,
+        only: ["bcra-cambiarias"],
+      });
+      return { run: snapshot.runs[0], asked };
+    };
+
+    // 00:42 UTC on 1 January is 21:42 on 31 December in Argentina.
+    const evening = await run("2027-01-01T00:42:00Z", "2026-12-30");
+    assert.deepEqual(evening.run, { sourceId: "bcra-cambiarias", ok: true, detail: "fetched", rows: 1 });
+    assert.deepEqual(evening.asked, ["fechaDesde=2026-12-30&fechaHasta=2026-12-31&limit=1000"]);
+
+    // At noon UTC both days agree, so the day asked is the one the run was given.
+    const noon = await run("2027-01-01T12:00:00Z", "2026-12-30");
+    assert.equal(noon.run?.ok, true);
+    assert.deepEqual(noon.asked, ["fechaDesde=2026-12-30&fechaHasta=2027-01-01&limit=1000"]);
+
+    // A window that ends on the day in Argentina is the last one: no window starts after it.
+    const exact = await run("2027-01-01T00:42:00Z", "2025-12-31");
+    assert.equal(exact.run?.ok, true);
+    assert.deepEqual(exact.asked, ["fechaDesde=2025-12-31&fechaHasta=2026-12-31&limit=1000"]);
   });
 
   it("fails a paged series whose full pages do not move forward, and says so in the run", async () => {
