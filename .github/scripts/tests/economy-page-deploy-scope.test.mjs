@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { SNAPSHOT_PATH, blockingPaths, isOutsideThePageBuild } from "./economy-page-deploy-scope.mjs";
+import { SNAPSHOT_PATH, blockingPaths, isOutsideThePageBuild } from "../economy-page-deploy-scope.mjs";
 
 test("the snapshot, docs, workflows and tests do not block the page deploy", () => {
   const paths = [

@@ -18,6 +18,16 @@ name: Economy data refresh
 #            main differs from the live page in the snapshot only.
 #
 # `publish` and `page` run only on main, in the environment economy-production.
+# That environment must exist and allow only main BEFORE a run on main: GitHub
+# makes a missing environment with no branch rule, and a run on any pushed
+# branch uses that branch's copy of this file.
+#
+# Two repository variables turn the writes on. Both are off when not "true":
+#   ECONOMY_REFRESH_MERGE  `land` merges the pull request. Off: it opens the
+#                          pull request with its checks and a person merges.
+#   ECONOMY_PAGE_ACTIVATE  `page` makes the new version live. Off: it uploads
+#                          the version and stops.
+#
 # On any other branch a run is a rehearsal: it rebuilds the file, plans the
 # publish and builds the page, and it writes nothing.
 #
@@ -158,6 +168,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       actions: write
+      checks: read
       contents: write
       pull-requests: write
     env:
@@ -176,8 +187,18 @@ jobs:
         env:
           EXPECTED_SHA256: ${{ needs.refresh.outputs.sha256 }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          MERGE_IS_ON: ${{ vars.ECONOMY_REFRESH_MERGE }}
         run: |
           set -euo pipefail
+          if [ "$MERGE_IS_ON" = "true" ]; then
+            who="The run that opened this pull request merges it: $RUN_URL"
+            how="That run checked the file, starts the three required checks on this branch, and merges this commit only when they pass. It then writes the file to the bucket and deploys the page (\`docs/DEPLOY.md\`, \"Economy snapshot\")."
+            fallback="If the run stopped before the merge, close and reopen this pull request to start the checks, compare the numbers, and merge it by hand."
+          else
+            who="A person merges this pull request. The run that opened it: $RUN_URL"
+            how="That run checked the file and starts the three required checks on this branch. It does not merge, because the repository variable \`ECONOMY_REFRESH_MERGE\` is not \`true\`."
+            fallback="Compare the numbers and merge it. The next run writes the file to the bucket and deploys the page, or do that by hand (\`docs/DEPLOY.md\`, \"Economy snapshot\"). If the three checks are missing, close and reopen this pull request."
+          fi
           actual=$(sha256sum < "$RUNNER_TEMP/economy-refresh/panel.json" | cut -d' ' -f1)
           if [ "$actual" != "$EXPECTED_SHA256" ]; then
             echo "::error::The file from the refresh job is not the file that job checked."
@@ -197,9 +218,9 @@ jobs:
             "The connectors read official sources (BCRA, datos.gob.ar / SSPM, IMF, World Bank) and the other published series already in the catalog." \
             "Workers AI stayed off (\`ECONOMY_DECIDE_ENABLED=false\`)." \
             "" \
-            "The run that opened this pull request merges it: $RUN_URL" \
-            "That run checked the file, starts the three required checks on this branch, and merges this commit only when they pass. It then writes the file to the bucket and deploys the page (\`docs/DEPLOY.md\`, \"Economy snapshot\")." \
-            "If the run stopped before the merge, close and reopen this pull request to start the checks, compare the numbers, and merge it by hand." \
+            "$who" \
+            "$how" \
+            "$fallback" \
             "" \
             '```' \
             "$summary" \
@@ -264,8 +285,18 @@ jobs:
               exit 1
             fi
           done
+      - name: Leave the merge to a person
+        if: vars.ECONOMY_REFRESH_MERGE != 'true'
+        env:
+          NUMBER: ${{ steps.pr.outputs.number }}
+        run: |
+          echo "::notice title=Refresh not merged::Pull request #$NUMBER has its three checks. The repository variable ECONOMY_REFRESH_MERGE is not \"true\", so a person merges it and does the steps of docs/DEPLOY.md, \"Economy snapshot\", \"By hand\"."
       - name: Merge the commit this run pushed
         id: merge
+        # Off until the repository variable ECONOMY_REFRESH_MERGE is "true".
+        # A merge with no publish after it leaves the site behind main, so
+        # `publish` fails without its keys once this is on.
+        if: vars.ECONOMY_REFRESH_MERGE == 'true'
         env:
           NUMBER: ${{ steps.pr.outputs.number }}
           SHA: ${{ steps.pr.outputs.sha }}
@@ -301,10 +332,11 @@ jobs:
   # job uploads only the bytes that `refresh` checked.
   publish:
     needs: [refresh, land]
+    # After a merge by this run, or when nothing changed and the bucket is behind main.
     if: >-
       always() && github.ref == 'refs/heads/main' &&
       needs.refresh.result == 'success' && needs.refresh.outputs.publish == 'true' &&
-      (needs.land.result == 'success' || needs.land.result == 'skipped')
+      (needs.land.result == 'skipped' || (needs.land.result == 'success' && needs.land.outputs.merge_sha != ''))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: economy-production
@@ -330,11 +362,18 @@ jobs:
           BUCKET: ciutatis-economy-raw
           EXPECTED_SHA256: ${{ needs.refresh.outputs.sha256 }}
           EXPECTED_VINTAGE: ${{ needs.refresh.outputs.vintage }}
+          MERGE_IS_ON: ${{ vars.ECONOMY_REFRESH_MERGE }}
         run: |
           set -euo pipefail
           if [ -z "${AWS_ACCESS_KEY_ID:-}" ] || [ -z "${AWS_SECRET_ACCESS_KEY:-}" ]; then
-            echo "::warning title=Snapshot not published::The environment economy-production has no ECONOMY_R2_ACCESS_KEY_ID and ECONOMY_R2_SECRET_ACCESS_KEY. ciutatis.com still serves the earlier copy. Publish by hand: docs/DEPLOY.md, \"Economy snapshot\"."
+            missing="The environment economy-production has no ECONOMY_R2_ACCESS_KEY_ID and ECONOMY_R2_SECRET_ACCESS_KEY. ciutatis.com still serves the earlier copy. Publish by hand: docs/DEPLOY.md, \"Economy snapshot\"."
             echo "published=false" >> "$GITHUB_OUTPUT"
+            if [ "$MERGE_IS_ON" = "true" ]; then
+              # The run merges new data by itself, so a missing publish must not pass as green.
+              echo "::error title=Snapshot not published::$missing"
+              exit 1
+            fi
+            echo "::warning title=Snapshot not published::$missing"
             exit 0
           fi
           actual=$(sha256sum < "$SNAPSHOT" | cut -d' ' -f1)
@@ -368,12 +407,13 @@ jobs:
 
   # Builds the landing page from main and deploys it. The page carries a copy
   # of the snapshot for the case that the route above does not answer.
+  # On main it follows each publish, also the publish of a file that a person merged.
   page:
     needs: [refresh, land, publish]
     if: >-
       always() && needs.refresh.result == 'success' &&
       (github.ref != 'refs/heads/main' ||
-        (needs.land.result == 'success' && (needs.publish.result == 'success' || needs.publish.result == 'skipped')))
+        (needs.publish.result == 'success' && needs.publish.outputs.published == 'true'))
     runs-on: ubuntu-latest
     timeout-minutes: 40
     # A branch other than main may not use the environment, and a rehearsal
@@ -395,11 +435,9 @@ jobs:
           node-version: 24
           cache: pnpm
       - name: Install workspace dependencies
-        run: |
-          if ! pnpm install --frozen-lockfile --ignore-scripts; then
-            pnpm install --no-frozen-lockfile --ignore-scripts
-            git checkout -- pnpm-lock.yaml
-          fi
+        # From the lockfile only. A page that goes live with no person in
+        # between must not be built from versions that were resolved now.
+        run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Decide whether this run may deploy the page
         id: decide
         env:
@@ -408,7 +446,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          node --test .github/scripts/economy-page-deploy-scope.test.mjs
+          node --test .github/scripts/tests/economy-page-deploy-scope.test.mjs
           skip() {
             echo "::warning title=Page not deployed::$1 Deploy the page by hand: docs/DEPLOY.md, \"ciutatis-web\"."
             echo "mode=skip" >> "$GITHUB_OUTPUT"
@@ -440,6 +478,11 @@ jobs:
           fi
           status=$(jq -r .status "$compare")
           count=$(jq -r '.files | length' "$compare")
+          if [ "$status" = "identical" ]; then
+            echo "::notice title=Page not deployed::The live page is already from main $live_sha."
+            echo "mode=skip" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ "$status" != "ahead" ] || [ "$count" -ge 300 ]; then
             skip "main is not a short step ahead of the live commit $live_sha (status $status, $count files)."
           fi
@@ -467,14 +510,21 @@ jobs:
         run: |
           set -euo pipefail
           pnpm exec opennextjs-cloudflare upload 2>&1 | tee "$RUNNER_TEMP/upload.log"
-          version=$(grep -oE 'Worker Version ID: [0-9a-f-]{36}' "$RUNNER_TEMP/upload.log" | tail -1 | awk '{print $4}')
-          preview=$(grep -oE 'Version Preview URL: https://[a-z0-9.-]+\.workers\.dev' "$RUNNER_TEMP/upload.log" | tail -1 | awk '{print $4}')
+          # `|| true`: a missing line must reach the message below, not end the step here.
+          version=$(grep -oE 'Worker Version ID: [0-9a-f-]{36}' "$RUNNER_TEMP/upload.log" | tail -1 | awk '{print $4}' || true)
+          preview=$(grep -oE 'Version Preview URL: https://[a-z0-9.-]+\.workers\.dev' "$RUNNER_TEMP/upload.log" | tail -1 | awk '{print $4}' || true)
           if [ -z "$version" ] || [ -z "$preview" ]; then
             echo "::error title=Page not deployed::The upload printed no version id or no preview URL."
             exit 1
           fi
           for path in / /economy /es/economia; do
-            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 "$preview$path")
+            # A new version can answer late.
+            code=000
+            for _ in 1 2 3 4 5 6; do
+              code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 "$preview$path" || true)
+              if [ "$code" = "200" ]; then break; fi
+              sleep 10
+            done
             echo "preview $code $path"
             if [ "$code" != "200" ]; then
               echo "::error title=Page not deployed::The preview of version $version answers $code for $path. The live page is unchanged."
