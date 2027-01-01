@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { accountCopy, accountError } from "../app/account/copy";
-import { accountHref, fetchDeletePreview, parseAccountLink, postAccount, returnPathFrom, safeReturnPath, takeAccountLink } from "./account";
+import { accountHref, fetchDeletePreview, parseAccountLink, passwordRefused, postAccount, returnPathFrom, safeReturnPath, takeAccountLink } from "./account";
 
 const origin = "https://ciutatis.com";
 const token = "a".repeat(43);
@@ -125,6 +125,28 @@ test("reads what an account leaves behind, and says nothing when the worker did 
   assert.equal(await fetchDeletePreview(), null);
   globalThis.fetch = async () => Response.json({ code: "signed_out" }, { status: 401 });
   assert.equal(await fetchDeletePreview(), null);
+});
+
+test("only the answer that the password was wrong has it typed again", async () => {
+  const answered = async (code: string, status: number) => {
+    globalThis.fetch = async () => Response.json({ code }, { status });
+    return postAccount("/delete-account", { password: "x" });
+  };
+  assert.equal(passwordRefused(await answered("invalid_credentials", 400)), true);
+  // The password was right, or nobody looked at it: the person tries again with what they typed.
+  for (const [code, status] of [
+    ["rate_limited", 429],
+    ["needs_admin", 409],
+    ["subscription_open", 409],
+    ["payment_confirming", 409],
+    ["economy_unavailable", 503],
+    ["storage_unavailable", 503],
+    ["failed", 500],
+  ] as const) {
+    assert.equal(passwordRefused(await answered(code, status)), false, code);
+  }
+  assert.equal(passwordRefused({ ok: false, code: "generic", waitMinutes: 1 }), false);
+  assert.equal(passwordRefused({ ok: true, data: {} }), false);
 });
 
 test("both languages explain the same errors, and an unknown one is generic", () => {

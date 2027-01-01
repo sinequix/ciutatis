@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { fetchDeletePreview, postAccount, type DeletePreview } from "../../lib/account";
+import { fetchDeletePreview, passwordRefused, postAccount, type DeletePreview } from "../../lib/account";
 import type { Locale } from "../../lib/routes";
 import { deleteAccountError } from "./copy";
 import { DeleteAccountView, type DeleteAccountViewProps } from "./DeleteAccountView";
@@ -40,7 +40,7 @@ export function DeleteAccount({ locale, onDeleted }: { locale: Locale; onDeleted
     const answer = await postAccount<{ deleted?: boolean }>("/delete-account", { password, withdrawText });
     setBusy(false);
     if (answer.ok && answer.data.deleted === true) return onDeleted();
-    setPassword("");
+    if (passwordRefused(answer)) setPassword("");
     setError(deleteAccountError(locale, answer.ok ? "generic" : answer.code, answer.ok ? 1 : answer.waitMinutes));
   }
 

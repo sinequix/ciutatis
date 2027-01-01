@@ -121,6 +121,15 @@ export async function postAccount<T>(path: string, body: Record<string, unknown>
   }
 }
 
+/**
+ * Whether the worker said that the password typed is not the account's. Only then is the field emptied for it to be
+ * typed again. After any other answer the password was right or nobody looked at it, and the person tries again
+ * with what they typed.
+ */
+export function passwordRefused(answer: AccountAnswer<unknown>): boolean {
+  return !answer.ok && answer.code === "invalid_credentials";
+}
+
 async function getAccount<T>(path: string): Promise<T | null> {
   try {
     const response = await fetch(`/api/public/auth${path}`, { credentials: "include" });

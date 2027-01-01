@@ -1,6 +1,8 @@
-import { and, desc, eq, like, or, sql } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, like, or, sql, type SQL } from "drizzle-orm";
 import {
+  activityLog,
   agents,
+  authUsers,
   companies,
   companyLogos,
   issueComments,
@@ -8,6 +10,7 @@ import {
   publicRequestUpdates,
   publicRequests,
   tenantInstances,
+  type Db,
 } from "@ciutatis/db-cloudflare";
 import type {
   PublicIntakeMode,
@@ -212,6 +215,34 @@ export function withoutContact(description: string): string {
 export function withoutReport(description: string, text: string): string {
   const at = reportStart(description);
   return at === -1 ? text : `${description.slice(0, at)}\n${REPORT_HEADING}\n\n${text}`;
+}
+
+/**
+ * One entry in the history of each request `whose` finds, for the institution to read why nobody answers there any
+ * more: the account that sent it was deleted. It is one statement however many requests there are, and it finds
+ * them when it runs. A request of an institution without a government gets none: the log has no row without one.
+ */
+export function logRequesterGone(db: Db, whose: SQL, { withdrawText, now }: { withdrawText: boolean; now: string }) {
+  const entry = {
+    id: sql`lower(hex(randomblob(16)))`,
+    companyId: sql`${publicRequests.companyId}`,
+    governmentId: sql`${companies.governmentId}`,
+    actorType: sql`'system'`,
+    actorId: sql`'account-deletion'`,
+    action: sql`'issue.requester_account_deleted'`,
+    entityType: sql`'issue'`,
+    entityId: sql`${publicRequests.issueId}`,
+    agentId: sql`null`,
+    runId: sql`null`,
+    details: sql`${JSON.stringify({ source: "public_portal", textWithdrawn: withdrawText })}`,
+    createdAt: sql`${now}`,
+  } satisfies Record<keyof typeof activityLog.$inferSelect, SQL>;
+  // The insert names every column of the table, in the table's order: so does this.
+  const values = Object.keys(getTableColumns(activityLog)).map((column) => entry[column as keyof typeof entry]);
+  return db.insert(activityLog).select(sql`
+    select ${sql.join(values, sql`, `)}
+    from ${publicRequests} inner join ${companies} on ${companies.id} = ${publicRequests.companyId}
+    where ${whose} and ${companies.governmentId} is not null`);
 }
 
 function toInstitutionSummary(row: {
@@ -462,7 +493,8 @@ export function publicPortalService(db: any) {
 
   async function createPublicRequest(
     input: PublicRequestCreateInput & { ownerUserId?: string | null },
-    options: { workersAiEnabled?: boolean } = {},
+    /** `ownerSignedIn`: the owner is an account that signed in, so it had a row among the accounts when this began. */
+    options: { workersAiEnabled?: boolean; ownerSignedIn?: boolean } = {},
   ) {
     if (input.submissionMode === "account" && !input.ownerUserId) {
       throw forbidden("Signed-in account required for account-mode submissions");
@@ -506,11 +538,13 @@ export function publicPortalService(db: any) {
     const issueId = crypto.randomUUID();
     const now = new Date().toISOString();
 
+    const description = buildPortalIssueDescription(input);
+
     await db.insert(issues).values({
       id: issueId,
       companyId: institution.id,
       title: input.title.trim(),
-      description: buildPortalIssueDescription(input),
+      description,
       status: humanTriage ? "backlog" : "todo",
       priority: input.category === "corruption" ? "high" : "medium",
       assigneeAgentId: assignee?.id ?? null,
@@ -548,6 +582,27 @@ export function publicPortalService(db: any) {
       createdAt: now,
       updatedAt: now,
     });
+
+    // The account may have been deleted while this was written. Its deletion un-names the requests it finds, and
+    // one it did not find is un-named here. The account is looked for once both rows are in: a deletion that comes
+    // after this look finds them. Each statement touches a row only while it still names the account, so a request
+    // that the deletion did find is left as the deletion left it, with its text withdrawn if that was asked.
+    if (input.ownerUserId && options.ownerSignedIn) {
+      const owner = input.ownerUserId;
+      const [account] = await db.select({ id: authUsers.id }).from(authUsers).where(eq(authUsers.id, owner));
+      if (!account) {
+        const gone = new Date().toISOString();
+        const stillTheirs = and(eq(publicRequests.id, publicRequestId), eq(publicRequests.ownerUserId, owner))!;
+        await db.batch([
+          logRequesterGone(db, stillTheirs, { withdrawText: false, now: gone }),
+          db.update(publicRequests).set({ ownerUserId: null, contactName: null, contactEmail: null, updatedAt: gone }).where(stillTheirs),
+          db
+            .update(issues)
+            .set({ createdByUserId: null, description: withoutContact(description), updatedAt: gone })
+            .where(and(eq(issues.id, issueId), eq(issues.createdByUserId, owner))),
+        ]);
+      }
+    }
 
     await appendUpdate({
       publicRequestId,
