@@ -20,6 +20,7 @@
     "backfill": "tsx src/backfill-cli.ts",
     "refresh": "tsx src/refresh-cli.ts",
     "snapshot-check": "tsx src/snapshot-check-cli.ts",
+    "publish-check": "tsx src/publish-check-cli.ts",
     "auctions": "tsx src/auctions-cli.ts",
     "debt-profile": "tsx src/debt-profile-cli.ts"
   },

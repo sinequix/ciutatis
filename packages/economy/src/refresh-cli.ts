@@ -8,6 +8,7 @@ import { packSnapshot, withoutSeries } from "./pack.js";
 import {
   formatVintageSummary,
   inspectPackedSnapshot,
+  refreshRegressions,
   snapshotsDiffer,
   summarizeVintage,
 } from "./snapshot-integrity.js";
@@ -31,6 +32,7 @@ const summaryOut = arg("--summary", "");
 const vintage = arg("--vintage", todayIso());
 const from = arg("--from", PANEL_FROM);
 const lowFrequencyFrom = arg("--low-frequency-from", PANEL_LOW_FREQUENCY_FROM);
+const acceptRegressions = process.argv.includes("--accept-regressions");
 const restrictedIds = new Set(RESTRICTED_SERIES.map((item) => item.id));
 
 if (process.env.ECONOMY_DECIDE_ENABLED === "true") {
@@ -81,6 +83,20 @@ if (summaryOut) {
 if (!changed) {
   process.stdout.write("No series content changed. The snapshot file was left as it was.\n");
   process.exit(0);
+}
+
+// The workflow lands and publishes the new file with no person in between, so a file that
+// loses data stops here and the earlier file stays. See `refreshRegressions`.
+const regressions = previous ? refreshRegressions(previous, open) : [];
+if (regressions.length > 0) {
+  process.stdout.write(`The new file loses data in ${regressions.length} series:\n`);
+  for (const line of regressions.slice(0, 40)) process.stdout.write(`- ${line}\n`);
+  if (regressions.length > 40) process.stdout.write(`- … ${regressions.length - 40} more\n`);
+  if (!acceptRegressions) {
+    process.stderr.write("refresh stopped: a person must look at these series. Pass --accept-regressions to write the file.\n");
+    process.exit(3);
+  }
+  process.stdout.write("Accepted with --accept-regressions.\n");
 }
 
 await mkdir(path.dirname(out), { recursive: true });
