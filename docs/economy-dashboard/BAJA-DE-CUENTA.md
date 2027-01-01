@@ -31,7 +31,7 @@ El orden de la segunda es lo que importa:
 5. Un solo lote en la base: o pasa todo, o no pasa nada. La fila de la cuenta va última; si la base la rechaza por una suscripción abierta, lo anterior tampoco pasó y la respuesta es 409 (`subscription_open`).
 6. Borra las copias de las sesiones en KV y la cookie.
 
-Los pasos 3 y 4 se pueden repetir sin daño. Si el paso 5 falla después de ellos, la persona queda con la cuenta abierta, la suscripción cancelada y los enlaces cerrados, y puede volver a intentar.
+Los pasos 3 y 4 se pueden repetir sin daño. Si el paso 5 falla después de ellos, la persona queda con la cuenta abierta, la suscripción cancelada y los enlaces cerrados, y puede volver a intentar. El diálogo se lo dice: la cuenta sigue abierta, y lo que ya se canceló y se cerró no vuelve atrás. Cuando el que no contesta es el worker de economía, dice que puede que ya estén cancelados y cerrados, porque no se sabe hasta dónde llegó.
 
 ## Dónde hay datos de la persona
 

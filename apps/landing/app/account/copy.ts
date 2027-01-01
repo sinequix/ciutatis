@@ -145,9 +145,14 @@ export const accountCopy: Record<Locale, AccountCopy> = {
         needs_admin: "Your account has a role or a membership in an institution. Ask whoever administers it to remove it first.",
         subscription_open: "Your account has a subscription we could not cancel from here, and the account stays while it is open. Cancel it under “My subscription” and try again.",
         payment_confirming: "A payment of yours is being confirmed. Try again in a few minutes.",
-        economy_unavailable: "We could not delete your account just now, and it is still open. Try again in a few minutes.",
-        storage_unavailable: "We could not delete your account just now, and it is still open. Try again in a few minutes.",
-        failed: "We could not delete your account just now, and it is still open. Try again in a few minutes.",
+        // The economy worker goes first, and what it stops does not come back. After `economy_unavailable` nobody
+        // knows how far it got; after the other two it had finished.
+        economy_unavailable:
+          "We could not delete your account just now, and it is still open. If you had a subscription or shared links, they may already be cancelled and closed. Try again in a few minutes.",
+        storage_unavailable:
+          "We could not delete your account just now, and it is still open. If you had a subscription or shared links, they are already cancelled and closed, and they do not come back. Try again in a few minutes.",
+        failed:
+          "We could not delete your account just now, and it is still open. If you had a subscription or shared links, they are already cancelled and closed, and they do not come back. Try again in a few minutes.",
       },
     },
   },
@@ -244,9 +249,12 @@ export const accountCopy: Record<Locale, AccountCopy> = {
         needs_admin: "Tu cuenta tiene un rol o una membresía en una institución. Pedile primero a quien la administra que te la quite.",
         subscription_open: "Tu cuenta tiene una suscripción que no pudimos cancelar desde acá, y mientras esté abierta la cuenta no se borra. Cancelala en «Mi suscripción» y probá de nuevo.",
         payment_confirming: "Hay un pago tuyo que se está confirmando. Probá de nuevo en unos minutos.",
-        economy_unavailable: "Ahora no pudimos borrar tu cuenta, y sigue abierta. Probá de nuevo en unos minutos.",
-        storage_unavailable: "Ahora no pudimos borrar tu cuenta, y sigue abierta. Probá de nuevo en unos minutos.",
-        failed: "Ahora no pudimos borrar tu cuenta, y sigue abierta. Probá de nuevo en unos minutos.",
+        economy_unavailable:
+          "Ahora no pudimos borrar tu cuenta, y sigue abierta. Si tenías una suscripción o enlaces compartidos, puede que ya estén cancelados y cerrados. Probá de nuevo en unos minutos.",
+        storage_unavailable:
+          "Ahora no pudimos borrar tu cuenta, y sigue abierta. Si tenías una suscripción o enlaces compartidos, ya quedaron cancelados y cerrados, y eso no vuelve atrás. Probá de nuevo en unos minutos.",
+        failed:
+          "Ahora no pudimos borrar tu cuenta, y sigue abierta. Si tenías una suscripción o enlaces compartidos, ya quedaron cancelados y cerrados, y eso no vuelve atrás. Probá de nuevo en unos minutos.",
       },
     },
   },

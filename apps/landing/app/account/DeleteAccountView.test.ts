@@ -91,6 +91,17 @@ test("says so when it could not read the account, and when the worker said no", 
   assert.ok(refused.includes("La contraseña no es correcta."));
 });
 
+test("tells a person whose account stayed what was stopped before the failure, since that does not come back", () => {
+  // After these two answers the economy worker has already cancelled the subscription and closed the links.
+  for (const code of ["storage_unavailable", "failed"]) {
+    assert.match(deleteAccountError("es", code), /sigue abierta.*ya quedaron cancelados y cerrados.*no vuelve/, `es ${code}`);
+    assert.match(deleteAccountError("en", code), /still open.*already cancelled and closed.*do not come back/, `en ${code}`);
+  }
+  // After this one nobody knows how far the economy worker got.
+  assert.match(deleteAccountError("es", "economy_unavailable"), /sigue abierta.*puede que ya estén cancelados y cerrados/);
+  assert.match(deleteAccountError("en", "economy_unavailable"), /still open.*may already be cancelled and closed/);
+});
+
 test("has words for every answer of the worker, in both languages", () => {
   for (const locale of ["es", "en"] as const) {
     const generic = accountCopy[locale].errors.generic;
