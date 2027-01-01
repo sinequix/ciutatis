@@ -403,7 +403,7 @@ jobs:
           set -euo pipefail
           node --test .github/scripts/economy-page-deploy-scope.test.mjs
           skip() {
-            echo "::warning title=Page not deployed::$1 Deploy the page by hand: docs/DEPLOY.md, \"Deploy the landing page\"."
+            echo "::warning title=Page not deployed::$1 Deploy the page by hand: docs/DEPLOY.md, \"ciutatis-web\"."
             echo "mode=skip" >> "$GITHUB_OUTPUT"
             exit 0
           }
