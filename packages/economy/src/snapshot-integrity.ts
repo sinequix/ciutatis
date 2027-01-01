@@ -138,12 +138,23 @@ export function inspectPackedSnapshot(value: unknown): SnapshotIntegrity {
   };
 }
 
-/** Content that matters for a refresh: series, columns and runs. Vintage and generatedAt are ignored. */
+/** Code unit order: the same on every machine, which `localeCompare` does not promise. */
+function byText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/**
+ * Content that matters for a refresh: series, columns and runs. Vintage and generatedAt are ignored.
+ * The place of an entry in a list is ignored too: a file written before the series had a fixed order
+ * holds them in the order their downloads ended. The lists are sorted here, so the same entries in
+ * other places compare as equal. `inspectPackedSnapshot` rejects a repeated series id or source run,
+ * so the sort leaves no two entries whose order depends on the input.
+ */
 export function snapshotContentKey(packed: PackedSnapshot): string {
   return JSON.stringify({
-    series: packed.series,
-    data: packed.data,
-    runs: packed.runs,
+    series: [...packed.series].sort((a, b) => byText(a.id, b.id)),
+    data: [...packed.data].sort((a, b) => byText(a.id, b.id)),
+    runs: [...packed.runs].sort((a, b) => byText(a.sourceId, b.sourceId)),
   });
 }
 

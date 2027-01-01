@@ -228,6 +228,7 @@ async function eachSeries(
   onProgress?: (line: string) => void,
 ): Promise<SourceResult> {
   const result: SourceResult = { series: [], observations: [], failed: [] };
+  const done = new Set<SeriesMeta>();
   let next = 0;
   async function worker(): Promise<void> {
     while (next < items.length) {
@@ -236,7 +237,7 @@ async function eachSeries(
       if (!item) continue;
       try {
         const rows = await read(item);
-        result.series.push(item);
+        done.add(item);
         append(result.observations, rows);
         onProgress?.(`${item.id} ${rows.length}`);
       } catch (error) {
@@ -247,6 +248,8 @@ async function eachSeries(
     }
   }
   await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, items.length)) }, worker));
+  // In the order asked, not the order the answers arrived in: two runs over the same data then write the same list.
+  result.series = items.filter((item) => done.has(item));
   return result;
 }
 
