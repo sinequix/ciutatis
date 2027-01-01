@@ -27,7 +27,7 @@ export interface CalculatorInputs {
   currency: CalculatorCurrency;
   mode: CalculatorMode;
   from: string;
-  /** Null is the last day that the series of the mode have. A date is the person's own choice. */
+  /** Null is the last day that the series of the mode have: the start, and a preset. Text is what the person typed in the field, and can be "". */
   to: string | null;
 }
 

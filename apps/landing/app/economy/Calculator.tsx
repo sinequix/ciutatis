@@ -82,8 +82,8 @@ export function CalculatorPanel({
         </label>
         <label className={LABEL}>
           {t.to}
-          {/* An emptied field goes back to the last day with data. */}
-          <input className={FIELD} type="date" min={coverage?.from} max={coverage?.to} value={to} onChange={(event) => set({ to: event.target.value || null })} />
+          {/* A date field reports "" while a part of it is empty. That text is kept as it is: putting the last day back would write over what the person is typing. */}
+          <input className={FIELD} type="date" min={coverage?.from} max={coverage?.to} value={to} onChange={(event) => set({ to: event.target.value })} />
         </label>
       </div>
 

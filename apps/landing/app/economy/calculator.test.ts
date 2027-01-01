@@ -151,6 +151,14 @@ test("a date of the person's own outside the data still says so", () => {
   assert.match(html, /fuera del rango/);
 });
 
+test("an end date that is half typed stays as typed, and the panel asks for a real date", () => {
+  // The field reports "" while a part of the date is empty. The last day with data must not come back by itself.
+  const html = render({ ...CALCULATOR_DEFAULTS, to: "" });
+  assert.ok(html.includes(CALCULATOR_COPY.es.invalidDate));
+  assert.equal(html.includes(`value="${lastDay(CALCULATOR_IPC_ID)}"`), false);
+  assert.doesNotMatch(html, /<details/);
+});
+
 test("the panel says what is wrong with an amount, and gives no figure for it", () => {
   const html = render({ ...CALCULATOR_DEFAULTS, amountText: "abc" }, "en");
   assert.ok(html.includes(CALCULATOR_COPY.en.invalidAmount));
