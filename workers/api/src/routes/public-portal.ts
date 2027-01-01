@@ -236,7 +236,7 @@ export function publicPortalRoutes() {
 
     const created = await portal.createPublicRequest(
       { ...parsed.data, ownerUserId },
-      { workersAiEnabled: c.env.CLOUDFLARE_WORKERS_AI_ENABLED === "true" },
+      { workersAiEnabled: c.env.CLOUDFLARE_WORKERS_AI_ENABLED === "true", ownerSignedIn: actor.source === "session" },
     );
 
     if (actor.type !== "none") {

@@ -1,11 +1,9 @@
 import { and, eq, inArray, notInArray } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import {
-  activityLog,
   authSessions,
   authUsers,
   authVerifications,
-  companies,
   issueComments,
   issues,
   joinRequests,
@@ -14,7 +12,7 @@ import {
   publicRequestUpdates,
   type Db,
 } from "@ciutatis/db-cloudflare";
-import { withoutContact, withoutReport } from "../lib/public-portal.js";
+import { logRequesterGone, withoutContact, withoutReport } from "../lib/public-portal.js";
 import { forgetContributor } from "../routes/collaborate.js";
 import { tokenOwner } from "./one-time-tokens.js";
 
@@ -84,27 +82,40 @@ function refusedByTrigger(error: unknown): boolean {
   return false;
 }
 
+/** The description of an issue with nothing of the person who sent it: no contact, and no report when they asked for that. */
+function withoutThePerson(description: string | null, withdrawText: boolean): string | null {
+  const kept = description === null ? null : withoutContact(description);
+  return withdrawText ? withoutReport(kept ?? "", WITHDRAWN_TEXT) : kept;
+}
+
 /**
  * Everything the database changes, in one batch: all of it happens or none of it does. The sessions that were open
  * come back, for their copies to be dropped. The account's own row goes last, and a trigger refuses it while a
  * subscription is open: then nothing above it happened either, and `SubscriptionOpenError` says why.
+ *
+ * The batch finds the requests of the account when it runs, so one sent while this was reading is un-named with the
+ * others. It does not grow with them: the only statement a request gets is the one that rewrites its description,
+ * when something of the person leaves it. A batch cannot read, so that text is worked out before it. A request that
+ * was not there to be read has its description rewritten right after: see `scrubLate`. A request written once the
+ * account is gone is un-named by whoever writes it: `createPublicRequest`.
  */
 export async function eraseAccount(db: Db, userId: string, { withdrawText }: { withdrawText: boolean }): Promise<{ sessions: string[] }> {
   const now = new Date().toISOString();
-  const owned = await db
-    .select({ issueId: publicRequests.issueId, companyId: publicRequests.companyId, governmentId: companies.governmentId, description: issues.description })
+  const read = await db
+    .select({ issueId: publicRequests.issueId, description: issues.description })
     .from(publicRequests)
     .innerJoin(issues, eq(issues.id, publicRequests.issueId))
-    .innerJoin(companies, eq(companies.id, publicRequests.companyId))
     .where(eq(publicRequests.ownerUserId, userId));
+  const theirs = eq(publicRequests.ownerUserId, userId);
+  const theirIssues = db.select({ id: publicRequests.issueId }).from(publicRequests).where(theirs);
   const theirRequests = db
     .select({ id: publicRequests.id })
     .from(publicRequests)
-    .where(and(eq(publicRequests.ownerUserId, userId), eq(publicRequests.submissionMode, "account")));
+    .where(and(theirs, eq(publicRequests.submissionMode, "account")));
 
-  const changes: BatchItem<"sqlite">[] = [
-    // The public copy of each follow-up has no author: it is theirs because the request is. So it goes before the
-    // request stops saying whose it is.
+  // These find the requests by their owner, so they go before the statement that takes the owner away.
+  const whileTheirs: BatchItem<"sqlite">[] = [
+    // The public copy of each follow-up has no author: it is theirs because the request is.
     ...(withdrawText
       ? [
           db
@@ -113,53 +124,34 @@ export async function eraseAccount(db: Db, userId: string, { withdrawText }: { w
             .where(and(eq(publicRequestUpdates.kind, "citizen_follow_up"), inArray(publicRequestUpdates.publicRequestId, theirRequests))),
         ]
       : []),
-    ...owned.map((request) => {
-      const kept = request.description === null ? null : withoutContact(request.description);
-      const description = withdrawText ? withoutReport(kept ?? "", WITHDRAWN_TEXT) : kept;
-      return db
-        .update(issues)
-        .set({
-          createdByUserId: null,
-          // Written only when something of the person leaves it. The description was read before this batch, and
-          // writing the same text back would undo what the institution saved in between.
-          ...(description === request.description ? {} : { description }),
-          ...(withdrawText ? { title: WITHDRAWN_TEXT } : {}),
-          updatedAt: now,
-        })
-        .where(eq(issues.id, request.issueId));
+    // Written only when something of the person leaves it. The description was read before this batch, and writing
+    // the same text back would undo what the institution saved in between.
+    ...read.flatMap((request) => {
+      const description = withoutThePerson(request.description, withdrawText);
+      return description === request.description ? [] : [db.update(issues).set({ description }).where(eq(issues.id, request.issueId))];
     }),
+    db
+      .update(issues)
+      .set({ createdByUserId: null, ...(withdrawText ? { title: WITHDRAWN_TEXT } : {}), updatedAt: now })
+      .where(inArray(issues.id, theirIssues)),
+    logRequesterGone(db, theirs, { withdrawText, now }),
+  ];
+  const unnamed = db
+    .update(publicRequests)
+    .set({
+      ownerUserId: null,
+      contactName: null,
+      contactEmail: null,
+      ...(withdrawText ? { publicTitle: WITHDRAWN_TEXT, publicSummary: WITHDRAWN_TEXT, publicDescription: WITHDRAWN_TEXT } : {}),
+      updatedAt: now,
+    })
+    .where(theirs)
+    .returning({ issueId: publicRequests.issueId });
+  const rest: BatchItem<"sqlite">[] = [
     db
       .update(issueComments)
       .set({ authorUserId: null, ...(withdrawText ? { body: WITHDRAWN_TEXT, updatedAt: now } : {}) })
       .where(eq(issueComments.authorUserId, userId)),
-    db
-      .update(publicRequests)
-      .set({
-        ownerUserId: null,
-        contactName: null,
-        contactEmail: null,
-        ...(withdrawText ? { publicTitle: WITHDRAWN_TEXT, publicSummary: WITHDRAWN_TEXT, publicDescription: WITHDRAWN_TEXT } : {}),
-        updatedAt: now,
-      })
-      .where(eq(publicRequests.ownerUserId, userId)),
-    // What an operator reads in the history of the request: why nobody answers there any more.
-    ...owned.flatMap((request) =>
-      request.governmentId
-        ? [
-            db.insert(activityLog).values({
-              companyId: request.companyId,
-              governmentId: request.governmentId,
-              actorType: "system",
-              actorId: "account-deletion",
-              action: "issue.requester_account_deleted",
-              entityType: "issue",
-              entityId: request.issueId,
-              details: { source: "public_portal", textWithdrawn: withdrawText },
-              createdAt: now,
-            }),
-          ]
-        : [],
-    ),
     db.delete(publicContributions).where(eq(publicContributions.userId, userId)),
     db.update(joinRequests).set({ requestingUserId: null, requestEmailSnapshot: null, updatedAt: now }).where(eq(joinRequests.requestingUserId, userId)),
     db
@@ -168,11 +160,39 @@ export async function eraseAccount(db: Db, userId: string, { withdrawText }: { w
     db.delete(authUsers).where(eq(authUsers.id, userId)),
   ];
 
+  const closed = db.delete(authSessions).where(eq(authSessions.userId, userId)).returning({ id: authSessions.id });
+  const statements: [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]] = [closed, ...whileTheirs, unnamed, ...rest];
+
+  let results: unknown[];
   try {
-    const [closed] = await db.batch([db.delete(authSessions).where(eq(authSessions.userId, userId)).returning({ id: authSessions.id }), ...changes]);
-    return { sessions: closed.map((session) => session.id) };
+    results = await db.batch(statements);
   } catch (error) {
     if (refusedByTrigger(error)) throw new SubscriptionOpenError("a subscription of the account is still open");
     throw error;
+  }
+  // What a statement of the batch returned, found by the statement and not by where it sits in the batch.
+  const returned = <Rows>(statement: BatchItem<"sqlite"> & PromiseLike<Rows>) => results[statements.indexOf(statement)] as Rows;
+
+  // The account is gone. What is left is the description of a request nobody had read, and it is reported, not raised.
+  const known = new Set(read.map((request) => request.issueId));
+  const late = returned(unnamed).flatMap((request) => (known.has(request.issueId) ? [] : [request.issueId]));
+  try {
+    await scrubLate(db, late, withdrawText);
+  } catch (error) {
+    console.error("[account-deletion] the description of a late request keeps what the person wrote", error instanceof Error ? error.message : error);
+  }
+  return { sessions: returned(closed).map((session) => session.id) };
+}
+
+/**
+ * The descriptions of the requests that were sent between the read and the batch of `eraseAccount`. The batch took
+ * everything else of the person from them.
+ */
+async function scrubLate(db: Db, issueIds: string[], withdrawText: boolean): Promise<void> {
+  for (const issueId of issueIds) {
+    const [issue] = await db.select({ description: issues.description }).from(issues).where(eq(issues.id, issueId));
+    if (!issue) continue;
+    const description = withoutThePerson(issue.description, withdrawText);
+    if (description !== issue.description) await db.update(issues).set({ description }).where(eq(issues.id, issueId));
   }
 }

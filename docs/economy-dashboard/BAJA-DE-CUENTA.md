@@ -1,6 +1,6 @@
 # Baja de cuenta: qué pasa con los pedidos y los aportes
 
-Fecha: 22 de diciembre de 2026, actualizado el 31 de diciembre de 2026. Estado: **decidida y escrita, sin desplegar.** Las cinco decisiones se tomaron el 2026-12-31, todas por la opción recomendada. La regla de la base que no deja borrar a una persona con una suscripción que cobra (migración `0018`) está en producción desde ese día.
+Fecha: 22 de diciembre de 2026, actualizado el 1 de enero de 2027. Estado: **en producción desde el 1 de enero de 2027.** Las cinco decisiones se tomaron el 2026-12-31, todas por la opción recomendada. La regla de la base que no deja borrar a una persona con una suscripción que cobra (migración `0018`) está en producción desde ese día.
 
 Completa la sección 8.5 de [PROPUESTA-GUARDAR-COMPARTIR.md](PROPUESTA-GUARDAR-COMPARTIR.md).
 
@@ -31,7 +31,24 @@ El orden de la segunda es lo que importa:
 5. Un solo lote en la base: o pasa todo, o no pasa nada. La fila de la cuenta va última; si la base la rechaza por una suscripción abierta, lo anterior tampoco pasó y la respuesta es 409 (`subscription_open`).
 6. Borra las copias de las sesiones en KV y la cookie.
 
-Los pasos 3 y 4 se pueden repetir sin daño. Si el paso 5 falla después de ellos, la persona queda con la cuenta abierta, la suscripción cancelada y los enlaces cerrados, y puede volver a intentar. El diálogo se lo dice: la cuenta sigue abierta, y lo que ya se canceló y se cerró no vuelve atrás. Cuando el que no contesta es el worker de economía, dice que puede que ya estén cancelados y cerrados, porque no se sabe hasta dónde llegó.
+Los pasos 3 y 4 se pueden repetir sin daño. Si el paso 5 falla después de ellos, la persona queda con la cuenta abierta, la suscripción cancelada y los enlaces cerrados, y puede volver a intentar. El diálogo se lo dice: la cuenta sigue abierta, y lo que ya se canceló y se cerró no vuelve atrás. Cuando el que no contesta es el worker de economía, dice que puede que ya estén cancelados y cerrados, porque no se sabe hasta dónde llegó. En esos casos el diálogo conserva la contraseña tipeada; solo la vacía cuando la respuesta es que la contraseña está mal.
+
+### El lote
+
+El lote del paso 5 es uno solo a propósito. Partirlo en varios dejaría pedidos sin nombre, o con el texto ya retirado, en una cuenta que la base después se niega a borrar.
+
+- **Tamaño:** no crece con la cantidad de pedidos. Las sentencias buscan los pedidos de la cuenta en el momento en que corren. La única sentencia por pedido es la que reescribe su descripción, y solo cuando hay algo de la persona que sacar de ahí: las líneas de contacto, o el texto si pidió retirarlo.
+- **Límites de D1:** un lote cuenta como una sola consulta del worker, y cada sentencia tiene sus propios límites. El límite que queda es el tiempo: 30 segundos. No se probó contra D1 con una cuenta de miles de pedidos.
+
+### Un pedido mandado mientras se borra la cuenta
+
+El alta de un pedido escribe dos filas, una después de la otra, y la baja no la frena. Hay tres momentos posibles:
+
+- **Las dos filas llegan después de que la baja leyó los pedidos y antes del lote.** El lote lo encuentra igual: le saca el dueño, el contacto y el id de la persona, y deja la entrada en el historial. La descripción se reescribe apenas termina el lote, porque un lote no puede leer. Si esa escritura falla, la cuenta ya está borrada: el error queda en el registro y esa descripción conserva lo que tenía.
+- **Alguna de las dos filas llega después del lote.** Apenas escribe las dos, el alta mira si la cuenta sigue. Si no está, deja el pedido sin la persona ella misma: sin dueño, sin contacto, sin las líneas de contacto en la descripción, y con la entrada en el historial. El texto del pedido queda aunque la baja haya pedido retirarlo: el alta no sabe qué se pidió. Solo toca una fila que todavía nombra a la cuenta: un pedido que el lote sí encontró queda como el lote lo dejó. Este control corre solo para quien inició sesión.
+- **El worker se corta entre escribir las filas y ese control.** No está cubierto. Es el mismo corte que hoy puede dejar un pedido a medio escribir.
+
+Un comentario mandado en ese mismo instante no tiene este control: puede quedar con el id de la cuenta borrada como autor, y con su texto aunque la baja haya pedido retirarlo. El id ya no lleva a nadie.
 
 ## Dónde hay datos de la persona
 

@@ -162,9 +162,10 @@ async function ana(email = "ana@example.com") {
 }
 
 /** A request in the name of the account, with a follow-up, and the contact a person may have left on it. */
-async function request(cookie: string) {
+async function request(cookie: string, ip?: string) {
   const sent = await call("POST", "/requests", {
     cookie,
+    ip,
     body: {
       institutionSlug: SLUG,
       submissionMode: "account",
@@ -197,6 +198,44 @@ async function contribution(cookie: string) {
   const sent = await call("POST", "/collaborate", { cookie, form });
   expect(sent.status).toBe(202);
   return sent.json.submissionId as string;
+}
+
+/**
+ * Runs `action` once, right before the first statement whose SQL matches is sent to the database. It stays for the
+ * rest of the test: each test gets a new database.
+ */
+function justBefore(matches: RegExp, action: () => Promise<unknown>) {
+  const prepare = env.DB.prepare.bind(env.DB);
+  let waiting = true;
+  const first = async () => {
+    if (!waiting) return;
+    waiting = false;
+    await action();
+  };
+  const held = (statement: any): any => ({
+    ...statement,
+    bind: (...values: unknown[]) => held(statement.bind(...values)),
+    run: async () => (await first(), statement.run()),
+    all: async () => (await first(), statement.all()),
+    raw: async () => (await first(), statement.raw()),
+  });
+  env.DB.prepare = ((query: string) => (matches.test(query) ? held(prepare(query)) : prepare(query))) as typeof env.DB.prepare;
+}
+
+/** The statements of the largest batch the database got while `action` ran. */
+async function largestBatch(action: () => Promise<unknown>) {
+  const batch = env.DB.batch.bind(env.DB);
+  let largest = 0;
+  env.DB.batch = (async (statements: D1PreparedStatement[]) => {
+    largest = Math.max(largest, statements.length);
+    return batch(statements);
+  }) as typeof env.DB.batch;
+  try {
+    await action();
+  } finally {
+    env.DB.batch = batch;
+  }
+  return largest;
 }
 
 const remove = (cookie: string | undefined, body: Record<string, unknown> = { password: PASSWORD }) => call("POST", "/auth/delete-account", { cookie, body });
@@ -306,6 +345,132 @@ describe("deleting an account", () => {
     const [issue] = await db.select().from(issues).where(eq(issues.id, row.issueId));
     expect(issue.createdByUserId).toBeNull();
     expect(issue.description).toContain("Nota de la mesa de entradas.");
+  });
+
+  it.each([false, true])("un-names a request sent after the deletion read the others and before it wrote (text withdrawn: %s)", async (withdrawText) => {
+    const { cookie } = await ana();
+    const read_ = await request(cookie);
+    // The person sends another request from a second tab: it lands when the deletion already knows which ones are theirs.
+    let late: Awaited<ReturnType<typeof request>> | undefined;
+    const batch = env.DB.batch.bind(env.DB);
+    env.DB.batch = (async (statements: D1PreparedStatement[]) => {
+      if (!late) late = await request(cookie, "203.0.113.7");
+      return batch(statements);
+    }) as typeof env.DB.batch;
+
+    expect((await remove(cookie, { password: PASSWORD, withdrawText })).status).toBe(200);
+
+    expect(await people()).toBe(0);
+    for (const ids of [read_, late!]) {
+      const { row, issue, comments } = await read(ids);
+      expect([row.ownerUserId, row.contactName, row.contactEmail, issue.createdByUserId]).toEqual([null, null, null, null]);
+      expect(issue.description).not.toMatch(/Contact|Ana|example\.com/);
+      expect([row.publicTitle === WITHDRAWN_TEXT, issue.title === WITHDRAWN_TEXT, issue.description!.includes("Hay un bache")]).toEqual([withdrawText, withdrawText, !withdrawText]);
+      expect(comments.map((comment) => [comment.authorUserId, comment.body])).toEqual([[null, withdrawText ? WITHDRAWN_TEXT : "Sigue igual esta semana."]]);
+    }
+    // The institution reads why nobody answers in the history of both.
+    const logged = (await db.select().from(activityLog)).filter((entry) => entry.action === "issue.requester_account_deleted");
+    expect(logged.map((entry) => entry.entityId).sort()).toEqual([read_.issueId, late!.issueId].sort());
+    expect(logged.every((entry) => entry.id && entry.actorId === "account-deletion" && (entry.details as any).textWithdrawn === withdrawText)).toBe(true);
+  });
+
+  it.each([
+    ["before either of its rows was written", /^insert into "issues"/i],
+    ["between its two rows", /^insert into "public_requests"/i],
+  ])("un-names a request that was on its way when the account went: %s", async (_when, statement) => {
+    const { cookie, id } = await ana();
+    // The request was let in as Ana. Her account goes while it is being written.
+    justBefore(statement, async () => expect((await remove(cookie)).status).toBe(200));
+
+    const sent = await call("POST", "/requests", {
+      cookie,
+      body: {
+        institutionSlug: SLUG,
+        submissionMode: "account",
+        title: "Bache en la esquina",
+        description: "Hay un bache grande frente a la escuela 12.",
+        category: "infrastructure",
+        locale: "es",
+        sourcePath: `/es/portal/${SLUG}`,
+        contactName: "Ana Pérez",
+        contactEmail: "ana@example.com",
+      },
+    });
+
+    expect(sent.status).toBe(201);
+    expect(await people()).toBe(0);
+    const [row] = await db.select().from(publicRequests).where(eq(publicRequests.publicId, sent.json.publicId));
+    const [issue] = await db.select().from(issues).where(eq(issues.id, row.issueId));
+    expect([row.ownerUserId, row.contactName, row.contactEmail, issue.createdByUserId]).toEqual([null, null, null, null]);
+    expect(issue.description).toContain("Hay un bache grande frente a la escuela 12.");
+    expect(issue.description).not.toMatch(/Contact|Ana|example\.com/);
+    expect(JSON.stringify([row, issue])).not.toContain(id);
+    const logged = (await db.select().from(activityLog)).filter((entry) => entry.action === "issue.requester_account_deleted");
+    expect(logged.map((entry) => entry.entityId)).toEqual([row.issueId]);
+  });
+
+  it("leaves a request alone when the deletion already found it, and does not put its text back", async () => {
+    const { cookie } = await ana();
+    // Both rows of the request are in. The account goes, text and all, right before the request looks for it.
+    justBefore(/^select "id" from "user" where "user"\."id" = \?$/i, async () => expect((await remove(cookie, { password: PASSWORD, withdrawText: true })).status).toBe(200));
+
+    const sent = await call("POST", "/requests", {
+      cookie,
+      body: { institutionSlug: SLUG, submissionMode: "account", title: "Bache en la esquina", description: "Hay un bache grande frente a la escuela 12.", category: "infrastructure", locale: "es", sourcePath: `/es/portal/${SLUG}`, contactName: "Ana Pérez", contactEmail: "ana@example.com" },
+    });
+
+    expect(sent.status).toBe(201);
+    expect(await people()).toBe(0);
+    const [row] = await db.select().from(publicRequests).where(eq(publicRequests.publicId, sent.json.publicId));
+    const [issue] = await db.select().from(issues).where(eq(issues.id, row.issueId));
+    expect([row.ownerUserId, row.contactName, row.publicTitle, issue.createdByUserId, issue.title]).toEqual([null, null, WITHDRAWN_TEXT, null, WITHDRAWN_TEXT]);
+    expect(issue.description).toContain(`## Citizen report\n\n${WITHDRAWN_TEXT}`);
+    expect(issue.description).not.toMatch(/bache|Contact|Ana/);
+    const logged = (await db.select().from(activityLog)).filter((entry) => entry.action === "issue.requester_account_deleted");
+    expect(logged.map((entry) => [entry.entityId, entry.details])).toEqual([[row.issueId, { source: "public_portal", textWithdrawn: true }]]);
+  });
+
+  it("does not take for deleted the owner that a worker without sign-in gives every request", async () => {
+    // Without sign-in the worker acts for one owner that has no row among the accounts.
+    env.DEPLOYMENT_MODE = "local_trusted";
+
+    const sent = await call("POST", "/requests", {
+      body: { institutionSlug: SLUG, submissionMode: "account", title: "Luz de la plaza", description: "No anda la luz de la plaza.", category: "infrastructure", locale: "es", sourcePath: `/es/portal/${SLUG}` },
+    });
+
+    expect(sent.status).toBe(201);
+    const [row] = await db.select().from(publicRequests).where(eq(publicRequests.publicId, sent.json.publicId));
+    const [issue] = await db.select().from(issues).where(eq(issues.id, row.issueId));
+    expect([row.ownerUserId, issue.createdByUserId]).toEqual(["local-board", "local-board"]);
+    expect((await db.select().from(activityLog)).filter((entry) => entry.action === "issue.requester_account_deleted")).toEqual([]);
+  });
+
+  it("sends the database one batch that does not grow with the requests, and one statement a request when their text goes", async () => {
+    const send = async (cookie: string, ip: string) => {
+      const sent = await call("POST", "/requests", {
+        cookie,
+        ip,
+        body: { institutionSlug: SLUG, submissionMode: "account", title: "Luz de la plaza", description: "No anda la luz de la plaza.", category: "infrastructure", locale: "es", sourcePath: `/es/portal/${SLUG}` },
+      });
+      expect(sent.status).toBe(201);
+    };
+    const sizes: number[] = [];
+    for (const [email, requests, withdrawText] of [
+      ["a@example.com", 0, false],
+      ["b@example.com", 4, false],
+      ["c@example.com", 0, true],
+      ["d@example.com", 4, true],
+    ] as const) {
+      const { cookie } = await ana(email);
+      for (let sent = 0; sent < requests; sent += 1) await send(cookie, `198.51.100.${sizes.length}`);
+      sizes.push(await largestBatch(async () => expect((await remove(cookie, { password: PASSWORD, withdrawText })).status).toBe(200)));
+    }
+
+    const [none, four, noneWithdrawn, fourWithdrawn] = sizes;
+    expect(four).toBe(none);
+    expect(fourWithdrawn).toBe(noneWithdrawn + 4);
+    expect(await people()).toBe(0);
+    expect((await db.select().from(activityLog)).filter((entry) => entry.action === "issue.requester_account_deleted").length).toBe(8);
   });
 
   it("takes the text of the requests too when the person asks for it, in what the institution reads and in what everybody reads", async () => {
