@@ -246,6 +246,13 @@ jobs:
               | sort | join(" ")')
             echo "checks on ${SHA:0:10}: ${state:-none yet}"
             if [ "$state" = "$wanted" ]; then break; fi
+            guard=$(gh api "repos/$REPO/commits/$SHA/check-runs?per_page=100" --jq '
+              [.check_runs[] | select(.app.id == 15368 and .name == "data branch")]
+              | max_by(.started_at // "") | .conclusion // ""')
+            if [ "$guard" = "failure" ]; then
+              echo "::error title=Refresh not merged::The checks run refused $DATA_BRANCH: it changes more than the snapshot. The snapshot on main and on the site is the earlier one."
+              exit 1
+            fi
             case "$state" in
               *=failure*|*=cancelled*|*=timed_out*|*=action_required*)
                 echo "::error title=Refresh not merged::A required check failed on pull request #$NUMBER. The snapshot on main and on the site is the earlier one."
