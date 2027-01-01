@@ -221,8 +221,11 @@ describe("parsers", () => {
     // Series are read a few at a time. The first one asked answers last here, as a slow source does.
     const paged = PUBLISHED_SERIES.filter((item) => item.sourceId === "datosgobar-series");
     const slow = encodeURIComponent(paged[0]?.sourceKey ?? "");
+    const answered: string[] = [];
     const fetchImpl = (async (input: Parameters<typeof fetch>[0]) => {
-      if (String(input).includes(`ids=${slow}&`)) await new Promise((resolve) => setTimeout(resolve, 40));
+      const key = /ids=([^&]*)/.exec(String(input))?.[1] ?? "";
+      if (key === slow) await new Promise((resolve) => setTimeout(resolve, 40));
+      answered.push(key);
       return new Response(JSON.stringify({ data: [["2024-01-02", 1]] }), { status: 200 });
     }) as typeof fetch;
     const snapshot = await backfill(new MemoryStore(), {
@@ -233,6 +236,9 @@ describe("parsers", () => {
       only: ["datosgobar-series"],
     });
     assert.equal(snapshot.runs[0]?.ok, true);
+    // The test proves nothing unless the first series asked did answer after another one.
+    assert.ok(paged.length > 1);
+    assert.ok(answered.indexOf(slow) > 0, "the slow series must answer after another one");
     assert.deepEqual(
       snapshot.series.map((item) => item.id),
       paged.map((item) => item.id),
