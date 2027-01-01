@@ -707,6 +707,55 @@ describe("the links that are over", () => {
   });
 });
 
+describe("a person who leaves", () => {
+  const leave = (who = "ana") => call("POST", "/me/leave", { who });
+  const kept = async (who = "ana") =>
+    (await env.DB.prepare("SELECT data_key, revoked_at FROM economy_shares WHERE user_id = ?1 ORDER BY rowid").bind(who).all<{ data_key: string | null; revoked_at: string | null }>()).results;
+
+  it("has every link closed and its numbers deleted, and nobody else's are touched", async () => {
+    const { saved, share: live } = await published();
+    const retired = (await publish(saved)).json.share;
+    await call("PATCH", `/me/shares/${retired.id}`, { body: { retire: true } });
+    await profile("beto", { displayName: "Beto" });
+    const other = (await publish(await save(undefined, "beto"), {}, "beto")).json.share;
+    // Numbers that no row names: a publication that was cut short. Only the folder says whose they are.
+    await bucket.put("shares/ana/left-behind.json", "{}");
+    assert.equal(bucket.files.size, 3);
+
+    const left = await leave();
+    assert.equal(left.status, 200, left.text);
+    assert.deepEqual(left.json, { left: true, subscriptions: 0, shares: 1 });
+    assert.deepEqual([...bucket.files.keys()], [(await kept("beto"))[0]!.data_key]);
+    for (const row of await kept()) {
+      assert.equal(row.data_key, null);
+      assert.ok(row.revoked_at);
+    }
+    assert.notEqual((await visit(live.id)).status, 200);
+    assert.notEqual((await visit(live.id, "/data")).status, 200);
+    assert.equal((await visit(other.id, "/data")).status, 200);
+    // The rows go with the account, and nothing of the person stays behind them.
+    await env.DB.prepare(`DELETE FROM "user" WHERE id = 'ana'`).run();
+    assert.equal((await kept()).length, 0);
+    assert.equal(bucket.files.size, 1);
+  });
+
+  it("is told it could not while the numbers cannot be deleted, and the rows still say where they are", async () => {
+    const { share } = await published();
+    bucket.broken = true;
+    assert.deepEqual(refusal(await leave()), [503, "sharing-unavailable"]);
+    assert.ok((await kept())[0]!.data_key);
+    // Without the bucket there is nothing to delete with either.
+    bucket.broken = false;
+    env.SHARES = undefined;
+    assert.deepEqual(refusal(await leave()), [503, "sharing-unavailable"]);
+    assert.ok((await kept())[0]!.data_key);
+    env.SHARES = bucket;
+    assert.equal((await leave()).status, 200);
+    assert.equal(bucket.files.size, 0);
+    assert.notEqual((await visit(share.id)).status, 200);
+  });
+});
+
 describe("the links of a person", () => {
   it("are listed for them alone, with the ones that are live first", async () => {
     const { saved, share } = await published({ title: "Uno" });

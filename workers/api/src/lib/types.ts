@@ -11,6 +11,11 @@ export interface Env {
   ASSETS: R2Bucket;
   // KV Namespace for caching/sessions
   CIUTATIS_SESSIONS: KVNamespace;
+  /**
+   * The worker of the economy panel, `ciutatis-economy`, over a service binding. Only deleting an account calls it:
+   * that worker stops what the person pays and deletes the numbers of their links. Without it no account is deleted.
+   */
+  ECONOMY?: { fetch(request: Request): Promise<Response> };
   // Secrets (set via wrangler secret)
   BETTER_AUTH_SECRET: string;
   PAPERCLIP_AGENT_JWT_SECRET?: string;

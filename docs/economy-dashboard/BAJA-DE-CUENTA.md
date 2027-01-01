@@ -1,64 +1,100 @@
 # Baja de cuenta: qué pasa con los pedidos y los aportes
 
-Fecha: 22 de diciembre de 2026. Estado: **para decidir. La baja de cuenta no está construida.** Lo único construido es una regla de la base (migración `0018`, del 2026-12-31): no deja borrar a una persona con una suscripción que cobra.
+Fecha: 22 de diciembre de 2026, actualizado el 31 de diciembre de 2026. Estado: **decidida y escrita, sin desplegar.** Las cinco decisiones se tomaron el 2026-12-31, todas por la opción recomendada. La regla de la base que no deja borrar a una persona con una suscripción que cobra (migración `0018`) está en producción desde ese día.
 
-Completa la sección 8.5 de [PROPUESTA-GUARDAR-COMPARTIR.md](PROPUESTA-GUARDAR-COMPARTIR.md). Hoy una persona no puede borrar su cuenta. Los paneles guardados se borran con ella. Falta decidir qué pasa con lo que ya le mandó a una institución o aportó al archivo público.
+Completa la sección 8.5 de [PROPUESTA-GUARDAR-COMPARTIR.md](PROPUESTA-GUARDAR-COMPARTIR.md).
 
-## Recomendación
+## Qué hace
 
-- **Pedidos:** el pedido queda y la persona deja de figurar en él.
-- **Aportes:** se borra el registro que une a la persona con el documento. El documento queda.
-- **Cuenta:** se borra todo.
+Una persona borra su cuenta desde la página de cuenta, con su contraseña, y la cuenta se borra en el momento.
+
+- **Cuenta:** se borra todo lo que cuelga de ella: sesiones, contraseña, paneles guardados, enlaces compartidos, nombre público y suscripción.
+- **Pedidos:** quedan en la institución y dejan de decir de quién son. Si la persona lo pide, también se reemplaza su texto.
+- **Aportes:** el documento queda. Se borra la fila que une a la persona con él.
+- **Quien tiene un rol o una membresía en una institución** no puede borrarse desde ahí: la página lo manda a quien administra la institución.
 
 Así la institución no pierde el expediente que está trabajando ni el público el seguimiento, y nadie puede llegar a la persona desde Ciutatis.
 
+## Cómo corre
+
+Dos rutas del worker de cuentas (`ciutatis-admin-api`):
+
+- `GET /api/public/auth/delete-account` dice si la cuenta puede borrarse desde ahí y cuántos pedidos, pedidos abiertos y aportes deja. La página lo muestra antes de pedir la contraseña.
+- `POST /api/public/auth/delete-account`, con `password` y `withdrawText`, borra.
+
+El orden de la segunda es lo que importa:
+
+1. Sesión y contraseña. Los intentos se cuentan por cuenta (5 contraseñas mal en 15 minutos) y por conexión. Antes de una contraseña correcta no se le pide nada a nadie.
+2. Con rol o membresía, responde 409 (`needs_admin`) y no sigue.
+3. Le pide al worker de economía que cierre lo que solo él alcanza: `POST /api/economy/me/leave`, por un enlace de servicio, con la cookie de la persona. Ese worker corta el cobro en Rebill con la misma lógica de `/cancel`, y borra del bucket los números de los enlaces compartidos. Antes de cortar nada mira si hay una fila abierta que no puede cancelar (de otro modo o de otro proveedor): si la hay responde 409 y no toca Rebill. Si no contesta 200, no se borra nada. La ruta no hace nada que la persona no pueda hacer ya desde su cuenta, de a una cosa por vez: por eso alcanza con la sesión.
+4. Saca el id de la persona de los manifiestos de sus aportes pendientes en R2.
+5. Un solo lote en la base: o pasa todo, o no pasa nada. La fila de la cuenta va última; si la base la rechaza por una suscripción abierta, lo anterior tampoco pasó y la respuesta es 409 (`subscription_open`).
+6. Borra las copias de las sesiones en KV y la cookie.
+
+Los pasos 3 y 4 se pueden repetir sin daño. Si el paso 5 falla después de ellos, la persona queda con la cuenta abierta, la suscripción cancelada y los enlaces cerrados, y puede volver a intentar.
+
 ## Dónde hay datos de la persona
 
-| Lugar | Qué guarda | Con la baja recomendada |
+| Lugar | Qué guarda | Con la baja |
 | --- | --- | --- |
 | `user`, `account`, `session` y su copia en KV | Nombre, email, hash de la contraseña, sesiones | Se borra |
 | `verification` | Enlaces de un solo uso con el id de la persona | Se borra |
+| `economy_panels`, `economy_shares`, `economy_profiles` | Paneles guardados, enlaces compartidos y nombre público | Se borran con la cuenta |
+| Bucket de los enlaces compartidos (`shares/<id de la persona>/`) | Los números de cada enlace. El id de la persona está en el nombre de la carpeta | Se borran antes de la cuenta, también los archivos que ninguna fila nombra. Si el bucket no contesta, la cuenta no se borra |
 | `public_requests` | `owner_user_id`, `contact_name`, `contact_email` | Quedan vacíos |
-| `public_requests` | Título, resumen y descripción públicos, ya pasados por el filtro de datos personales | Quedan |
-| Pedido interno de la institución: descripción | **Copia del nombre y el email de contacto**, más el texto original sin filtrar | Se sacan las dos líneas de contacto. El texto queda |
-| Pedido interno de la institución: título y `created_by_user_id` | Título original e id de la persona | El id queda vacío. El título queda |
-| Comentarios del pedido | Texto e id de quien escribió | El id queda vacío. El texto queda |
+| `public_requests` | Título, resumen y descripción públicos, ya pasados por el filtro de datos personales | Quedan. Con `withdrawText` se reemplazan |
+| Pedido interno de la institución: descripción | **Copia del nombre y el email de contacto**, más el texto original sin filtrar | Se sacan las dos líneas de contacto. El texto queda. Con `withdrawText` se reemplaza lo que está debajo de «Citizen report» |
+| Pedido interno de la institución: título y `created_by_user_id` | Título original e id de la persona | El id queda vacío. El título queda. Con `withdrawText` se reemplaza |
+| Comentarios del pedido | Texto e id de quien escribió | El id queda vacío. El texto queda. Con `withdrawText` se reemplaza, también su copia pública en `public_request_updates` |
 | `public_contributions` | Id de la persona, nombre del archivo, huella y fecha | Se borra la fila |
-| `account_subscriptions` (desde el 2026-12-30, ver [PROPUESTA-MONETIZACION.md](PROPUESTA-MONETIZACION.md)) | Proveedor, id del enlace de pago y de la suscripción en el proveedor, estado, hasta cuándo está pago y monto. `billing_events` guarda qué aviso del proveedor se procesó y sobre qué fila, sin el cuerpo | Se borran con la persona. **Antes hay que cancelar la suscripción en el proveedor** (lo hace `POST /api/economy/me/subscription/cancel`, que también cierra el enlace de un pago empezado y sin pagar): si no, el cobro sigue, o alguien paga ese enlace, y no queda con qué encontrarlo. Desde la migración `0018` la base lo exige: no deja borrar la fila de `user` mientras la persona tenga una fila `pending`, `active`, `past_due` o `paused`. La baja de cuenta tiene que cancelar primero y, si Rebill no contesta, decirle a la persona que no se pudo y no borrar nada. En Rebill quedan el cliente, su email y sus pagos: borrarlos ahí es un paso aparte |
-| Superparser, servicio aparte | El documento | Queda |
+| Manifiesto de un aporte pendiente, en R2 (`collaborate/pending/<id>/manifest.json`) | **Id de la persona**, nombre del archivo, título y notas | Se saca el id. Lo demás queda con el documento |
+| `join_requests` | Id y email de quien pidió sumarse a una institución, y la dirección IP del pedido | El id y el email quedan vacíos. La IP queda. Un pedido sin aprobar que después se aprueba ya no le da la membresía a nadie |
+| `account_subscriptions` (ver [PROPUESTA-MONETIZACION.md](PROPUESTA-MONETIZACION.md)) | Proveedor, id del enlace de pago y de la suscripción en el proveedor, estado, hasta cuándo está pago y monto. `billing_events` guarda qué aviso del proveedor se procesó y sobre qué fila, sin el cuerpo | Se borran con la cuenta, después de cancelar en Rebill. La base no deja borrar la fila de `user` mientras haya una fila `pending`, `active`, `past_due` o `paused` (migración `0018`). En Rebill quedan el cliente, su email y sus pagos: borrarlos ahí es un paso aparte |
+| Contador de uso de los modelos, en el worker de economía (un objeto por persona, `person:<id>`) | Cuántas corridas hizo la persona en el día y en el mes | **Queda.** Son dos números que solo el id de la cuenta encuentra. `/me/leave` no los borra a propósito: esa ruta se puede pedir desde una página con la sesión sola, y borrarlos sería una forma de empezar de nuevo la cuota del día y del mes |
+| Ventanas de límite de intentos, en el mismo worker (`rate:<ruta>:user:<id>`) | Las horas de los últimos intentos de la persona en cada ruta | Quedan. No tienen más que horas, y solo el id de la cuenta las encuentra |
+| `activity_log`, `agent_wakeup_requests` | El id de la cuenta como autor de «creó un pedido» o «comentó», y los ids del pedido y del comentario. Ningún texto | **Queda.** Es el registro de lo que se hizo. Sin la cuenta, el id no lleva a nadie |
+| Historial del pedido | Nada de la persona | Se agrega una entrada del sistema, «quien hizo el pedido borró su cuenta», para que la institución sepa por qué nadie contesta |
+| Superparser, servicio aparte | El documento y su nombre de archivo. El worker nunca le manda quién lo subió | Queda. Hoy producción no lo usa: `SUPERPARSER_URL` está vacío y todo aporte va a R2 para revisión |
 
 Lo que más fácil se pasa por alto es el pedido interno. Vaciar solo las columnas de `public_requests` dejaría el nombre y el email escritos en la descripción que ve la institución.
 
-## Lo que hay que decidir
+## Lo que se decidió
 
-### 1. ¿Qué pasa con los pedidos?
+Las cinco el 2026-12-31, por la opción recomendada.
+
+### 1. Los pedidos quedan sin la persona
 
 | Opción | A favor | En contra |
 | --- | --- | --- |
-| **A. Quedan sin la persona (recomendada)** | La institución conserva el expediente y el enlace público sigue andando | La persona puede haber escrito datos suyos en el texto |
+| **A. Quedan sin la persona (elegida)** | La institución conserva el expediente y el enlace público sigue andando | La persona puede haber escrito datos suyos en el texto |
 | B. Se borran | No queda nada | Desaparece un reclamo que quizá ya tiene respuesta, y con él lo que hizo la institución |
 | C. Quedan los abiertos y se borran los cerrados | Protege lo que está en trámite | Es difícil de explicar, y lo cerrado es lo que sirve para rendir cuentas |
 
-Con A, la institución ya no puede contactar a la persona. El diálogo de baja tiene que decirlo y mostrar cuántos pedidos abiertos hay.
+La institución ya no puede contactar a la persona. El diálogo de baja lo dice y muestra cuántos pedidos abiertos hay. Abierto es todo pedido cuyo estado público no es `resolved` ni `closed`.
 
-### 2. ¿Y si la persona puso sus datos en el texto del pedido?
+### 2. La persona puede pedir que se borre el texto de sus pedidos
 
-El filtro tapa datos en la versión pública, no en la interna. Recomiendo ofrecer en el mismo diálogo "También quiero que borren el texto de mis pedidos", que reemplace el título, la descripción y los comentarios de la persona por "Texto retirado a pedido de quien lo escribió", en la versión interna y en la pública (`public_request_updates` guarda la copia pública de cada comentario).
+El filtro tapa datos en la versión pública, no en la interna. El diálogo ofrece «También quiero que borren el texto de mis pedidos». Reemplaza el título, la descripción y los comentarios de la persona por «Texto retirado a pedido de quien lo escribió», en la versión interna y en la pública. Las líneas que el portal escribe arriba de la descripción (categoría, idioma, de qué página vino, lugar) quedan.
 
-### 3. ¿Y los documentos aportados?
+### 3. Los documentos aportados quedan
 
-Recomiendo que queden. Son documentos públicos y otra persona pudo aportar el mismo: la huella detecta los repetidos. El nombre del archivo está en la fila que se borra. No verifiqué si Superparser guarda también el nombre del archivo o quién lo subió: hay que mirarlo antes de construir.
+Son documentos públicos y otra persona pudo aportar el mismo: la huella detecta los repetidos. El nombre del archivo está en la fila que se borra, y queda en el manifiesto del documento.
 
-### 4. ¿La baja es inmediata?
+### 4. La baja es inmediata
 
-Recomiendo que sí, con la contraseña pedida de nuevo. Un plazo para arrepentirse obliga a guardar los datos que la persona pidió borrar. La propuesta anota 5 días hábiles como plazo legal para una supresión.
+Con la contraseña pedida de nuevo. El campo le dice al navegador que no complete la contraseña guardada (`autocomplete="new-password"`): si la completara, un navegador abierto alcanzaría para borrar la cuenta. Es una indicación al navegador y no una traba: un gestor de contraseñas puede completar el campo igual si la persona se lo pide, y el navegador puede ofrecer ahí una contraseña nueva. No se probó todavía en un navegador. Un plazo para arrepentirse obliga a guardar los datos que la persona pidió borrar. La propuesta anota 5 días hábiles como plazo legal para una supresión.
 
-### 5. ¿Quién no puede darse de baja sin ayuda?
+### 5. Quien tiene un rol o una membresía no se da de baja sin ayuda
 
-Quien tiene un rol o una membresía en una institución. Su nombre figura en decisiones que hay que poder rastrear. La página lo deriva a quien administra la institución.
+Su nombre figura en decisiones que hay que poder rastrear. La página lo deriva a quien administra la institución. Vale para una membresía en cualquier estado.
 
-## Fuera de este alcance
+## Lo que no cubre
 
+- **Los días pagos que quedaban.** Borrar la cuenta cancela la suscripción y la persona pierde lo que le quedaba del período pago. El diálogo lo dice. No hay reembolso.
+- **Lo que otros escribieron.** Retirar el texto reemplaza lo que escribió la persona. Una respuesta de la institución que la cite queda como está.
+- **Pedidos mandados sin cuenta.** Un pedido hecho con nombre y email de contacto, sin iniciar sesión, no pertenece a ninguna cuenta: la baja no lo toca aunque el email sea el mismo.
+- **Una suscripción del otro modo.** Con una fila abierta hecha en modo de prueba, un worker en modo real no la puede cancelar y la baja responde 409. Que no quede ninguna antes de cobrar en serio es un control a mano de `docs/DEPLOY.md`.
+- **Los datos en Rebill.** El cliente, su email y sus pagos quedan en Rebill.
 - Los respaldos de la base conservan los datos hasta que vencen. Hay que decirlo en la política de privacidad, con el plazo real.
 - Sentry recibe datos de quienes visitan el sitio (`sendDefaultPii` está activado). Tiene su propio plazo de retención.
-- El plazo legal y el criterio de "queda sin la persona" los tiene que confirmar un abogado.
+- El plazo legal y el criterio de «queda sin la persona» los tiene que confirmar un abogado.

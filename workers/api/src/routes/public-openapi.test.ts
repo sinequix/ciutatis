@@ -16,6 +16,7 @@ const KEY_PATHS = [
   "/api/public/auth/session",
   "/api/public/auth/sign-up",
   "/api/public/auth/sign-in",
+  "/api/public/auth/delete-account",
   "/api/economy/health",
   "/api/economy/panel",
   "/api/economy/series",

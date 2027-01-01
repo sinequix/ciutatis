@@ -307,6 +307,41 @@ async function tidy(env: SharesEnv, userId: string, at: number): Promise<void> {
   }
 }
 
+/** How many files the bucket deletes in one call. */
+const DELETE_AT_ONCE = 1000;
+
+/**
+ * Closes every link of a person and deletes the numbers of each, before their account goes (leave.ts). The rows go
+ * with the account, and after that only the folder's name would say whose the numbers were. So, unlike `close`, this
+ * one says when it could not, and the account stays. The links are closed first: one whose numbers are going must
+ * not be opened meanwhile. It gives back how many links were still open. A second time finds nothing to do.
+ */
+export async function closeAll(env: SharesEnv, userId: string, now: string): Promise<number> {
+  const { results: held } = await env.DB.prepare("SELECT data_key FROM economy_shares WHERE user_id = ?1 AND data_key IS NOT NULL").bind(userId).all<{ data_key: string }>();
+  // Without the bucket there is nothing to delete with, and nothing to look in the folder with either.
+  if (!env.SHARES && held.length > 0) throw sharingUnavailable();
+  const { results: closed } = await env.DB.prepare("UPDATE economy_shares SET revoked_at = ?2 WHERE user_id = ?1 AND revoked_at IS NULL RETURNING id").bind(userId, now).all<{ id: string }>();
+  if (env.SHARES) {
+    try {
+      // The rows say where the numbers are, and the folder has the ones no row names.
+      const keys = new Set(held.map((row) => row.data_key));
+      let cursor: string | undefined;
+      do {
+        const listed = await env.SHARES.list({ prefix: folderOf(userId), cursor });
+        for (const file of listed.objects) keys.add(file.key);
+        cursor = listed.truncated ? listed.cursor : undefined;
+      } while (cursor);
+      const all = [...keys];
+      for (let at = 0; at < all.length; at += DELETE_AT_ONCE) await env.SHARES.delete(all.slice(at, at + DELETE_AT_ONCE));
+    } catch (error) {
+      console.error("[economy] the numbers of a person who leaves were not deleted", error instanceof Error ? error.message : error);
+      throw sharingUnavailable();
+    }
+  }
+  await env.DB.prepare("UPDATE economy_shares SET data_key = NULL WHERE user_id = ?1 AND data_key IS NOT NULL").bind(userId).run();
+  return closed.length;
+}
+
 /** What the page draws to name one publication. */
 const REQUEST_ID = /^[\w.-]{8,64}$/;
 

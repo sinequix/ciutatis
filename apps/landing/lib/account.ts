@@ -151,6 +151,33 @@ export async function readSession(timeoutMs = 6_000): Promise<Session> {
   }
 }
 
+/** What the worker says before an account is deleted (`GET /api/public/auth/delete-account`). */
+export interface DeletePreview {
+  /** False for somebody with a role or a membership in an institution: they go through whoever administers it. */
+  allowed: boolean;
+  reason: string | null;
+  /** Requests in the name of the account: they stay, without it. */
+  requests: number;
+  /** The ones the institution has not closed. */
+  openRequests: number;
+  contributions: number;
+}
+
+const count = (value: unknown): number => (typeof value === "number" && Number.isInteger(value) && value > 0 ? value : 0);
+
+/** Null when the worker did not say: the page does not ask for the password on a guess. */
+export async function fetchDeletePreview(): Promise<DeletePreview | null> {
+  const answer = await getAccount<Partial<Record<keyof DeletePreview, unknown>>>("/delete-account");
+  if (!answer || typeof answer.allowed !== "boolean") return null;
+  return {
+    allowed: answer.allowed,
+    reason: typeof answer.reason === "string" ? answer.reason : null,
+    requests: count(answer.requests),
+    openRequests: count(answer.openRequests),
+    contributions: count(answer.contributions),
+  };
+}
+
 export async function fetchAccountConfig(): Promise<AccountConfig> {
   const config = await getAccount<Partial<AccountConfig>>("/config");
   return { turnstileSiteKey: config?.turnstileSiteKey ?? null, emailAvailable: config?.emailAvailable === true };

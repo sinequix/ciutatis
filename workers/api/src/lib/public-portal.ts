@@ -186,8 +186,32 @@ function buildPortalIssueDescription(input: PublicRequestCreateInput) {
     lines.push(`- Contact email: ${input.contactEmail.trim()}`);
   }
 
-  lines.push("", "## Citizen report", "", input.description.trim());
+  lines.push("", REPORT_HEADING, "", input.description.trim());
   return lines.join("\n");
+}
+
+/** Under this line of the description is what the person wrote, as they wrote it. Above it, what the portal says of the request. */
+const REPORT_HEADING = "## Citizen report";
+const reportStart = (description: string) => description.indexOf(`\n${REPORT_HEADING}\n`);
+
+/**
+ * The description of an issue without the contact a person left on it: the two lines the portal writes above the
+ * report. What the person wrote under the heading is not touched, whatever its lines start with.
+ */
+export function withoutContact(description: string): string {
+  const at = reportStart(description);
+  const head = at === -1 ? description : description.slice(0, at);
+  const kept = head
+    .split("\n")
+    .filter((line) => !line.startsWith("- Contact name: ") && !line.startsWith("- Contact email: "))
+    .join("\n");
+  return at === -1 ? kept : kept + description.slice(at);
+}
+
+/** The same description with `text` where the report was. The lines above it stay: they say where the request came from. */
+export function withoutReport(description: string, text: string): string {
+  const at = reportStart(description);
+  return at === -1 ? text : `${description.slice(0, at)}\n${REPORT_HEADING}\n\n${text}`;
 }
 
 function toInstitutionSummary(row: {
