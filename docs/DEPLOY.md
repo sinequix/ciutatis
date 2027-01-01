@@ -177,7 +177,9 @@ Two repository variables turn the writes on. Each is off unless its value is `tr
 | `ECONOMY_REFRESH_MERGE` | `land` merges the pull request. | `land` stops after the checks. A person compares the numbers and merges. |
 | `ECONOMY_PAGE_ACTIVATE` | `page` makes the new version live. | `page` uploads the version and prints its preview URL. |
 
-When the content of the series did not change, `land` does not run. `publish` still runs when the site does not serve the bytes of the file on `main`, and `page` follows it. So a file that a person merged reaches the bucket and the page on the next run.
+When the content of the series did not change, `land` does not run.
+
+Each run on `main` also compares the file that `main` has with the copy that the site serves, before the refresh. When they differ and the run merges no newer file, `publish` writes the file of `main`. `page` runs in each run and compares the live page with `main`. So a file that a person merged reaches the bucket and the page on the next run, and a deploy that failed is tried again. Start a run by hand when you do not want to wait.
 
 A run on another branch is a rehearsal. It rebuilds the file, plans the publish and builds the page, and it writes nothing.
 
@@ -193,7 +195,7 @@ A red run means that one step stopped. Its message says which one and what to do
 
 `refresh` applies the same rules between the copy that the site serves and the file that will be on `main`, before `publish` gets its go-ahead.
 
-These rules are weaker than a comparison by a person. They do not look at the values: a revised value passes, and so does a wrong one that the source published. `snapshot-check` and the package tests run before and after the refresh, as before.
+These rules are weaker than a comparison by a person. They do not look at the values: a revised value passes, and so does a wrong one that the source published. The three required checks add nothing here: `ci / verify` and `ci / e2e` only print a line for a Ciutatis path, and `ci / policy` reads the Node version. So keep `ECONOMY_REFRESH_MERGE` off until a person has compared the numbers of several data pull requests. `snapshot-check` and the package tests run before and after the refresh, as before.
 
 When a run stops on these rules, compare the two files. To accept the new file, run the workflow by hand with `accept_regressions` set.
 
@@ -222,7 +224,7 @@ The environment must allow the branch `main` and no other branch (Settings → E
 
 The R2 keys can read every object in that bucket, which includes `snapshots/panel-private.json`.
 
-Without the R2 keys, `publish` writes nothing and `page` does not run. The run is green with a warning while `ECONOMY_REFRESH_MERGE` is off. The run is red when it is on, because `main` then has a file that the site does not serve. Without the page token, `page` ends with a warning. Do the steps under "By hand" in these cases.
+Without the R2 keys, `publish` writes nothing and `page` does not run. The run is green with a warning when it merged nothing. The run is red when it merged the data pull request itself, because `main` then has a file that the site does not serve. Without the page token, `page` ends with a warning. Do the steps under "By hand" in these cases.
 
 The first run with the secrets is also their test: no run has written to the bucket with such keys or deployed with such a token yet. Keep the two variables off for that run.
 
@@ -235,7 +237,11 @@ A deploy of `ciutatis-web` puts everything on `main` on the site, not the snapsh
 
 In any other case `page` ends with a warning and changes nothing. Deploy the page by hand, with a message in that form, and the next run deploys again.
 
-`page` installs from the lockfile only, so the build uses the versions that `main` names. It uploads the version and reads three pages of its preview URL before it makes the version live. No person looks at the page in between. After that it takes the readings of this document again and runs `scripts/smoke-prod.mjs`. On a worse reading it puts the earlier version back and fails.
+A Markdown file passes only at the root of the repo, in a directory of docs, or with the name `README.md`, `AGENTS.md` or `CHANGELOG.md`. Another `.md` file can be content that the page imports.
+
+`page` installs from the lockfile only, so the build uses the versions that `main` names. It fails when `main` has a dependency change without its lockfile. It uploads the version and reads three pages of its preview URL before it makes the version live. No person looks at the page in between. After that it takes the readings of this document again and runs `scripts/smoke-prod.mjs`. On a worse reading it puts the earlier version back, takes the readings once more, and fails. Its error says whether the earlier version is live again. "Page NOT rolled back" means that the new version can still be live: put the earlier one back by hand at once.
+
+While `ECONOMY_PAGE_ACTIVATE` is off and `main` is ahead of the live page, each run uploads one more version and makes none live.
 
 #### The private copy
 

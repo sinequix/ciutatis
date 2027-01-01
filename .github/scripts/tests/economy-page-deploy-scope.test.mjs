@@ -38,6 +38,13 @@ test("a directory name inside another path is not an unread directory", () => {
   assert.equal(isOutsideThePageBuild("apps/landing/AGENTS.md"), true);
 });
 
+test("markdown passes only at the root of the repo or with a name for people who work on it", () => {
+  assert.equal(isOutsideThePageBuild("CLOUDFLARE-MIGRATION.md"), true);
+  assert.equal(isOutsideThePageBuild("packages/shared/CHANGELOG.md"), true);
+  assert.equal(isOutsideThePageBuild("apps/landing/content/guide.md"), false);
+  assert.equal(isOutsideThePageBuild("packages/economy/src/notes.md"), false);
+});
+
 test("a file that the site serves as it is blocks the page deploy", () => {
   assert.equal(isOutsideThePageBuild("apps/landing/public/fonts/NOTICE.md"), false);
 });

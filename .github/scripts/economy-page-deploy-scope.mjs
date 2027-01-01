@@ -14,14 +14,22 @@ export const SNAPSHOT_PATH = "packages/economy/snapshots/panel.json";
 
 // Directories that no build of apps/landing reads.
 const UNREAD_DIRECTORIES = [".github/", "doc/", "docs/", "maps/", "rules/", "workfiles/"];
-const UNREAD_SUFFIXES = [".md", ".test.ts", ".test.tsx", ".test.mjs"];
+const UNREAD_SUFFIXES = [".test.ts", ".test.tsx", ".test.mjs"];
+// Markdown that is for people who work on the repo. Any other `.md` file can
+// be content: apps/landing imports files as text (`?raw`, `import.meta.glob`).
+const UNREAD_MARKDOWN_NAMES = ["AGENTS.md", "CHANGELOG.md", "README.md"];
 
 /** True when a change to this path can't change the landing page that a build makes. */
 export function isOutsideThePageBuild(path) {
   if (path === SNAPSHOT_PATH) return true;
   if (UNREAD_DIRECTORIES.some((directory) => path.startsWith(directory))) return true;
+  const segments = path.split("/");
   // A build copies every file under a `public` directory to the site, whatever its name.
-  if (path.split("/").includes("public")) return false;
+  if (segments.includes("public")) return false;
+  if (path.endsWith(".md")) {
+    // At the root of the repo, or one of the names above in any directory.
+    return segments.length === 1 || UNREAD_MARKDOWN_NAMES.includes(segments.at(-1));
+  }
   return UNREAD_SUFFIXES.some((suffix) => path.endsWith(suffix));
 }
 

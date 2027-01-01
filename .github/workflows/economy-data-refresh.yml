@@ -77,9 +77,14 @@ jobs:
       ACCEPT: ${{ inputs.accept_regressions && '--accept-regressions' || '' }}
     outputs:
       changed: ${{ steps.diff.outputs.changed }}
+      # The plan for the refreshed file, which reaches main only by a merge.
       publish: ${{ steps.plan.outputs.publish }}
       vintage: ${{ steps.plan.outputs.vintage }}
       sha256: ${{ steps.plan.outputs.sha256 }}
+      # The plan for the file that main had when the run started.
+      base_publish: ${{ steps.base.outputs.publish }}
+      base_vintage: ${{ steps.base.outputs.vintage }}
+      base_sha256: ${{ steps.base.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -103,6 +108,17 @@ jobs:
         run: pnpm --filter @ciutatis/economy typecheck
       - name: Test @ciutatis/economy
         run: pnpm --filter @ciutatis/economy test
+      - name: Plan the publish of the file that main has now
+        # Before the refresh writes the file. When this run merges no newer
+        # file, `publish` brings the bucket up to main with this plan: that is
+        # how a file that a person merged reaches the site.
+        id: base
+        run: |
+          set -euo pipefail
+          curl -fsS --retry 3 --max-time 120 "$PANEL_URL" -o "$RUNNER_TEMP/served-panel.json"
+          if ! pnpm --filter @ciutatis/economy publish-check -- --served "$RUNNER_TEMP/served-panel.json" $ACCEPT; then
+            echo "::warning title=Bucket not brought up to main::The file on main did not pass the publish check against the copy that the site serves. The lines above say why. The refresh goes on."
+          fi
       - name: Refresh the panel snapshot
         # Exit 3: the new file loses data. The earlier file stays.
         run: pnpm --filter @ciutatis/economy refresh -- --summary "$RUNNER_TEMP/economy-vintage-summary.txt" $ACCEPT
@@ -332,11 +348,13 @@ jobs:
   # job uploads only the bytes that `refresh` checked.
   publish:
     needs: [refresh, land]
-    # After a merge by this run, or when nothing changed and the bucket is behind main.
+    # After a merge by this run: the refreshed file. With no merge by this
+    # run: the file that main had, when the site serves other bytes.
     if: >-
-      always() && github.ref == 'refs/heads/main' &&
-      needs.refresh.result == 'success' && needs.refresh.outputs.publish == 'true' &&
-      (needs.land.result == 'skipped' || (needs.land.result == 'success' && needs.land.outputs.merge_sha != ''))
+      always() && github.ref == 'refs/heads/main' && needs.refresh.result == 'success' &&
+      (needs.land.result == 'success' || needs.land.result == 'skipped') &&
+      ((needs.land.outputs.merge_sha != '' && needs.refresh.outputs.publish == 'true') ||
+        (needs.land.outputs.merge_sha == '' && needs.refresh.outputs.base_publish == 'true'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: economy-production
@@ -360,16 +378,16 @@ jobs:
           AWS_REQUEST_CHECKSUM_CALCULATION: when_required
           AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
           BUCKET: ciutatis-economy-raw
-          EXPECTED_SHA256: ${{ needs.refresh.outputs.sha256 }}
-          EXPECTED_VINTAGE: ${{ needs.refresh.outputs.vintage }}
-          MERGE_IS_ON: ${{ vars.ECONOMY_REFRESH_MERGE }}
+          EXPECTED_SHA256: ${{ needs.land.outputs.merge_sha != '' && needs.refresh.outputs.sha256 || needs.refresh.outputs.base_sha256 }}
+          EXPECTED_VINTAGE: ${{ needs.land.outputs.merge_sha != '' && needs.refresh.outputs.vintage || needs.refresh.outputs.base_vintage }}
+          MERGED_BY_THIS_RUN: ${{ needs.land.outputs.merge_sha }}
         run: |
           set -euo pipefail
           if [ -z "${AWS_ACCESS_KEY_ID:-}" ] || [ -z "${AWS_SECRET_ACCESS_KEY:-}" ]; then
             missing="The environment economy-production has no ECONOMY_R2_ACCESS_KEY_ID and ECONOMY_R2_SECRET_ACCESS_KEY. ciutatis.com still serves the earlier copy. Publish by hand: docs/DEPLOY.md, \"Economy snapshot\"."
             echo "published=false" >> "$GITHUB_OUTPUT"
-            if [ "$MERGE_IS_ON" = "true" ]; then
-              # The run merges new data by itself, so a missing publish must not pass as green.
+            if [ -n "$MERGED_BY_THIS_RUN" ]; then
+              # This run merged new data by itself, so a missing publish must not pass as green.
               echo "::error title=Snapshot not published::$missing"
               exit 1
             fi
@@ -407,13 +425,16 @@ jobs:
 
   # Builds the landing page from main and deploys it. The page carries a copy
   # of the snapshot for the case that the route above does not answer.
-  # On main it follows each publish, also the publish of a file that a person merged.
+  # On main it runs in each run where no earlier job failed, and the step
+  # `decide` compares the live page with main. So a deploy that failed, and an
+  # upload that nobody made live, are tried again on the next run.
   page:
     needs: [refresh, land, publish]
     if: >-
       always() && needs.refresh.result == 'success' &&
       (github.ref != 'refs/heads/main' ||
-        (needs.publish.result == 'success' && needs.publish.outputs.published == 'true'))
+        ((needs.land.result == 'success' || needs.land.result == 'skipped') &&
+          (needs.publish.result == 'success' || needs.publish.result == 'skipped')))
     runs-on: ubuntu-latest
     timeout-minutes: 40
     # A branch other than main may not use the environment, and a rehearsal
@@ -573,9 +594,19 @@ jobs:
             exit 0
           fi
           # The same words as a deploy by hand, so that the next run reads the commit.
-          pnpm exec wrangler versions deploy "$LIVE_VERSION@100%" --env="" --yes \
-            --message "Landing from main $LIVE_SHA (back from $VERSION, run $GITHUB_RUN_ID)"
-          echo "::error title=Page rolled back::Version $VERSION gave a worse reading or failed the smoke test. Version $LIVE_VERSION is live again."
+          if ! pnpm exec wrangler versions deploy "$LIVE_VERSION@100%" --env="" --yes \
+            --message "Landing from main $LIVE_SHA (back from $VERSION, run $GITHUB_RUN_ID)"; then
+            echo "::error title=Page NOT rolled back::Version $VERSION gave a worse reading or failed the smoke test, and wrangler did not put version $LIVE_VERSION back. Version $VERSION can still be live. Put $LIVE_VERSION back by hand now: docs/DEPLOY.md, \"Rollback\"."
+            exit 1
+          fi
+          sleep 45
+          back=$(readings)
+          echo "after the way back:"; echo "$back"
+          if [ "$back" != "$before" ]; then
+            echo "::error title=Page rolled back, readings still differ::Version $LIVE_VERSION is live again, and the readings are not the ones from before the deploy. Look at the site now."
+            exit 1
+          fi
+          echo "::error title=Page rolled back::Version $VERSION gave a worse reading or failed the smoke test. Version $LIVE_VERSION is live again, with the readings from before."
           exit 1
       - name: Say that the new version is not live
         if: steps.decide.outputs.mode == 'deploy' && vars.ECONOMY_PAGE_ACTIVATE != 'true'
@@ -611,6 +642,10 @@ jobs:
 
   # Named `ci` so that the jobs of pr-ciutatis.yml report as `ci / policy`,
   # `ci / verify` and `ci / e2e`, the names that the main ruleset requires.
+  # This job gets the `contents: read` of the top of this file and no more. If
+  # pr-ciutatis.yml asks for another permission, GitHub refuses the run, no
+  # check is reported, and `land` only sees that as its 15 minutes running out:
+  # give this job the same permission in the same change.
   ci:
     needs: [data-branch]
     uses: ./.github/workflows/pr-ciutatis.yml
