@@ -349,13 +349,16 @@ describe("backfill of the market sources", () => {
   });
 
   it("still fails the Treasury for a missing earlier year, a year missing after its first week, and a bad answer", async () => {
+    // These two 404s are asked three times each, like any other fault. They run together because the wait is the slow part.
+    const [earlier, late] = await Promise.all([
+      treasuryRun("2027-01-01", { "2025": [200, 'Date,"2 Yr","10 Yr"\n12/31/2025,3.47,4.18\n'] }, "2025-12-01"),
+      treasuryRun("2027-01-08", { "2026": LAST_DAY_OF_2026 }),
+    ]);
     // 2026 has no file, and it is not the year that just began.
-    const earlier = await treasuryRun("2027-01-01", { "2025": [200, 'Date,"2 Yr","10 Yr"\n12/31/2025,3.47,4.18\n'] }, "2025-12-01");
     assert.equal(earlier.run?.ok, false);
     assert.match(earlier.run?.detail ?? "", /^partial\. 2026: 404 /);
     assert.doesNotMatch(earlier.run?.detail ?? "", /2027/);
     // By 8 January the first business day of the year has been published, so a 404 is a fault.
-    const late = await treasuryRun("2027-01-08", { "2026": LAST_DAY_OF_2026 });
     assert.equal(late.run?.ok, false);
     assert.match(late.run?.detail ?? "", /^partial\. 2027: 404 /);
     // A page that is not the file is a fault in any year.

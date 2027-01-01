@@ -111,6 +111,7 @@ class HttpStatusError extends Error {
 
   constructor(status: number, url: string) {
     super(`${status} ${url}`);
+    this.name = "HttpStatusError";
     this.status = status;
   }
 }
@@ -133,7 +134,7 @@ async function getJson(url: string, fetchImpl: typeof fetch, attempts = 3): Prom
   throw last instanceof Error ? last : new Error(`fetch failed ${url}`);
 }
 
-/** `retryNotFound: false` is for a source where a 404 is an answer, so asking again would not change it. */
+/** `retryNotFound: false` is for a request where a 404 is an answer, so asking again would not change it. */
 async function getText(url: string, fetchImpl: typeof fetch, accept: string, attempts = 3, retryNotFound = true): Promise<string> {
   let last: unknown;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
@@ -502,13 +503,14 @@ export async function backfill(store: EconomyStore, options: BackfillOptions): P
     const yearJustBegan = to.slice(5) <= TREASURY_NO_FILE_UNTIL;
     for (let year = Number(options.from.slice(0, 4)); year <= lastYear; year += 1) {
       const url = `https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/${year}/all?type=daily_treasury_yield_curve&field_tdr_date_value=${year}&page&_format=csv`;
+      // In the first days of January the year has no file yet, so it has no rows to read. Any other 404 is a fault.
+      const mayHaveNoFile = year === lastYear && yearJustBegan;
       try {
-        const rows = parseTreasuryCsv(await getText(url, fetchImpl, "text/csv", 3, false), columns, vintage);
+        const rows = parseTreasuryCsv(await getText(url, fetchImpl, "text/csv", 3, !mayHaveNoFile), columns, vintage);
         append(result.observations, rows.filter((row) => row.period >= options.from && row.period <= to));
         options.onProgress?.(`treasury ${year} ${rows.length}`);
       } catch (error) {
-        // In the first days of January the year has no file yet, so it has no rows to read. Any other 404 is a fault.
-        if (year === lastYear && yearJustBegan && error instanceof HttpStatusError && error.status === 404) {
+        if (mayHaveNoFile && error instanceof HttpStatusError && error.status === 404) {
           options.onProgress?.(`treasury ${year} no rows yet`);
           continue;
         }
