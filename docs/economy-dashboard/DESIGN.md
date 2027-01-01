@@ -642,6 +642,14 @@ El estado del tablero es un objeto (`DashboardState`: rango, comparación y list
 
 El encabezado muestra la fecha de corte del snapshot (`vintage`), el atraso en días respecto de hoy y un estado (`al día` hasta 2 días, `actualización pendiente` hasta 7, `atrasado` después). El botón "Fuentes y frescura" abre un diálogo con cada fuente presente: cantidad de series, última fecha observada hasta hoy, estado según la frecuencia de esa fuente y el enlace oficial. Las series de datos.gob.ar se parten por publicador (INDEC, SSPM, Hacienda y el resto). Una fecha faltante o inválida no produce `NaN`: el atraso queda desconocido. El cálculo está en `apps/landing/app/economy/freshness.ts` y lo cubre `freshness.test.ts`.
 
+Al lado de ese botón está "Calculadora". Abre un diálogo que actualiza un monto con el IPC nacional o lo convierte al dólar oficial o al MEP entre dos fechas. No es un widget: no entra en el estado del tablero, en la dirección ni en un panel guardado o publicado. (**Cambiado el 2027-01-01:** antes era una sección fija arriba de la grilla, que ocupaba la primera pantalla entera en un teléfono.) Reglas:
+
+- La fecha de destino, mientras la persona no elija una, es el último día que tienen todas las series del modo: el último mes del IPC, o el último día del dólar. Antes era la fecha de corte del snapshot, que es posterior al último IPC, y la calculadora abría con un aviso de fecha fuera de rango. Una fecha elegida fuera de los datos sigue mostrando el aviso.
+- El resultado es una cifra para leer primero (el monto actualizado, o el monto en la otra moneda en la fecha de destino) y, debajo, las que la explican. Las series, su fuente y las fechas usadas quedan en un desplegable cerrado, y "Copiar resultado" las lleva completas.
+- Lo que se escribió se conserva al cerrar y volver a abrir el diálogo. No se conserva al recargar la página.
+
+El código está en `Calculator.tsx` y `calculator-ui.ts`, la cuenta en `packages/economy/src/calculator.ts`, y lo cubre `calculator.test.ts`.
+
 El snapshot del panel (`panel.json`, formato por columnas: 337 series, unas 547.000 observaciones y 4,9 MB desde el 2026-12-20; comprimido pesaba 1,34 MB con 323 series y no se volvió a medir) se carga solo en esa ruta con un import dinámico. No entra en el bundle inicial del resto de las páginas públicas. El snapshot `phase1.json` sigue siendo el que usa el worker. La pantalla funciona aunque el worker no esté desplegado. Cuando el worker exista, la misma UI puede leer `/api/economy`. (**Cambiado el 2026-12-20:** existe. La landing se construye con `NEXT_PUBLIC_ECONOMY_API=/api/economy`, lee el snapshot de `/api/economy/panel` y, si no responde, usa el que trae la página.)
 
 ### 6.1 ui-sdk (`vercel-labs/ui`)
