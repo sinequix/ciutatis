@@ -10,7 +10,7 @@ import { calendarToday, panelFreshness } from "./freshness";
 import { compareOf, shareFragment, type CompareSpec, type DashboardAction, type DashboardState, type PresetId, type WidgetSpec } from "@ciutatis/economy";
 import type { Locale } from "../../lib/routes";
 import { Builder } from "./Builder";
-import { Calculator } from "./Calculator";
+import { CalculatorTool } from "./Calculator";
 import { CARD_GRID, titleFor } from "./Card";
 import { downloadCsv, downloadJson, panelCsv, panelExportOf, panelFilename, panelJson } from "./export";
 import { ChatPanel } from "./Chat";
@@ -586,6 +586,8 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
           <button type="button" className={`${tool} h-7`} onClick={() => setSourcesOpen(true)}>
             {t.freshness.open}
           </button>
+          {/* The calculator reads the panel's series and changes nothing in the panel: it opens over the page and leaves the cards where they are. */}
+          <CalculatorTool index={loaded.index} locale={locale} className={`${tool} h-7`} />
         </div>
         {/* On a phone the tools take their own line and wrap inside it; from md they sit beside the title, whole. */}
         <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 md:shrink-0">
@@ -695,10 +697,6 @@ export default function EconomyDashboard({ locale }: { locale: Locale }) {
         <div className="@container min-w-0 flex-1">
           <div className="no-print">
             <ViewsBar locale={locale} t={t} view={view} modified={modified} onView={openView} onReset={resetView} />
-          </div>
-
-          <div className="no-print">
-            <Calculator index={loaded.index} locale={locale} today={loaded.today} />
           </div>
 
           {kept ? (

@@ -1,190 +1,189 @@
-"use client";
-
-import { useMemo, useState } from "react";
-import { Copy } from "lucide-react";
-import {
-  calculateEconomy,
-  isUnofficialSeries,
-  type CalculatorCurrency,
-  type CalculatorMode,
-  type SeriesIndex,
-} from "@ciutatis/economy";
+import { useState } from "react";
+import { Calculator as CalculatorIcon, Copy } from "lucide-react";
+import { calculateEconomy, isUnofficialSeries, type CalculatorCurrency, type CalculatorMode, type SeriesIndex } from "@ciutatis/economy";
 import type { Locale } from "../../lib/routes";
 import {
   CALCULATOR_COPY,
+  CALCULATOR_DEFAULTS,
+  calculatorCoverage,
   calculatorPresets,
   failureMessage,
   formatCalculatorResult,
-  localizeRealExchangeMessage,
   localizeWarning,
   parseCalculatorAmount,
+  summarizeCalculator,
+  type CalculatorInputs,
 } from "./calculator-ui";
-import { formatNumber } from "./lib";
+import { Dialog } from "./Dialog";
+import { COPY } from "./lib";
 import { FOCUS_RING } from "./shell";
 
-const FIELD = "h-8 w-full min-w-0 rounded border border-[var(--border-strong)] bg-[var(--panel)] px-2 text-xs tabular-nums text-[var(--ink)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]";
-const LABEL = "flex flex-col gap-1 text-[11px] text-[var(--muted-strong)]";
-const PILL = `h-7 rounded-full border px-2.5 text-[11px] ${FOCUS_RING}`;
+const FIELD = "h-9 w-full min-w-0 rounded border border-[var(--border-strong)] bg-[var(--panel)] px-2 text-sm tabular-nums text-[var(--ink)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]";
+const LABEL = "flex min-w-0 flex-col gap-1 text-[11px] text-[var(--muted-strong)]";
+const PILL = `h-7 rounded-full border border-[var(--border-strong)] px-2.5 text-[11px] text-[var(--ink)] hover:bg-[var(--panel-strong)] ${FOCUS_RING}`;
 
-export function Calculator({ index, locale, today }: { index: SeriesIndex; locale: Locale; today: string }) {
+/** The form and its result. It keeps no input of its own: the inputs come from above. */
+export function CalculatorPanel({
+  index,
+  locale,
+  inputs,
+  onInputs,
+}: {
+  index: SeriesIndex;
+  locale: Locale;
+  inputs: CalculatorInputs;
+  onInputs: (next: CalculatorInputs) => void;
+}) {
   const t = CALCULATOR_COPY[locale];
-  const presets = useMemo(() => calculatorPresets(today), [today]);
-  const [amountText, setAmountText] = useState("1000");
-  const [currency, setCurrency] = useState<CalculatorCurrency>("ARS");
-  const [mode, setMode] = useState<CalculatorMode>("ipc");
-  const [from, setFrom] = useState("2023-12-01");
-  const [to, setTo] = useState(today);
-  const [copied, setCopied] = useState<"" | "ok" | "failed">("");
+  // The text that was copied. A result that changed after it is not the copied one.
+  const [copied, setCopied] = useState<{ text: string; ok: boolean } | null>(null);
 
-  const amount = parseCalculatorAmount(amountText);
-  const result = amount == null ? null : calculateEconomy(index, { amount, currency, mode, from, to });
+  const coverage = calculatorCoverage(index, inputs.mode, inputs.currency);
+  // With no end date of the person's own, the calculation ends where the data ends. The calendar's today is later than
+  // the last CPI month, and a result that opens with an out-of-range note is not one to trust.
+  const to = inputs.to ?? coverage?.to ?? inputs.from;
+  const presets = coverage ? calculatorPresets(coverage.to) : [];
+  const amount = parseCalculatorAmount(inputs.amountText);
+  const result = amount == null ? null : calculateEconomy(index, { amount, currency: inputs.currency, mode: inputs.mode, from: inputs.from, to });
+  const summary = result?.ok ? summarizeCalculator(result, locale) : null;
   const copyText = result?.ok ? formatCalculatorResult(result, locale) : "";
+  const set = (patch: Partial<CalculatorInputs>) => onInputs({ ...inputs, ...patch });
 
   return (
-    <section className="mb-4 rounded-md border border-[var(--border-strong)] bg-[var(--panel)] p-3 sm:p-4" aria-labelledby="economy-calculator-title">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 id="economy-calculator-title" className="font-serif text-lg text-[var(--ink)]">
-          {t.title}
-        </h2>
-        <p className="max-w-3xl text-xs leading-relaxed text-[var(--muted-strong)]">{t.lede}</p>
-      </div>
+    <div className="grid gap-3">
+      <p className="text-xs leading-relaxed text-[var(--muted-strong)]">{t.lede}</p>
 
-      <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="grid grid-cols-[minmax(0,1fr)_5.5rem] gap-2 sm:grid-cols-[minmax(0,1fr)_5.5rem_minmax(0,1fr)]">
         <label className={LABEL}>
           {t.amount}
-          <input className={FIELD} inputMode="decimal" value={amountText} onChange={(event) => setAmountText(event.target.value)} />
+          <input className={FIELD} inputMode="decimal" value={inputs.amountText} onChange={(event) => set({ amountText: event.target.value })} />
         </label>
         <label className={LABEL}>
           {t.currency}
-          <select className={FIELD} value={currency} onChange={(event) => setCurrency(event.target.value as CalculatorCurrency)}>
+          <select className={FIELD} value={inputs.currency} onChange={(event) => set({ currency: event.target.value as CalculatorCurrency })}>
             <option value="ARS">ARS</option>
             <option value="USD">USD</option>
           </select>
         </label>
-        <label className={LABEL}>
+        <label className={`${LABEL} col-span-2 sm:col-span-1`}>
           {t.mode}
-          <select className={FIELD} value={mode} onChange={(event) => setMode(event.target.value as CalculatorMode)}>
+          <select className={FIELD} value={inputs.mode} onChange={(event) => set({ mode: event.target.value as CalculatorMode })}>
             <option value="ipc">{t.modes.ipc}</option>
             <option value="official">{t.modes.official}</option>
             <option value="mep">{t.modes.mep}</option>
           </select>
         </label>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2">
         <label className={LABEL}>
           {t.from}
-          <input className={FIELD} type="date" value={from} onChange={(event) => setFrom(event.target.value)} />
+          <input className={FIELD} type="date" min={coverage?.from} max={coverage?.to} value={inputs.from} onChange={(event) => set({ from: event.target.value })} />
         </label>
         <label className={LABEL}>
           {t.to}
-          <input className={FIELD} type="date" value={to} onChange={(event) => setTo(event.target.value)} />
+          {/* An emptied field goes back to the last day with data. */}
+          <input className={FIELD} type="date" min={coverage?.from} max={coverage?.to} value={to} onChange={(event) => set({ to: event.target.value || null })} />
         </label>
       </div>
 
-      <div className="mt-2 flex flex-wrap gap-1.5">
-        {presets.map((preset) => (
-          <button
-            key={preset.id}
-            type="button"
-            className={`${PILL} border-[var(--border-strong)] text-[var(--ink)] hover:bg-[var(--panel-strong)]`}
-            onClick={() => {
-              setFrom(preset.from);
-              setTo(preset.to);
-            }}
-          >
-            {t.presets[preset.id]}
-          </button>
-        ))}
-      </div>
+      {presets.length > 0 ? (
+        <div className="flex flex-wrap gap-1.5">
+          {presets.map((preset) => (
+            <button key={preset.id} type="button" className={PILL} onClick={() => set({ from: preset.from, to: null })}>
+              {t.presets[preset.id]}
+            </button>
+          ))}
+        </div>
+      ) : null}
 
-      <div className="mt-3 rounded border border-[var(--border)] bg-[var(--panel-strong)] p-3 text-xs text-[var(--ink)]">
+      <div aria-live="polite" className="rounded-md border border-[var(--border)] bg-[var(--panel-strong)] p-3 text-xs text-[var(--ink)] sm:p-4">
         {amount == null ? <p>{t.invalidAmount}</p> : null}
         {result && !result.ok ? <p>{failureMessage(result.reason, locale)}</p> : null}
-        {result?.ok ? (
-          <div className="grid gap-2">
-            {result.ipc ? (
-              <dl className="grid gap-1 sm:grid-cols-2 lg:grid-cols-4">
-                <div>
-                  <dt className="text-[11px] text-[var(--muted)]">{t.updatedAmount}</dt>
-                  <dd className="tabular-nums">{formatNumber(result.ipc.updatedAmount, locale, 2)} ARS</dd>
-                </div>
-                <div>
-                  <dt className="text-[11px] text-[var(--muted)]">{t.factor}</dt>
-                  <dd className="tabular-nums">{formatNumber(result.ipc.factor, locale, 6)}</dd>
-                </div>
-                <div>
-                  <dt className="text-[11px] text-[var(--muted)]">{t.totalChange}</dt>
-                  <dd className="tabular-nums">{formatNumber(result.ipc.totalChangePct, locale, 2)}%</dd>
-                </div>
-                <div>
-                  <dt className="text-[11px] text-[var(--muted)]">{t.monthlyRate}</dt>
-                  <dd className="tabular-nums">{formatNumber(result.ipc.monthlyCompoundRate * 100, locale, 2)}%</dd>
-                </div>
+        {result?.ok && summary ? (
+          <div className="grid gap-3">
+            <div>
+              <p className="text-[11px] text-[var(--muted-strong)]">{summary.label}</p>
+              <p className="font-serif text-3xl leading-tight tabular-nums text-[var(--ink)] [overflow-wrap:anywhere]">
+                {summary.value} <span className="text-base text-[var(--muted-strong)]">{summary.unit}</span>
+              </p>
+              <p className="mt-0.5 text-[11px] tabular-nums text-[var(--muted-strong)]">{summary.caption}</p>
+            </div>
+            {summary.stats.length > 0 ? (
+              <dl className="grid grid-cols-2 gap-x-4 gap-y-2 border-t border-[var(--border)] pt-3 sm:grid-cols-3">
+                {summary.stats.map((stat) => (
+                  <div key={stat.label}>
+                    <dt className="text-[11px] text-[var(--muted-strong)]">{stat.label}</dt>
+                    <dd className="text-sm tabular-nums">{stat.value}</dd>
+                  </div>
+                ))}
               </dl>
             ) : null}
-            {result.fx ? (
-              <dl className="grid gap-1 sm:grid-cols-2 lg:grid-cols-4">
-                <div>
-                  <dt className="text-[11px] text-[var(--muted)]">{t.usdAtOrigin}</dt>
-                  <dd className="tabular-nums">{formatNumber(result.fx.from.usd, locale, 2)}</dd>
-                </div>
-                <div>
-                  <dt className="text-[11px] text-[var(--muted)]">{t.usdAtDest}</dt>
-                  <dd className="tabular-nums">{formatNumber(result.fx.to.usd, locale, 2)}</dd>
-                </div>
-                <div>
-                  <dt className="text-[11px] text-[var(--muted)]">{t.arsAtOrigin}</dt>
-                  <dd className="tabular-nums">{formatNumber(result.fx.from.ars, locale, 2)}</dd>
-                </div>
-                <div>
-                  <dt className="text-[11px] text-[var(--muted)]">{t.arsAtDest}</dt>
-                  <dd className="tabular-nums">{formatNumber(result.fx.to.ars, locale, 2)}</dd>
-                </div>
-                <div>
-                  <dt className="text-[11px] text-[var(--muted)]">{t.purchasingPower}</dt>
-                  <dd className="tabular-nums">{formatNumber(result.fx.purchasingPowerChangePct, locale, 2)}%</dd>
-                </div>
-                <div>
-                  <dt className="text-[11px] text-[var(--muted)]">{t.realFx}</dt>
-                  <dd>{result.fx.realExchange.available ? `${formatNumber(result.fx.realExchange.changePct, locale, 2)}%` : localizeRealExchangeMessage(result.fx.realExchange.message, locale)}</dd>
-                </div>
-              </dl>
-            ) : null}
-            <ul className="grid gap-1 text-[11px] text-[var(--muted-strong)]">
-              {result.citations.map((citation) => {
-                const meta = index.get(citation.seriesId);
-                return (
-                  <li key={`${citation.seriesId}-${citation.requestedDate}-${citation.usedDate}`}>
-                    {citation.seriesId} · {citation.title} · {citation.source}
-                    {meta && isUnofficialSeries(meta) ? ` · ${t.unofficial}` : ""}
-                    {citation.adjusted || citation.outOfRange ? ` · ${t.requested} ${citation.requestedDate}, ${t.used} ${citation.usedDate}` : ` · ${citation.usedDate}`}
-                  </li>
-                );
-              })}
-            </ul>
             {result.warnings.length > 0 ? (
-              <ul className="grid gap-1 text-[11px] text-[var(--muted-strong)]">
+              <ul className="grid gap-1 text-[11px] leading-relaxed text-[var(--muted-strong)]">
                 {result.warnings.map((warning) => (
                   <li key={warning}>{localizeWarning(warning, locale)}</li>
                 ))}
               </ul>
             ) : null}
+            <details className="text-[11px] text-[var(--muted-strong)]">
+              <summary className={`w-fit cursor-pointer rounded ${FOCUS_RING}`}>
+                {t.citations} ({result.citations.length})
+              </summary>
+              <ul className="mt-1.5 grid gap-1 leading-relaxed">
+                {result.citations.map((citation) => {
+                  const meta = index.get(citation.seriesId);
+                  return (
+                    <li key={`${citation.seriesId}-${citation.requestedDate}-${citation.usedDate}`} className="[overflow-wrap:anywhere]">
+                      {citation.title} · {citation.source}
+                      {meta && isUnofficialSeries(meta) ? ` · ${t.unofficial}` : ""}
+                      {citation.adjusted || citation.outOfRange ? ` · ${t.requested} ${citation.requestedDate}, ${t.used} ${citation.usedDate}` : ` · ${citation.usedDate}`}
+                      {" · "}
+                      <span className="font-mono text-[10px]">{citation.seriesId}</span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </details>
             <div>
               <button
                 type="button"
-                className={`inline-flex h-8 items-center gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--panel)] px-2.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--panel-strong)] ${FOCUS_RING}`}
+                className={`inline-flex h-8 items-center gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--panel)] px-2.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--page)] ${FOCUS_RING}`}
                 onClick={() => {
                   void navigator.clipboard.writeText(copyText).then(
-                    () => setCopied("ok"),
-                    () => setCopied("failed"),
+                    () => setCopied({ text: copyText, ok: true }),
+                    () => setCopied({ text: copyText, ok: false }),
                   );
                 }}
               >
                 <Copy className="h-3.5 w-3.5" />
-                {copied === "ok" ? t.copied : copied === "failed" ? t.copyFailed : t.copy}
+                {copied?.text !== copyText ? t.copy : copied.ok ? t.copied : t.copyFailed}
               </button>
             </div>
           </div>
         ) : null}
       </div>
-    </section>
+    </div>
+  );
+}
+
+/** A button among the panel's own, and the calculator in a dialog. Until a person asks for it, it takes no room on the page. */
+export function CalculatorTool({ index, locale, className }: { index: SeriesIndex; locale: Locale; className: string }) {
+  const t = CALCULATOR_COPY[locale];
+  const [open, setOpen] = useState(false);
+  const [inputs, setInputs] = useState<CalculatorInputs>(CALCULATOR_DEFAULTS);
+
+  return (
+    <>
+      <button type="button" className={className} aria-haspopup="dialog" onClick={() => setOpen(true)}>
+        <CalculatorIcon className="h-3.5 w-3.5" />
+        {t.open}
+      </button>
+      {open ? (
+        <Dialog title={t.title} closeLabel={COPY[locale].close} onClose={() => setOpen(false)} wide>
+          <CalculatorPanel index={index} locale={locale} inputs={inputs} onInputs={setInputs} />
+        </Dialog>
+      ) : null}
+    </>
   );
 }

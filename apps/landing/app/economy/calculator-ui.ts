@@ -1,5 +1,17 @@
-import type { CombinedSuccess, SeriesCitation } from "@ciutatis/economy";
+import {
+  CALCULATOR_IPC_ID,
+  CALCULATOR_MEP_FX_ID,
+  CALCULATOR_OFFICIAL_FX_ID,
+  dayNumber,
+  isoDay,
+  type CalculatorCurrency,
+  type CalculatorMode,
+  type CombinedSuccess,
+  type SeriesCitation,
+  type SeriesIndex,
+} from "@ciutatis/economy";
 import type { Locale } from "../../lib/routes";
+import { formatDay } from "./lib";
 
 export type CalculatorPresetId = "year" | "jan2024" | "dec2023";
 
@@ -9,7 +21,20 @@ export interface CalculatorPreset {
   to: string;
 }
 
+/** What the person typed. It lives above the dialog, so a close and a reopen keep it. */
+export interface CalculatorInputs {
+  amountText: string;
+  currency: CalculatorCurrency;
+  mode: CalculatorMode;
+  from: string;
+  /** Null is the last day that the series of the mode have. A date is the person's own choice. */
+  to: string | null;
+}
+
+export const CALCULATOR_DEFAULTS: CalculatorInputs = { amountText: "1000", currency: "ARS", mode: "ipc", from: "2023-12-01", to: null };
+
 const es = {
+  open: "Calculadora",
   title: "Calculadora de inflación y tipo de cambio",
   lede: "Actualizá un monto con el IPC nacional o convertilo al dólar oficial o MEP. Cada resultado cita la serie, la fuente y las fechas usadas.",
   amount: "Monto",
@@ -56,6 +81,7 @@ const es = {
 };
 
 const en: typeof es = {
+  open: "Calculator",
   title: "Inflation and exchange-rate calculator",
   lede: "Update an amount with the national CPI, or convert it at the official or MEP dollar. Each result cites the series, the source and the dates used.",
   amount: "Amount",
@@ -109,12 +135,33 @@ function shiftMonths(iso: string, months: number): string {
   return date.toISOString().slice(0, 10);
 }
 
-export function calculatorPresets(today: string): CalculatorPreset[] {
+/** Each preset ends on `last`: the last day the calculation has data for. */
+export function calculatorPresets(last: string): CalculatorPreset[] {
   return [
-    { id: "year", from: shiftMonths(today, -12), to: today },
-    { id: "jan2024", from: "2024-01-01", to: today },
-    { id: "dec2023", from: "2023-12-01", to: today },
+    { id: "year", from: shiftMonths(last, -12), to: last },
+    { id: "jan2024", from: "2024-01-01", to: last },
+    { id: "dec2023", from: "2023-12-01", to: last },
   ];
+}
+
+/** The series a calculation reads. An amount in dollars is put in pesos at the official rate before the CPI updates it. */
+export function calculatorSeriesIds(mode: CalculatorMode, currency: CalculatorCurrency): string[] {
+  if (mode === "mep") return [CALCULATOR_MEP_FX_ID];
+  if (mode === "official") return [CALCULATOR_OFFICIAL_FX_ID];
+  return currency === "USD" ? [CALCULATOR_IPC_ID, CALCULATOR_OFFICIAL_FX_ID] : [CALCULATOR_IPC_ID];
+}
+
+/** The days that every series of the calculation has. Null when one of them has no data. */
+export function calculatorCoverage(index: SeriesIndex, mode: CalculatorMode, currency: CalculatorCurrency): { from: string; to: string } | null {
+  let from = Number.NEGATIVE_INFINITY;
+  let to = Number.POSITIVE_INFINITY;
+  for (const id of calculatorSeriesIds(mode, currency)) {
+    const bounds = index.bounds(id);
+    if (!bounds) return null;
+    from = Math.max(from, bounds.from);
+    to = Math.min(to, bounds.to);
+  }
+  return from <= to ? { from: isoDay(from), to: isoDay(to) } : null;
 }
 
 export function parseCalculatorAmount(raw: string): number | null {
@@ -178,6 +225,62 @@ export function localizeWarning(warning: string, locale: Locale): string {
 
 export function localizeRealExchangeMessage(message: string, locale: Locale): string {
   return localizeWarning(message, locale);
+}
+
+export interface CalculatorSummary {
+  /** What the large figure is. */
+  label: string;
+  value: string;
+  unit: CalculatorCurrency;
+  /** The amount that went in, and the two dates the series gave a value for. */
+  caption: string;
+  stats: { label: string; value: string }[];
+}
+
+function signedPct(value: number, locale: Locale): string {
+  return `${value > 0 ? "+" : ""}${pct(value, locale)}`;
+}
+
+function dayText(iso: string, locale: Locale, monthly: boolean): string {
+  return formatDay(dayNumber(iso), locale, monthly ? "M" : "D");
+}
+
+/** One figure to read first, and the few that explain it. The sources and the notes are not part of it. */
+export function summarizeCalculator(result: CombinedSuccess, locale: Locale): CalculatorSummary {
+  const t = CALCULATOR_COPY[locale];
+  const entered = `${num(result.amount, locale, 2)} ${result.currency}`;
+  const { ipc, fx } = result;
+  if (ipc) {
+    const stats = [
+      { label: t.totalChange, value: signedPct(ipc.totalChangePct, locale) },
+      { label: t.monthlyRate, value: pct(ipc.monthlyCompoundRate * 100, locale) },
+      { label: t.factor, value: num(ipc.factor, locale, 4) },
+    ];
+    if (fx) stats.unshift({ label: t.arsAtOrigin, value: `${num(result.originArs, locale, 2)} ARS` });
+    return {
+      label: t.updatedAmount,
+      value: num(ipc.updatedAmount, locale, 2),
+      unit: "ARS",
+      caption: `${entered} · ${dayText(ipc.from.usedDate, locale, true)} → ${dayText(ipc.to.usedDate, locale, true)}`,
+      stats,
+    };
+  }
+  if (!fx) return { label: t.updatedAmount, value: num(result.updatedAmount, locale, 2), unit: result.currency, caption: entered, stats: [] };
+  const toDollars = result.currency === "ARS";
+  const stats = [
+    toDollars
+      ? { label: t.usdAtOrigin, value: `${num(fx.from.usd, locale, 2)} USD` }
+      : { label: t.arsAtOrigin, value: `${num(fx.from.ars, locale, 2)} ARS` },
+    { label: t.purchasingPower, value: signedPct(fx.purchasingPowerChangePct, locale) },
+  ];
+  if (fx.realExchange.available) stats.push({ label: t.realFx, value: signedPct(fx.realExchange.changePct, locale) });
+  return {
+    label: toDollars ? t.usdAtDest : t.arsAtDest,
+    value: num(toDollars ? fx.to.usd : fx.to.ars, locale, 2),
+    unit: toDollars ? "USD" : "ARS",
+    caption: `${entered} · ${dayText(fx.from.fx.usedDate, locale, false)} → ${dayText(fx.to.fx.usedDate, locale, false)}`,
+    stats,
+  };
 }
 
 export function formatCalculatorResult(result: CombinedSuccess, locale: Locale): string {
