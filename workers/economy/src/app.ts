@@ -20,6 +20,7 @@ import { Hono, type Context } from "hono";
 import type { EconomyGuide } from "./agent.js";
 import { billingWebhookRoutes } from "./billing-webhooks.js";
 import { subscriptionRoutes, type SubscriptionEnv } from "./billing.js";
+import { leaveRoutes } from "./leave.js";
 import { meterModel, spendFromBudget, type BudgetNamespace } from "./budget.js";
 import { DecisionUnavailable, PANEL_KEY, decide, shape, type DecisionModel } from "./decide.js";
 import { admitSubscriber, gateOn, type EntitlementEnv } from "./entitlement.js";
@@ -306,6 +307,8 @@ export function createEconomyApp(store: EconomyStore, env: EconomyEnv): Hono {
   // where the payment provider says what was paid, signed. Both answer 404 until the worker is told how to charge.
   app.route("/api/economy/me/subscription", subscriptionRoutes(env));
   app.route("/api/economy/billing", billingWebhookRoutes(env));
+  // What the worker of the accounts asks before it deletes an account: stop what the person pays, delete the numbers of their links.
+  app.route("/api/economy/me/leave", leaveRoutes(env));
   app.route("/api/economy/shares", shareRoutes(env, (address) => admitAddress(env, "report", networkOf(clientAddress(address)), REPORT_LIMIT)));
 
   // The snapshot the panel draws, read from the bucket.

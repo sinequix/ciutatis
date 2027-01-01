@@ -70,6 +70,13 @@ bucket_name = "ciutatis-assets"
 binding = "CIUTATIS_SESSIONS"
 id = "ab19e1c5abe54868a89462c46570cad1"
 
+# The worker of the economy panel. Only deleting an account calls it (POST /api/public/auth/delete-account): that
+# worker stops what the person pays and deletes the numbers of their shared links, and without its yes no account is
+# deleted. `ciutatis-economy` binds this worker too, to ask who is signed in. Each one deploys by itself.
+[[services]]
+binding = "ECONOMY"
+service = "ciutatis-economy"
+
 # Observability
 [observability]
 enabled = true

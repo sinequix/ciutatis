@@ -3,12 +3,14 @@ import { and, eq, inArray } from "drizzle-orm";
 import { authUsers, authAccounts, authSessions, authVerifications } from "@ciutatis/db-cloudflare";
 import type { AppContext, AppEnv } from "../lib/types.js";
 import { hashPassword, verifyPassword } from "better-auth/crypto";
+import { eraseAccount, forgetInManifests, SubscriptionOpenError, whatStays } from "../auth/account-deletion.js";
 import { accountEmail, accountLink, accountLocale, type AccountLocale } from "../auth/account-emails.js";
 import { createPasswordUser, findUserByEmail, type User } from "../auth/accounts.js";
 import { parseAuthCookie, serializeAuthCookie } from "../auth/cookies.js";
 import { consumeToken, issueToken, purgeExpired, tokenOwner, type TokenPurpose } from "../auth/one-time-tokens.js";
 import { LIMITS, clearAttempts, connectionOf, overLimit, signInOverLimit } from "../auth/rate-limit.js";
 import { forgetSessionCopies, isOperator, openSession, renewCitizenSession } from "../auth/sessions.js";
+import { leaveEconomy } from "../lib/economy-leave.js";
 import { emailAvailable, sendEmail, type EmailOutcome } from "../lib/email.js";
 import { publicSite } from "../lib/site-url.js";
 import { publicIpRateLimit } from "../middleware/rate-limit.js";
@@ -333,6 +335,93 @@ export function publicAuthRoutes() {
     await forgetSessionCopies(closed.map((session) => session.id));
     await clearAttempts(c, LIMITS.signInByAccount, user.email);
     return c.json({ changed: true });
+  });
+
+  // What the page says before it asks for the password: whether this door is for the person, and what stays behind.
+  app.get("/delete-account", async (c) => {
+    const user = await currentUser(c);
+    if (!user) return c.json({ error: "Not signed in", code: "signed_out" }, 401);
+    const db = c.get("db");
+    const [operator, stays] = await Promise.all([isOperator(db, user.id), whatStays(db, user.id)]);
+    return c.json({ allowed: !operator, reason: operator ? "operator" : null, ...stays });
+  });
+
+  // Deletes the account of whoever is signed in, at once. The order is the point: nothing is asked of anybody
+  // before the password is right, and nothing is deleted here before everything outside this database is closed.
+  app.post("/delete-account", async (c) => {
+    const user = await currentUser(c);
+    if (!user) return c.json({ error: "Not signed in", code: "signed_out" }, 401);
+
+    const body = await readBody(c);
+    if (!body) return c.json({ error: "Invalid JSON body", code: "invalid_body" }, 400);
+    const { password } = body;
+    if (!password || typeof password !== "string") return c.json({ error: "Password is required", code: "required" }, 400);
+
+    const limited = await overLimit(c, [
+      [LIMITS.deleteAccountByConnection, connectionOf(c)],
+      [LIMITS.deleteAccountByAccount, user.id],
+    ]);
+    if (limited) return limited;
+
+    // The session alone is not enough: a browser left open must not be able to do this.
+    const rejected = () => c.json({ error: "Invalid password", code: "invalid_credentials" }, 400);
+    const db = c.get("db");
+    const [account] = await db
+      .select()
+      .from(authAccounts)
+      .where(and(eq(authAccounts.userId, user.id), eq(authAccounts.providerId, "credential")));
+    if (!account?.password) return rejected();
+    try {
+      if (!(await verifyPassword({ hash: account.password, password }))) return rejected();
+    } catch {
+      return rejected();
+    }
+    await clearAttempts(c, LIMITS.deleteAccountByAccount, user.id);
+
+    // An institution keeps who acted for it. Whoever administers it takes the membership away first.
+    if (await isOperator(db, user.id)) {
+      return c.json({ error: "Ask whoever administers your institution to remove this account", code: "needs_admin" }, 409);
+    }
+
+    // The payments and the numbers of the shared links are another worker's. It is asked as the person, and
+    // nothing is deleted here unless it says that nothing of theirs is open there.
+    const left = await leaveEconomy(c.env, c.req.header("cookie") ?? "", user.id);
+    if (left === "subscription_open") {
+      return c.json({ error: "A subscription of this account is still open", code: "subscription_open" }, 409);
+    }
+    if (left === "payment_confirming") {
+      return c.json({ error: "A payment of this account is being confirmed", code: "payment_confirming" }, 409);
+    }
+    if (left === "rate_limited") return c.json({ error: "Too many attempts", code: "rate_limited" }, 429);
+    if (left !== "left") return c.json({ error: "The account cannot be deleted right now", code: "economy_unavailable" }, 503);
+
+    try {
+      await forgetInManifests(db, c.env.ASSETS, user.id);
+    } catch (error) {
+      console.error("[public-auth] a contribution still names the account", error instanceof Error ? error.message : error);
+      return c.json({ error: "The account cannot be deleted right now", code: "storage_unavailable" }, 503);
+    }
+
+    let sessions: string[];
+    try {
+      ({ sessions } = await eraseAccount(db, user.id, { withdrawText: body.withdrawText === true }));
+    } catch (error) {
+      if (error instanceof SubscriptionOpenError) {
+        return c.json({ error: "A subscription of this account is still open", code: "subscription_open" }, 409);
+      }
+      console.error("[public-auth] account not deleted", error instanceof Error ? error.message : error);
+      return c.json({ error: "Failed to delete the account", code: "failed" }, 500);
+    }
+
+    // The account is gone from here on: what is left to tidy is reported, not raised.
+    try {
+      await forgetSessionCopies(sessions);
+      await clearAttempts(c, LIMITS.signInByAccount, user.email);
+    } catch (error) {
+      console.error("[public-auth] leftovers of a deleted account", error instanceof Error ? error.message : error);
+    }
+    c.header("set-cookie", serializeAuthCookie(c, "", { maxAge: 0 }));
+    return c.json({ deleted: true });
   });
 
   return app;

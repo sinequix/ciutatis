@@ -18,6 +18,7 @@ import {
 import { AccountAuth, type AuthMode } from "../account/AccountAuth";
 import { ConfirmEmail, NewPassword, VerifyEmailNotice } from "../account/AccountLinks";
 import { accountCopy } from "../account/copy";
+import { DeleteAccount } from "../account/DeleteAccount";
 import { Message } from "../account/fields";
 import { routePath, type Locale } from "../../lib/routes";
 import { copy } from "./copy";
@@ -194,6 +195,13 @@ export default function AccountView({ locale }: { locale: Locale }) {
             setAuthMode("signin");
             setUser(null);
           }}
+          onDeleted={() => {
+            // The worker closed every session of the account with it: nobody is signed in here any more.
+            setDone(forms.deleteAccount.done);
+            setSignUpEmail(null);
+            setAuthMode("signin");
+            setUser(null);
+          }}
         />
       </div>
     );
@@ -212,7 +220,19 @@ export default function AccountView({ locale }: { locale: Locale }) {
   );
 }
 
-function AccountDashboard({ locale, user, onSignedOut, onOtherPerson }: { locale: Locale; user: AccountUser; onSignedOut: () => void; onOtherPerson: () => void }) {
+function AccountDashboard({
+  locale,
+  user,
+  onSignedOut,
+  onDeleted,
+  onOtherPerson,
+}: {
+  locale: Locale;
+  user: AccountUser;
+  onSignedOut: () => void;
+  onDeleted: () => void;
+  onOtherPerson: () => void;
+}) {
   const t = copy[locale].account;
   const [requests, setRequests] = useState<MeRequest[] | null>(null);
   const [contributions, setContributions] = useState<MeContribution[] | null>(null);
@@ -337,6 +357,8 @@ function AccountDashboard({ locale, user, onSignedOut, onOtherPerson }: { locale
           <p className="rounded-xl border border-dashed border-[var(--border-strong)] bg-white/30 px-4 py-6 text-center text-sm text-[var(--muted-strong)]">{t.contributionsEmpty}</p>
         )}
       </section>
+
+      <DeleteAccount locale={locale} onDeleted={onDeleted} />
     </div>
   );
 }

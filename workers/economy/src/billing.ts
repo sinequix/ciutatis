@@ -44,6 +44,8 @@ export type Outcome = "ignored" | "linked" | "granted" | "synced" | "cancelled" 
 const COLUMNS = "id, user_id, provider, checkout_ref, provider_subscription_id, status, paid_until, amount_cents, currency, test, created_at, updated_at, cancelled_at";
 /** The statuses of a subscription that charges, or that can charge again. A person has one such row at most. */
 const LIVE = "('active', 'past_due', 'paused')";
+/** The same, and a checkout that can still be paid: what the trigger `user_keep_while_charged` keeps a person for. */
+const OPEN = "('pending', 'active', 'past_due', 'paused')";
 const isLive = (status: string) => status === "active" || status === "past_due" || status === "paused";
 
 const MAX_BODY_BYTES = 1024;
@@ -487,56 +489,78 @@ export function subscriptionRoutes(env: SubscriptionEnv): Hono<PersonVars> {
 
   // Stops the charges. What was paid stays: the access lasts until the date that was paid.
   app.post("/cancel", async (c) => {
-    const { billing, api, test } = charging();
+    const { billing, api } = charging();
     const userId = c.get("userId");
     let decision = await admitRateLimit(env.ECONOMY_DECIDE_BUDGET, "unsubscribe", userId, CANCEL_LIMIT, CANCEL_WINDOW_MS);
     // The counter did not answer. Nobody is kept from cancelling for that: this worker counts by itself meanwhile.
     if (decision.unreachable) decision = await admitRateLimit(undefined, "unsubscribe", userId, CANCEL_LIMIT, CANCEL_WINDOW_MS);
     if (!decision.ok) throw new Refusal(429, "rate-limit", "rate limit", {}, rateLimitHeaders(decision));
     const now = new Date();
-    const at = now.toISOString();
-    const { results } = await env.DB.prepare(
-      `SELECT ${COLUMNS} FROM account_subscriptions WHERE user_id = ?1 AND provider = 'rebill' AND test = ?2 AND status IN ('pending', 'active', 'past_due', 'paused')`,
-    )
-      .bind(userId, test)
-      .all<AccountRow>();
-    if (results.length === 0) throw notFound();
-    // Rebill first: a row that says cancelled while Rebill keeps charging would be a lie the person pays for.
-    // A checkout may have been paid with no notice of it, and then Rebill would go on charging a row that says
-    // cancelled. So it is looked for before anything is stopped, and the row gets what was paid.
-    const toStop: string[] = [];
-    for (const row of results) {
-      if (row.provider_subscription_id) {
-        toStop.push(row.provider_subscription_id);
-      } else if (row.checkout_ref) {
-        const link = await asked(api.getLink(row.checkout_ref));
-        // A link that still takes a payment is closed, or the person could pay it after cancelling, and with no
-        // notice of that payment nobody would look for it: a cancelled row is not looked at again.
-        const open = link?.status === "active";
-        if (open) await asked(api.closeLink(row.checkout_ref));
-        // Then Rebill is asked once for a payment: one may have come in the moment before the link was closed.
-        const found = await asked(recover(env.DB, billing, api, row, now, open ? null : link));
-        if (found?.row.provider_subscription_id) toStop.push(found.row.provider_subscription_id);
-        // As when another link is asked for: a link that ended by itself before its day was paid, and Rebill does
-        // not show its subscription yet. Cancelled now, that row would never be looked for again.
-        else if (link && !open && Date.parse(row.created_at) + LINK_HOURS * 3_600_000 > now.getTime()) {
-          throw new Refusal(409, "payment-confirming", "a payment is being confirmed");
-        }
-      }
-    }
-    for (const subscriptionId of toStop) {
-      const subscription = await asked(api.getSubscription(subscriptionId));
-      if (subscription) await asked(stop(api, subscription));
-    }
-    await env.DB.batch(
-      results.map((row) =>
-        env.DB.prepare(`UPDATE account_subscriptions SET status = 'cancelled', cancelled_at = COALESCE(cancelled_at, ?2), updated_at = ?2 WHERE id = ?1`).bind(row.id, at),
-      ),
-    );
+    if ((await cancelOpen(env.DB, billing, api, userId, now)) === 0) throw notFound();
     return c.json(await view(env, userId, now));
   });
 
   return app;
+}
+
+/**
+ * Stops at Rebill everything a person pays or could still pay in this mode, and only then says so in the table.
+ * It gives back how many rows it closed: none when the person had nothing open. It is what cancelling does, and
+ * what leaving does before the account goes (leave.ts).
+ */
+export async function cancelOpen(db: D1Database, billing: Billing, api: Rebill, userId: string, now: Date): Promise<number> {
+  const at = now.toISOString();
+  const { results } = await db
+    .prepare(`SELECT ${COLUMNS} FROM account_subscriptions WHERE user_id = ?1 AND provider = 'rebill' AND test = ?2 AND status IN ${OPEN}`)
+    .bind(userId, billing.test ? 1 : 0)
+    .all<AccountRow>();
+  if (results.length === 0) return 0;
+  // Rebill first: a row that says cancelled while Rebill keeps charging would be a lie the person pays for.
+  // A checkout may have been paid with no notice of it, and then Rebill would go on charging a row that says
+  // cancelled. So it is looked for before anything is stopped, and the row gets what was paid.
+  const toStop: string[] = [];
+  for (const row of results) {
+    if (row.provider_subscription_id) {
+      toStop.push(row.provider_subscription_id);
+    } else if (row.checkout_ref) {
+      const link = await asked(api.getLink(row.checkout_ref));
+      // A link that still takes a payment is closed, or the person could pay it after cancelling, and with no
+      // notice of that payment nobody would look for it: a cancelled row is not looked at again.
+      const open = link?.status === "active";
+      if (open) await asked(api.closeLink(row.checkout_ref));
+      // Then Rebill is asked once for a payment: one may have come in the moment before the link was closed.
+      const found = await asked(recover(db, billing, api, row, now, open ? null : link));
+      if (found?.row.provider_subscription_id) toStop.push(found.row.provider_subscription_id);
+      // As when another link is asked for: a link that ended by itself before its day was paid, and Rebill does
+      // not show its subscription yet. Cancelled now, that row would never be looked for again.
+      else if (link && !open && Date.parse(row.created_at) + LINK_HOURS * 3_600_000 > now.getTime()) {
+        throw new Refusal(409, "payment-confirming", "a payment is being confirmed");
+      }
+    }
+  }
+  for (const subscriptionId of toStop) {
+    const subscription = await asked(api.getSubscription(subscriptionId));
+    if (subscription) await asked(stop(api, subscription));
+  }
+  await db.batch(
+    results.map((row) => db.prepare(`UPDATE account_subscriptions SET status = 'cancelled', cancelled_at = COALESCE(cancelled_at, ?2), updated_at = ?2 WHERE id = ?1`).bind(row.id, at)),
+  );
+  return results.length;
+}
+
+/**
+ * How many rows of a person charge them or can still be paid, and that `cancelOpen` would not close: the ones of a
+ * provider this worker does not speak to, or of the other mode. Without `billing` the worker cancels nothing, and
+ * it is every open row: the ones the table keeps a person for.
+ */
+export async function openRows(db: D1Database, userId: string, billing: Billing | null = null): Promise<number> {
+  const row = billing
+    ? await db
+        .prepare(`SELECT COUNT(*) AS rows FROM account_subscriptions WHERE user_id = ?1 AND status IN ${OPEN} AND NOT (provider = 'rebill' AND test = ?2)`)
+        .bind(userId, billing.test ? 1 : 0)
+        .first<{ rows: number }>()
+    : await db.prepare(`SELECT COUNT(*) AS rows FROM account_subscriptions WHERE user_id = ?1 AND status IN ${OPEN}`).bind(userId).first<{ rows: number }>();
+  return row?.rows ?? 0;
 }
 
 /** The account page the person comes back to. Rebill takes no address of this machine, so a local worker says another. */

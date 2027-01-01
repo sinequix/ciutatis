@@ -642,6 +642,64 @@ export const PUBLIC_OPENAPI_DOCUMENT = {
         },
       },
     },
+    "/api/public/auth/delete-account": {
+      get: {
+        tags: ["auth"],
+        operationId: "publicAuthDeleteAccountPreview",
+        summary: "Qué deja una cuenta al borrarse / What an account leaves behind",
+        description: bilingual(
+          "Dice si la cuenta firmada puede borrarse desde acá y cuántos pedidos y documentos quedan sin ella. Una cuenta con rol o membresía en una institución no puede: la quita quien administra la institución.",
+          "Says whether the signed-in account can be deleted from here, and how many requests and documents stay without it. An account with a role or a membership in an institution cannot: whoever administers the institution removes it.",
+          "curl -sS https://ciutatis.com/api/public/auth/delete-account -H 'cookie: ciutatis_session=...'",
+        ),
+        responses: {
+          "200": {
+            description: "Lo que queda / What stays",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  properties: {
+                    allowed: { type: "boolean" },
+                    reason: { type: ["string", "null"], enum: ["operator", null] },
+                    requests: { type: "integer" },
+                    openRequests: { type: "integer" },
+                    contributions: { type: "integer" },
+                  },
+                },
+              },
+            },
+          },
+          "401": { description: "No hay sesión / Not signed in", content: json },
+        },
+      },
+      post: {
+        tags: ["auth"],
+        operationId: "publicAuthDeleteAccount",
+        summary: "Borrar la cuenta / Delete the account",
+        description: bilingual(
+          "Borra la cuenta firmada en el momento, con su contraseña. Cancela su suscripción y cierra sus enlaces compartidos antes. Los pedidos quedan en la institución sin decir de quién son; con `withdrawText` también se reemplaza su texto. Los documentos aportados quedan.",
+          "Deletes the signed-in account at once, given its password. It cancels its subscription and closes its shared links first. Requests stay with the institution and stop saying whose they are; with `withdrawText` their text is replaced too. Contributed documents stay.",
+          "curl -sS -X POST https://ciutatis.com/api/public/auth/delete-account -H 'content-type: application/json' -H 'cookie: ciutatis_session=...' -d '{\"password\":\"correct horse\",\"withdrawText\":false}'",
+        ),
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: { type: "object", required: ["password"], properties: { password: { type: "string" }, withdrawText: { type: "boolean" } } },
+            },
+          },
+        },
+        responses: {
+          "200": { description: "Cuenta borrada / Account deleted", content: { "application/json": { schema: { type: "object", properties: { deleted: { type: "boolean" } } } } } },
+          "400": { description: "Contraseña incorrecta o faltante / Wrong or missing password", content: json },
+          "401": { description: "No hay sesión / Not signed in", content: json },
+          "409": { description: "Rol en una institución, o suscripción abierta / A role in an institution, or an open subscription", content: json },
+          "429": { description: "Límite de intentos / Rate limited", content: json },
+          "503": { description: "No se pudo cerrar lo que la cuenta tiene fuera de esta base; no se borró / What the account has outside this database could not be closed; it was not deleted", content: json },
+        },
+      },
+    },
     "/api/public/me": {
       get: {
         tags: ["me"],

@@ -211,6 +211,24 @@ async function storePending(
   }
 }
 
+/**
+ * Takes the person out of the manifest of a document they sent for review, when their account is deleted. The
+ * document and what it says of itself stay: only who sent it goes. A manifest that is not there, or that names
+ * nobody, is left as it is, so asking twice changes nothing. It throws when the bucket does not take the write.
+ */
+export async function forgetContributor(bucket: R2Bucket, submissionId: string): Promise<void> {
+  const manifestKey = `${PENDING_PREFIX}/${submissionId}/manifest.json`;
+  const stored = await bucket.get(manifestKey);
+  if (!stored) return;
+  const manifest = JSON.parse(await stored.text()) as PendingManifest;
+  if (manifest.actorUserId === undefined) return;
+  delete manifest.actorUserId;
+  await bucket.put(manifestKey, JSON.stringify(manifest), {
+    httpMetadata: { contentType: "application/json" },
+    customMetadata: { submissionId: manifest.submissionId, status: manifest.status },
+  });
+}
+
 async function handleManualReview(c: AppContext) {
   const bucket = c.env.ASSETS;
   if (!bucket) {

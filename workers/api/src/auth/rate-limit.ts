@@ -30,6 +30,9 @@ export const LIMITS = {
   verifyByConnection: { name: "verify-ip", max: 10, windowSeconds: 60 * 60 },
   verifyByAccount: { name: "verify-account", max: 3, windowSeconds: 60 * 60 },
   confirmByConnection: { name: "confirm-ip", max: 30, windowSeconds: 60 * 60 },
+  deleteAccountByConnection: { name: "delete-account-ip", max: 30, windowSeconds: 10 * 60 },
+  /** Wrong passwords only: the right one clears it. Whoever sits at an open session gets few guesses. */
+  deleteAccountByAccount: { name: "delete-account-account", max: 5, windowSeconds: 15 * 60 },
   /** A public request needs no account, opens an issue and wakes an agent. */
   publicRequestByConnection: { name: "public-request-ip", max: 5, windowSeconds: 60 * 60 },
   /** A follow-up wakes the agent again. A refused one counts: it is a try at a request of somebody else. */

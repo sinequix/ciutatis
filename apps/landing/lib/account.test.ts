@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { accountCopy, accountError } from "../app/account/copy";
-import { accountHref, parseAccountLink, postAccount, returnPathFrom, safeReturnPath, takeAccountLink } from "./account";
+import { accountHref, fetchDeletePreview, parseAccountLink, postAccount, returnPathFrom, safeReturnPath, takeAccountLink } from "./account";
 
 const origin = "https://ciutatis.com";
 const token = "a".repeat(43);
@@ -110,7 +110,25 @@ test("says how long to wait after too many attempts", async () => {
   assert.match(accountError("en", "rate_limited", 1), /1 minute\./);
 });
 
+test("reads what an account leaves behind, and says nothing when the worker did not", async () => {
+  const asked: string[] = [];
+  globalThis.fetch = async (url) => {
+    asked.push(String(url));
+    return Response.json({ allowed: true, reason: null, requests: 3, openRequests: 2, contributions: 1 });
+  };
+  assert.deepEqual(await fetchDeletePreview(), { allowed: true, reason: null, requests: 3, openRequests: 2, contributions: 1 });
+  assert.deepEqual(asked, ["/api/public/auth/delete-account"]);
+  // An older worker, or one that answers something else: the counts are never a guess.
+  globalThis.fetch = async () => Response.json({ allowed: false, reason: "operator", requests: "3", openRequests: -1 });
+  assert.deepEqual(await fetchDeletePreview(), { allowed: false, reason: "operator", requests: 0, openRequests: 0, contributions: 0 });
+  globalThis.fetch = async () => Response.json({ requests: 1 });
+  assert.equal(await fetchDeletePreview(), null);
+  globalThis.fetch = async () => Response.json({ code: "signed_out" }, { status: 401 });
+  assert.equal(await fetchDeletePreview(), null);
+});
+
 test("both languages explain the same errors, and an unknown one is generic", () => {
   assert.deepEqual(Object.keys(accountCopy.es.errors), Object.keys(accountCopy.en.errors));
+  assert.deepEqual(Object.keys(accountCopy.es.deleteAccount.errors), Object.keys(accountCopy.en.deleteAccount.errors));
   assert.equal(accountError("es", "something_new"), accountCopy.es.errors.generic);
 });

@@ -6,6 +6,8 @@ import { MemoryStore, PERSON_HEADER } from "@ciutatis/economy";
 
 // The real migrations on SQLite in memory: a fake database would not notice wrong SQL.
 import { createTestD1 } from "../../api/src/test-support/sqlite-d1.js";
+// How the worker of the accounts asks this one to close what a person has here, as that worker has it.
+import { leaveEconomy } from "../../api/src/lib/economy-leave.js";
 import { createEconomyApp, type EconomyEnv } from "./app.js";
 import { REBILL_API } from "./billing-rebill.js";
 import { decideWindow, resetMemoryRateLimits } from "./rate-limit.js";
@@ -19,6 +21,7 @@ import type { AccountsService } from "./session.js";
 const SITE = "https://ciutatis.com";
 const ME = "/api/economy/me/subscription";
 const HOOK = "/api/economy/billing/rebill";
+const LEAVE = "/api/economy/me/leave";
 const DAY_MS = 24 * 60 * 60 * 1000;
 const KEY = "sk_test_not_a_real_key";
 const SECRET = `whsec_${"ab".repeat(32)}`;
@@ -183,6 +186,8 @@ interface Call {
   who?: string | null;
   body?: unknown;
   origin?: string | null;
+  /** The routes the path is under. The subscription's, unless the test says otherwise. */
+  base?: string;
   /** The runtime gives the worker no way to go on after its answer. */
   noAfter?: boolean;
 }
@@ -236,10 +241,10 @@ async function worker(extra: Record<string, unknown> = {}) {
     while (after.length > 0) await Promise.all(after.splice(0));
   };
 
-  const call = async (method: string, path: string, { who = "ana", body, origin = SITE, noAfter = false }: Call = {}) => {
+  const call = async (method: string, path: string, { who = "ana", body, origin = SITE, noAfter = false, base = ME }: Call = {}) => {
     const write = method !== "GET";
     const response = await app.request(
-      `${SITE}${ME}${path}`,
+      `${SITE}${base}${path}`,
       {
         method,
         headers: {
@@ -970,6 +975,92 @@ describe("subscribing with Rebill", () => {
     assert.equal(cancelled.status, 200);
     assert.equal(cancelled.json.subscription.status, "cancelled");
     assert.equal((await rows())[0].status, "cancelled");
+  });
+
+  it("stops at Rebill what a person pays when they leave, and says no while it cannot", async () => {
+    const { call, db, rebill, rows, subscribed } = await worker();
+    const leave = (who = "ana") => call("POST", "", { who, base: LEAVE });
+    const remove = (who: string) => db.prepare(`DELETE FROM "user" WHERE id = ?1`).bind(who).run();
+
+    const paid = await subscribed();
+    // Rebill does not answer: nothing is cancelled, and the account cannot go.
+    rebill.down = true;
+    assert.equal((await leave()).status, 503);
+    assert.equal((await rows())[0].status, "active");
+    await assert.rejects(remove("ana"), /cancel it at the provider first/);
+
+    rebill.down = false;
+    const left = await leave();
+    assert.equal(left.status, 200, JSON.stringify(left.json));
+    assert.deepEqual(left.json, { left: true, subscriptions: 1, shares: 0 });
+    assert.deepEqual(rebill.calls("PATCH").map((item) => item.path), [`/subscriptions/${paid.subscriptionId}`]);
+    assert.equal((await rows())[0].status, "cancelled");
+    await remove("ana");
+
+    // Somebody who pays nothing leaves too, and Rebill is not asked about them. A second time changes nothing.
+    const asked = rebill.seen.length;
+    assert.deepEqual((await leave("beto")).json, { left: true, subscriptions: 0, shares: 0 });
+    assert.equal((await leave("beto")).status, 200);
+    assert.equal(rebill.seen.length, asked);
+
+    // Only a page of this site asks, for the person who is signed in.
+    assert.equal((await call("POST", "", { who: null, base: LEAVE })).status, 401);
+    assert.equal((await call("POST", "", { who: "beto", base: LEAVE, origin: "https://example.com" })).status, 403);
+  });
+
+  it("does not say a person can leave while a row that this worker cannot cancel is open", async () => {
+    const open = (db: D1Database, test: number) =>
+      db
+        .prepare(
+          `INSERT INTO account_subscriptions (id, user_id, provider, provider_subscription_id, status, test, created_at, updated_at)
+           VALUES ('row_other', 'ana', 'rebill', 'sub_other', 'active', ?1, '2026-12-01', '2026-12-01')`,
+        )
+        .bind(test)
+        .run();
+
+    // The worker charges in test mode, and the row is of real money: Rebill's test key does not reach it.
+    const charging = await worker();
+    await open(charging.db, 0);
+    const kept = await charging.call("POST", "", { base: LEAVE });
+    assert.deepEqual([kept.status, kept.json.reason], [409, "subscription-open"]);
+    assert.equal(charging.rebill.seen.length, 0);
+    assert.equal((await charging.rows())[0].status, "active");
+
+    // The worker does not charge at all, as production today: it has no key to cancel anything with.
+    const off = await worker({ BILLING_MODE: undefined });
+    await open(off.db, 1);
+    const still = await off.call("POST", "", { base: LEAVE });
+    assert.deepEqual([still.status, still.json.reason], [409, "subscription-open"]);
+    assert.equal((await off.call("POST", "", { who: "beto", base: LEAVE })).status, 200);
+
+    // With a row it can cancel beside one it cannot, it cancels neither: the account would stay, with nothing paid.
+    const both = await worker();
+    await both.subscribed();
+    await open(both.db, 0);
+    const asked = both.rebill.seen.length;
+    const neither = await both.call("POST", "", { base: LEAVE });
+    assert.deepEqual([neither.status, neither.json.reason], [409, "subscription-open"]);
+    assert.equal(both.rebill.seen.length, asked);
+    assert.deepEqual((await both.rows()).map((row: { status: string }) => row.status), ["active", "active"]);
+  });
+
+  it("answers the worker of the accounts the way that worker asks", async () => {
+    // The two workers, each with its own code: what one sends is what the other takes.
+    const { app, env, db, rows, subscribed } = await worker();
+    const bound = { ECONOMY: { fetch: (request: Request) => Promise.resolve(app.fetch(request, env)) }, PUBLIC_SITE_URL: SITE };
+    await subscribed();
+
+    // The cookie is Ana's and the page says Beto: nothing is done for either.
+    assert.equal(await leaveEconomy(bound, "session=ana", "beto"), "unavailable");
+    assert.equal((await rows())[0].status, "active");
+    assert.equal(await leaveEconomy(bound, "session=ana", "ana"), "left");
+    assert.equal((await rows())[0].status, "cancelled");
+
+    await db
+      .prepare(`INSERT INTO account_subscriptions (id, user_id, provider, provider_subscription_id, status, test, created_at, updated_at) VALUES ('row_live', 'beto', 'rebill', 'sub_live', 'active', 0, '2026-12-01', '2026-12-01')`)
+      .run();
+    assert.equal(await leaveEconomy(bound, "session=beto", "beto"), "subscription_open");
+    assert.equal(await leaveEconomy({ PUBLIC_SITE_URL: SITE }, "session=beto", "beto"), "unavailable");
   });
 
   it("counts the cancellations in the worker's own memory while the counter does not answer", async () => {

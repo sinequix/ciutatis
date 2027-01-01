@@ -583,6 +583,28 @@ describe("who has access", () => {
   });
 });
 
+describe("the count of a person who leaves", () => {
+  it("is not given back: a page can ask to leave with the session alone, and the account may stay", async () => {
+    const { ask, post, subscribe, budget } = await worker({ paid: "true", daily: 1 });
+    // Cancelled with days left: they still have access, and nothing is open that keeps them from leaving.
+    await subscribe("ana", "cancelled", fromNow(2));
+    assert.equal((await ask()).status, 200);
+    assert.equal((await ask()).status, 429);
+
+    const left = await post("me/leave", {});
+    assert.equal(left.status, 200, JSON.stringify(left.json));
+    // Asking to leave is not a way to start the day again.
+    assert.equal(budget.usedBy("ana"), 1);
+    assert.equal((await ask()).status, 429);
+  });
+
+  it("does not keep them from leaving when the counter cannot be reached", async () => {
+    const { post, budget } = await worker({ paid: "true" });
+    budget.broken = true;
+    assert.equal((await post("me/leave", {})).status, 200);
+  });
+});
+
 describe("a person's quota", () => {
   const caps = { daily: 3, monthly: 5 };
 

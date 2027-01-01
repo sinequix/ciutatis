@@ -17,7 +17,8 @@
     "test:admin": "pnpm run test:tsx -- lib/admin-console.test.ts \"app/(site)/admin/AdminConsoleView.test.ts\"",
     "test:portal": "pnpm run test:tsx -- lib/routes.test.ts lib/html-lang.test.ts lib/institution-portal.test.ts lib/request-timeline.test.ts app/portal/InstitutionPortalView.test.ts app/portal/RequestFormView.test.ts app/portal/RequestDetailView.test.ts app/views/views-split.test.ts",
     "test:civic-data": "node --test scripts/civic-data/pba-municipios.test.mjs scripts/civic-data/compare.test.mjs scripts/civic-data/ranking.test.mjs scripts/civic-data/multi-compare.test.mjs scripts/civic-data/schema-v3.test.mjs scripts/civic-data/pba-adapter.test.mjs scripts/civic-data/caba-adapter.test.mjs scripts/civic-data/registry.test.mjs && pnpm run test:tsx -- lib/choropleth.test.ts",
-    "test:economy": "pnpm run test:tsx -- app/economy/*.test.ts"
+    "test:economy": "pnpm run test:tsx -- app/economy/*.test.ts",
+    "test:account": "pnpm run test:tsx -- lib/account.test.ts app/account/DeleteAccountView.test.ts"
   },
   "dependencies": {
     "@ciutatis/adapter-cloudflare-workers-ai": "workspace:*",

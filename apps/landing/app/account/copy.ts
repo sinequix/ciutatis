@@ -27,7 +27,28 @@ interface AccountCopy {
   turnstileFailed: string;
   errors: Record<string, string> & { generic: string };
   rateLimited: (minutes: number) => string;
+  /** Deleting the account. Its `errors` are the worker's codes that mean something else here, or only exist here. */
+  deleteAccount: {
+    open: string;
+    title: string;
+    gone: string;
+    requests: (total: number, open: number) => string;
+    contributions: (total: number) => string;
+    withdraw: string;
+    withdrawHint: string;
+    passwordLabel: string;
+    cta: string;
+    cancel: string;
+    operator: string;
+    unread: string;
+    retry: string;
+    done: string;
+    errors: Record<string, string>;
+  };
 }
+
+/** What replaces the words of a request when its author asks for them to go. The worker writes it: `WITHDRAWN_TEXT` in workers/api/src/auth/account-deletion.ts. */
+const WITHDRAWN_TEXT = "Texto retirado a pedido de quien lo escribió";
 
 /** Text of the sign-in, sign-up, recovery and verification forms. `errors` is keyed by the worker's `code`. */
 export const accountCopy: Record<Locale, AccountCopy> = {
@@ -91,6 +112,49 @@ export const accountCopy: Record<Locale, AccountCopy> = {
       generic: "Something went wrong. Please try again.",
     },
     rateLimited: (minutes) => `Too many attempts. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`,
+    deleteAccount: {
+      open: "Delete my account",
+      title: "Delete your account",
+      gone: "It is deleted now and cannot be undone. Your account and password go, with your saved panels, your shared links and your public name. If you have a subscription, it is cancelled: it is not charged again, and the days already paid for are lost.",
+      requests: (total, open) =>
+        (total === 1
+          ? "Your request stays with the institution and its public link keeps working, but it stops saying it is yours."
+          : `Your ${total} requests stay with the institution and their public links keep working, but they stop saying they are yours.`) +
+        (open === 0
+          ? ""
+          : total === 1
+            ? " It is still open: the institution will no longer be able to write to you about it."
+            : open === 1
+              ? " One is still open: the institution will no longer be able to write to you about it."
+              : ` ${open} are still open: the institution will no longer be able to write to you about them.`),
+      contributions: (total) =>
+        total === 1 ? "The document you contributed stays. It stops saying that you sent it." : `The ${total} documents you contributed stay. They stop saying that you sent them.`,
+      withdraw: "I also want the text of my requests deleted",
+      withdrawHint: `The title, the description and your comments are replaced by “${WITHDRAWN_TEXT}”, in what the institution reads and in what is public.`,
+      passwordLabel: "Your password, to confirm",
+      cta: "Delete my account for good",
+      cancel: "Keep my account",
+      operator:
+        "Your account has a role or a membership in an institution, so it is not deleted from here. Ask whoever administers the institution to remove it. After that you can delete the account on this page.",
+      unread: "We could not read what your account has. Try again.",
+      retry: "Try again",
+      done: "Your account was deleted.",
+      errors: {
+        required: "Enter your password.",
+        invalid_credentials: "That is not the password.",
+        needs_admin: "Your account has a role or a membership in an institution. Ask whoever administers it to remove it first.",
+        subscription_open: "Your account has a subscription we could not cancel from here, and the account stays while it is open. Cancel it under “My subscription” and try again.",
+        payment_confirming: "A payment of yours is being confirmed. Try again in a few minutes.",
+        // The economy worker goes first, and what it stops does not come back. After `economy_unavailable` nobody
+        // knows how far it got; after the other two it had finished.
+        economy_unavailable:
+          "We could not delete your account just now, and it is still open. If you had a subscription or shared links, they may already be cancelled and closed. Try again in a few minutes.",
+        storage_unavailable:
+          "We could not delete your account just now, and it is still open. If you had a subscription or shared links, they are already cancelled and closed, and they do not come back. Try again in a few minutes.",
+        failed:
+          "We could not delete your account just now, and it is still open. If you had a subscription or shared links, they are already cancelled and closed, and they do not come back. Try again in a few minutes.",
+      },
+    },
   },
   es: {
     signInTab: "Ingresar",
@@ -152,8 +216,54 @@ export const accountCopy: Record<Locale, AccountCopy> = {
       generic: "Algo salió mal. Probá de nuevo.",
     },
     rateLimited: (minutes) => `Demasiados intentos. Probá de nuevo en ${minutes} ${minutes === 1 ? "minuto" : "minutos"}.`,
+    deleteAccount: {
+      open: "Borrar mi cuenta",
+      title: "Borrar tu cuenta",
+      gone: "Se borra ahora y no se puede deshacer. Se van tu cuenta y tu contraseña, con tus paneles guardados, tus enlaces compartidos y tu nombre público. Si tenés una suscripción, se cancela: no se cobra más y se pierden los días que ya estaban pagos.",
+      requests: (total, open) =>
+        (total === 1
+          ? "Tu pedido queda en la institución y su enlace público sigue funcionando, pero deja de decir que es tuyo."
+          : `Tus ${total} pedidos quedan en la institución y sus enlaces públicos siguen funcionando, pero dejan de decir que son tuyos.`) +
+        (open === 0
+          ? ""
+          : total === 1
+            ? " Sigue abierto: la institución ya no va a poder escribirte por él."
+            : open === 1
+              ? " Uno sigue abierto: la institución ya no va a poder escribirte por él."
+              : ` ${open} siguen abiertos: la institución ya no va a poder escribirte por ellos.`),
+      contributions: (total) =>
+        total === 1 ? "El documento que aportaste queda. Deja de decir que lo mandaste vos." : `Los ${total} documentos que aportaste quedan. Dejan de decir que los mandaste vos.`,
+      withdraw: "También quiero que borren el texto de mis pedidos",
+      withdrawHint: `El título, la descripción y tus comentarios se reemplazan por «${WITHDRAWN_TEXT}», en lo que lee la institución y en lo que se ve en público.`,
+      passwordLabel: "Tu contraseña, para confirmar",
+      cta: "Borrar mi cuenta para siempre",
+      cancel: "No borrar",
+      operator:
+        "Tu cuenta tiene un rol o una membresía en una institución, y por eso no se borra desde acá. Pedile a quien administra la institución que te la quite. Después vas a poder borrar la cuenta en esta página.",
+      unread: "No pudimos leer qué tiene tu cuenta. Probá de nuevo.",
+      retry: "Probar de nuevo",
+      done: "Tu cuenta se borró.",
+      errors: {
+        required: "Escribí tu contraseña.",
+        invalid_credentials: "La contraseña no es correcta.",
+        needs_admin: "Tu cuenta tiene un rol o una membresía en una institución. Pedile primero a quien la administra que te la quite.",
+        subscription_open: "Tu cuenta tiene una suscripción que no pudimos cancelar desde acá, y mientras esté abierta la cuenta no se borra. Cancelala en «Mi suscripción» y probá de nuevo.",
+        payment_confirming: "Hay un pago tuyo que se está confirmando. Probá de nuevo en unos minutos.",
+        economy_unavailable:
+          "Ahora no pudimos borrar tu cuenta, y sigue abierta. Si tenías una suscripción o enlaces compartidos, puede que ya estén cancelados y cerrados. Probá de nuevo en unos minutos.",
+        storage_unavailable:
+          "Ahora no pudimos borrar tu cuenta, y sigue abierta. Si tenías una suscripción o enlaces compartidos, ya quedaron cancelados y cerrados, y eso no vuelve atrás. Probá de nuevo en unos minutos.",
+        failed:
+          "Ahora no pudimos borrar tu cuenta, y sigue abierta. Si tenías una suscripción o enlaces compartidos, ya quedaron cancelados y cerrados, y eso no vuelve atrás. Probá de nuevo en unos minutos.",
+      },
+    },
   },
 };
+
+/** The words for an answer of the worker to a deletion. A code it has no words for is one of the forms'. */
+export function deleteAccountError(locale: Locale, code: string, waitMinutes = 1): string {
+  return accountCopy[locale].deleteAccount.errors[code] ?? accountError(locale, code, waitMinutes);
+}
 
 export function accountError(locale: Locale, code: string, waitMinutes = 1): string {
   const t = accountCopy[locale];
