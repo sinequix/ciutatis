@@ -314,6 +314,59 @@ describe("backfill of the market sources", () => {
     assert.ok(snapshot.series.some((item) => item.id === "nyfed.effr"));
   });
 
+  /** Reads the Treasury alone. A year with no entry in `answers` is answered 404, as the Treasury does for a year with no file. */
+  const treasuryRun = async (to: string, answers: Record<string, [status: number, body: string]>, from = "2026-12-01") => {
+    const progress: string[] = [];
+    const fetchImpl = (async (input: Parameters<typeof fetch>[0]) => {
+      const year = /daily-treasury-rates\.csv\/(\d{4})\//.exec(String(input))?.[1] ?? "";
+      const [status, body] = answers[year] ?? [404, "Not Found"];
+      return new Response(body, { status });
+    }) as typeof fetch;
+    const snapshot = await backfill(new MemoryStore(), {
+      from,
+      to,
+      vintage: to,
+      fetchImpl,
+      only: [TREASURY_SOURCE_ID],
+      onProgress: (line) => progress.push(line),
+    });
+    return {
+      run: snapshot.runs[0],
+      rows: snapshot.observations.map((row) => `${row.seriesId} ${row.period} ${row.value}`).sort(),
+      progress,
+    };
+  };
+  const LAST_DAY_OF_2026: [number, string] = [200, 'Date,"2 Yr","10 Yr"\n12/31/2026,4.98,5.21\n'];
+
+  it("takes a 404 for the year that just began as a year with no rows yet", async () => {
+    // The Treasury has no file for a year until it publishes the first business day of that year.
+    const read = await treasuryRun("2027-01-01", { "2026": LAST_DAY_OF_2026 });
+    assert.deepEqual(read.run, { sourceId: TREASURY_SOURCE_ID, ok: true, detail: "fetched", rows: 2 });
+    assert.deepEqual(read.rows, ["ust.10y 2026-12-31 5.21", "ust.2y 2026-12-31 4.98"]);
+    assert.ok(read.progress.includes("treasury 2027 no rows yet"), JSON.stringify(read.progress));
+    // The last day of the first week is still inside the wait.
+    assert.equal((await treasuryRun("2027-01-07", { "2026": LAST_DAY_OF_2026 })).run?.ok, true);
+  });
+
+  it("still fails the Treasury for a missing earlier year, a year missing after its first week, and a bad answer", async () => {
+    // These two 404s are asked three times each, like any other fault. They run together because the wait is the slow part.
+    const [earlier, late] = await Promise.all([
+      treasuryRun("2027-01-01", { "2025": [200, 'Date,"2 Yr","10 Yr"\n12/31/2025,3.47,4.18\n'] }, "2025-12-01"),
+      treasuryRun("2027-01-08", { "2026": LAST_DAY_OF_2026 }),
+    ]);
+    // 2026 has no file, and it is not the year that just began.
+    assert.equal(earlier.run?.ok, false);
+    assert.match(earlier.run?.detail ?? "", /^partial\. 2026: 404 /);
+    assert.doesNotMatch(earlier.run?.detail ?? "", /2027/);
+    // By 8 January the first business day of the year has been published, so a 404 is a fault.
+    assert.equal(late.run?.ok, false);
+    assert.match(late.run?.detail ?? "", /^partial\. 2027: 404 /);
+    // A page that is not the file is a fault in any year.
+    const blocked = await treasuryRun("2027-01-01", { "2026": LAST_DAY_OF_2026, "2027": [200, "<html>blocked</html>"] });
+    assert.equal(blocked.run?.ok, false);
+    assert.match(blocked.run?.detail ?? "", /^partial\. 2027: .*no Date column/);
+  });
+
   it("skips BCB windows that fail before the first row, and fails the series when none answers or one fails later", async () => {
     const answer = (refuse: (url: string) => boolean) =>
       (async (input: Parameters<typeof fetch>[0]) => {

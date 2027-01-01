@@ -88,3 +88,18 @@ export function addDays(iso: string, days: number): string {
 export function todayIso(now = new Date()): string {
   return now.toISOString().slice(0, 10);
 }
+
+/**
+ * The calendar day in Argentina as YYYY-MM-DD. From 00:00 to 03:00 UTC it is the day before `todayIso`.
+ * The formatter is built on each call: only the refresh calls this, and the modules that import this file pay nothing.
+ */
+export function todayInArgentina(now = new Date()): string {
+  const format = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Argentina/Buenos_Aires",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  const parts = Object.fromEntries(format.formatToParts(now).map((part) => [part.type, part.value]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}

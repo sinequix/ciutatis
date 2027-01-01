@@ -61,7 +61,7 @@ import {
 } from "./markets.js";
 import { readWorkbook, type Inflate } from "./xlsx.js";
 import type { EconomyStore, Observation, SeriesMeta, SnapshotFile, SourceRun } from "./types.js";
-import { addDays, todayIso } from "./validate.js";
+import { addDays, todayInArgentina, todayIso } from "./validate.js";
 
 const USER_AGENT = "CiutatisEconomy/0.1 (+https://github.com/sinequix/ciutatis)";
 const BOND_URL = "https://infra.datos.gob.ar/catalog/sspm/dataset/179/distribution/179.1/download/titulos-publicos.csv";
@@ -77,6 +77,8 @@ export interface BackfillOptions {
   lowFrequencyFrom?: string;
   to?: string;
   vintage?: string;
+  /** The moment of the run. The clock when absent; a test sets it. */
+  now?: Date;
   fetchImpl?: typeof fetch;
   /** Skip the 1.6 MB bond file when false. */
   bonds?: boolean;
@@ -103,6 +105,17 @@ interface SourceResult {
   failed: string[];
 }
 
+/** An answer outside 200 to 299. The message is what the run reports; `status` lets a source tell a 404 from the rest. */
+class HttpStatusError extends Error {
+  readonly status: number;
+
+  constructor(status: number, url: string) {
+    super(`${status} ${url}`);
+    this.name = "HttpStatusError";
+    this.status = status;
+  }
+}
+
 async function getJson(url: string, fetchImpl: typeof fetch, attempts = 3): Promise<unknown> {
   let last: unknown;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
@@ -111,7 +124,7 @@ async function getJson(url: string, fetchImpl: typeof fetch, attempts = 3): Prom
         headers: { accept: "application/json", "user-agent": USER_AGENT },
         signal: AbortSignal.timeout(45_000),
       });
-      if (!response.ok) throw new Error(`${response.status} ${url}`);
+      if (!response.ok) throw new HttpStatusError(response.status, url);
       return await response.json();
     } catch (error) {
       last = error;
@@ -121,7 +134,8 @@ async function getJson(url: string, fetchImpl: typeof fetch, attempts = 3): Prom
   throw last instanceof Error ? last : new Error(`fetch failed ${url}`);
 }
 
-async function getText(url: string, fetchImpl: typeof fetch, accept: string, attempts = 3): Promise<string> {
+/** `retryNotFound: false` is for a request where a 404 is an answer, so asking again would not change it. */
+async function getText(url: string, fetchImpl: typeof fetch, accept: string, attempts = 3, retryNotFound = true): Promise<string> {
   let last: unknown;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     try {
@@ -129,10 +143,11 @@ async function getText(url: string, fetchImpl: typeof fetch, accept: string, att
         headers: { accept: `${accept}, */*`, "user-agent": USER_AGENT },
         signal: AbortSignal.timeout(45_000),
       });
-      if (!response.ok) throw new Error(`${response.status} ${url}`);
+      if (!response.ok) throw new HttpStatusError(response.status, url);
       return await response.text();
     } catch (error) {
       last = error;
+      if (!retryNotFound && error instanceof HttpStatusError && error.status === 404) break;
       if (attempt < attempts - 1) await new Promise((resolve) => setTimeout(resolve, 1500 * (attempt + 1)));
     }
   }
@@ -144,6 +159,11 @@ const BCB_DAILY_WINDOW_DAYS = 9 * 365;
 const ECB_WINDOW_DAYS = 5 * 365;
 /** First day each New York Fed rate exists. A search that starts earlier asks for years with no rate. */
 const NYFED_FIRST_DAY: Record<string, string> = { "unsecured/effr": "2000-07-03", "secured/sofr": "2018-04-02" };
+/**
+ * Last month and day on which the Treasury may still have no file for the year that just began. It answers 404 for a year
+ * until it publishes that year's first business day, which is 4 January at the latest. Three more days are margin.
+ */
+const TREASURY_NO_FILE_UNTIL = "01-07";
 
 async function bcraWindow(
   variableId: string,
@@ -255,7 +275,7 @@ async function runOne(
 
 export async function backfill(store: EconomyStore, options: BackfillOptions): Promise<SnapshotFile> {
   const fetchImpl = options.fetchImpl ?? fetch;
-  const vintage = options.vintage ?? todayIso();
+  const vintage = options.vintage ?? todayIso(options.now);
   const to = options.to ?? vintage;
   const lowFrom = options.lowFrequencyFrom ?? options.from;
   const concurrency = options.concurrency ?? 3;
@@ -287,11 +307,14 @@ export async function backfill(store: EconomyStore, options: BackfillOptions): P
   const fxMeta = PUBLISHED_SERIES.find((item) => item.id === "bcra.cambiarias.USD");
   await source("bcra-cambiarias", async () => {
     const rows: Observation[] = [];
+    // The BCRA answers 400 to a day after today in Argentina. From 00:00 to 03:00 UTC, `to` can be that day.
+    const today = todayInArgentina(options.now);
+    const last = to < today ? to : today;
     let cursor = options.from;
     // The exchange-rate endpoint pages like the monetary one, so it is read in windows.
-    while (cursor <= to) {
+    while (cursor <= last) {
       const end = addDays(cursor, 365);
-      const until = end < to ? end : to;
+      const until = end < last ? end : last;
       const url = `https://api.bcra.gob.ar/estadisticascambiarias/v1.0/Cotizaciones/USD?fechaDesde=${cursor}&fechaHasta=${until}&limit=1000`;
       const body = (await getJson(url, fetchImpl)) as Parameters<typeof parseBcraFx>[0];
       rows.push(...parseBcraFx(body, vintage));
@@ -476,13 +499,21 @@ export async function backfill(store: EconomyStore, options: BackfillOptions): P
   await source(TREASURY_SOURCE_ID, async () => {
     const columns = Object.fromEntries(yields.map((item) => [item.id, item.sourceKey]));
     const result: SourceResult = { series: yields, observations: [], failed: [] };
-    for (let year = Number(options.from.slice(0, 4)); year <= Number(to.slice(0, 4)); year += 1) {
+    const lastYear = Number(to.slice(0, 4));
+    const yearJustBegan = to.slice(5) <= TREASURY_NO_FILE_UNTIL;
+    for (let year = Number(options.from.slice(0, 4)); year <= lastYear; year += 1) {
       const url = `https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/${year}/all?type=daily_treasury_yield_curve&field_tdr_date_value=${year}&page&_format=csv`;
+      // In the first days of January the year has no file yet, so it has no rows to read. Any other 404 is a fault.
+      const mayHaveNoFile = year === lastYear && yearJustBegan;
       try {
-        const rows = parseTreasuryCsv(await getText(url, fetchImpl, "text/csv"), columns, vintage);
+        const rows = parseTreasuryCsv(await getText(url, fetchImpl, "text/csv", 3, !mayHaveNoFile), columns, vintage);
         append(result.observations, rows.filter((row) => row.period >= options.from && row.period <= to));
         options.onProgress?.(`treasury ${year} ${rows.length}`);
       } catch (error) {
+        if (mayHaveNoFile && error instanceof HttpStatusError && error.status === 404) {
+          options.onProgress?.(`treasury ${year} no rows yet`);
+          continue;
+        }
         result.failed.push(`${year}: ${error instanceof Error ? error.message : "fetch failed"}`);
       }
     }
