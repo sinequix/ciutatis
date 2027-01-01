@@ -152,7 +152,45 @@ pnpm --filter @ciutatis/economy test
 pnpm --filter @ciutatis/economy refresh
 ```
 
-The job opens or updates `economy-data/refresh` when `packages/economy/snapshots/` changed. Review and merge that pull request, then deploy `ciutatis-economy` if the worker reads the new snapshot from the repo or from R2 as your change requires.
+The job opens or updates `economy-data/refresh` when the content of `packages/economy/snapshots/panel.json` changed. A pull request that the workflow opens does not start CI. Close it and reopen it to run the required checks. Review the numbers, then merge it.
+
+A merge does not change the data on ciutatis.com. The snapshot has two copies:
+
+- The copy in the bucket `ciutatis-economy-raw`, at `snapshots/panel.json`. `ciutatis-economy` reads it on each request. The live page gets it from `GET /api/economy/panel`. The shared links and the model routes read it too.
+- The copy in the repo. The page bundles it and uses it only when that route does not answer. A preview URL of the page shows this copy, because the route is not there.
+
+After the merge, do the two steps below from a tree equal to `origin/main`. Do not deploy `ciutatis-economy`: the worker does not bundle the snapshot.
+
+1. Deploy `ciutatis-web`, so the bundled copy is the new one.
+2. Publish the file to the bucket. The script writes through a local `ciutatis-economy`, whose `RAW` binding is the real bucket.
+
+```sh
+# Terminal 1, in workers/economy. Use a long random value, for this run only.
+pnpm exec wrangler dev --port 8791 --var ECONOMY_INGEST_ENABLED:true --var ECONOMY_INGEST_TOKEN:<value>
+
+# Terminal 2, in packages/economy. <vintage> is the `vintage` of snapshots/panel.json.
+ECONOMY_INGEST_TOKEN=<value> pnpm exec tsx src/backfill-cli.ts --packed --only none \
+  --merge-into snapshots/panel.json --vintage <vintage> \
+  --from-raw --raw-store http://127.0.0.1:8791 --publish \
+  --out ../../workfiles/panel-published.json
+```
+
+- `--only none` reads no source. `--merge-into` takes the data from the file in the repo.
+- Keep `--from-raw`. Without it the run also writes the list of downloads of that vintage, with no download in this run.
+- Keep `--out` away from `snapshots/`. Delete that file afterwards.
+- Do not pass `--restricted` to the script or `--remote` to `wrangler dev`. Do not put the two ingest values in `wrangler.toml` or on the deployed worker.
+- The run writes `snapshots/panel.json` and `snapshots/<vintage>/panel.json`. It also writes `snapshots/panel-private.json` again, with the private series that file had. Expect the line `with 5 private series`.
+- Stop the local worker when the run ends.
+
+Then confirm the result on the live site, not on a preview:
+
+```sh
+curl -s https://ciutatis.com/api/economy/panel | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const p=JSON.parse(s);console.log(p.vintage,p.generatedAt,p.series.length)})'
+```
+
+The vintage must be the one you merged. ciutatis.com/economy must show that day after "Data as of". A browser can keep the old answer for five minutes.
+
+To go back, publish the earlier file in the same way: `git show <earlier sha>:packages/economy/snapshots/panel.json` gives it, and `--vintage` is its vintage.
 
 ## Post-deploy smoke tests
 
