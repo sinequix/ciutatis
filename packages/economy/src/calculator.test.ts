@@ -11,8 +11,9 @@ import {
   updateByIpc,
   convertByFx,
 } from "./calculator.js";
-import { SeriesIndex } from "./pack.js";
+import { SeriesIndex, isoDay } from "./pack.js";
 import type { PackedSnapshot } from "./types.js";
+import { addDays } from "./validate.js";
 
 const packed = JSON.parse(readFileSync(new URL("../snapshots/panel.json", import.meta.url), "utf8")) as PackedSnapshot;
 const index = new SeriesIndex(packed);
@@ -174,20 +175,25 @@ describe("FX conversion", () => {
     assert.equal(weekend.from.fx.adjusted, true);
     assert.ok(weekend.warnings.some((warning) => warning.includes("2023-12-03") && warning.includes("2023-12-04")));
 
+    // The last MEP print is read from the file: every refresh moves it.
+    const mep = index.bounds(CALCULATOR_MEP_FX_ID);
+    assert.ok(mep);
+    const lastPrint = isoDay(mep.to);
+    const dayAfter = addDays(lastPrint, 1);
     const afterLast = convertByFx(index, {
       amount: 1000,
       currency: "ARS",
       market: "mep",
       from: "2023-12-01",
-      to: "2026-12-18",
+      to: dayAfter,
     });
     assert.equal(afterLast.ok, true);
     if (!afterLast.ok) return;
-    assert.equal(afterLast.to.fx.requestedDate, "2026-12-18");
-    assert.equal(afterLast.to.fx.usedDate, "2026-12-17");
+    assert.equal(afterLast.to.fx.requestedDate, dayAfter);
+    assert.equal(afterLast.to.fx.usedDate, lastPrint);
     assert.equal(afterLast.to.fx.adjusted, true);
     assert.equal(afterLast.to.fx.outOfRange, true);
-    assert.ok(afterLast.warnings.some((warning) => warning.includes("2026-12-18") && warning.includes("2026-12-17")));
+    assert.ok(afterLast.warnings.some((warning) => warning.includes(dayAfter) && warning.includes(lastPrint)));
   });
 
   it("snaps a date before the official FX series and marks it out of range", () => {

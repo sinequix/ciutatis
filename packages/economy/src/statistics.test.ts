@@ -155,9 +155,12 @@ describe("a statistic over what a request names", () => {
     assert.deepEqual(ask("merval diario")[0]?.series, [{ id: "calc.panel-lider" }]);
 
     // A private panel: the same file plus the private series, with made-up closes.
+    // The private series take the vintage of the file: a merge refuses two vintages, and every refresh moves the file's.
+    const packed = JSON.parse(readFileSync(new URL("../snapshots/panel.json", import.meta.url), "utf8"));
+    const vintage: string = packed.vintage;
     const days = ["2026-10-15", "2026-10-16", "2026-10-19", "2026-10-20", "2026-10-21", "2026-10-22"];
     const rows = (seriesId: string, from: number, to: number, level: number) =>
-      days.slice(from, to).map((period, step) => ({ seriesId, period, vintage: TODAY, value: level + step }));
+      days.slice(from, to).map((period, step) => ({ seriesId, period, vintage, value: level + step }));
     const observations = [
       ...rows("byma.index.merval-previo", 0, 2, 2_000_000),
       ...rows("byma.index.merval", 2, 6, 98_000),
@@ -165,8 +168,7 @@ describe("a statistic over what a request names", () => {
       ...rows("calc.merval-empalmado", 0, 6, 99_000),
     ];
     const held = RESTRICTED_SERIES.filter((item) => observations.some((row) => row.seriesId === item.id));
-    const packed = JSON.parse(readFileSync(new URL("../snapshots/panel.json", import.meta.url), "utf8"));
-    const withPrivate = mergePacked(packed, packSnapshot({ generatedAt: `${TODAY}T00:00:00Z`, vintage: TODAY, series: held, observations, runs: [] }), { partial: true });
+    const withPrivate = mergePacked(packed, packSnapshot({ generatedAt: `${vintage}T00:00:00Z`, vintage, series: held, observations, runs: [] }), { partial: true });
     const owner: AssistantContext = { ...context, index: new SeriesIndex(withPrivate) };
 
     const joined = assist(owner, "merval");
