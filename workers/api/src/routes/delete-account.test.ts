@@ -200,7 +200,10 @@ async function contribution(cookie: string) {
   return sent.json.submissionId as string;
 }
 
-/** Runs `action` once, right before the first statement whose SQL matches is sent to the database. */
+/**
+ * Runs `action` once, right before the first statement whose SQL matches is sent to the database. It stays for the
+ * rest of the test: each test gets a new database.
+ */
 function justBefore(matches: RegExp, action: () => Promise<unknown>) {
   const prepare = env.DB.prepare.bind(env.DB);
   let waiting = true;
@@ -227,8 +230,11 @@ async function largestBatch(action: () => Promise<unknown>) {
     largest = Math.max(largest, statements.length);
     return batch(statements);
   }) as typeof env.DB.batch;
-  await action();
-  env.DB.batch = batch;
+  try {
+    await action();
+  } finally {
+    env.DB.batch = batch;
+  }
   return largest;
 }
 

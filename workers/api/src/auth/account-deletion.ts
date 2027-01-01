@@ -160,23 +160,28 @@ export async function eraseAccount(db: Db, userId: string, { withdrawText }: { w
     db.delete(authUsers).where(eq(authUsers.id, userId)),
   ];
 
+  const closed = db.delete(authSessions).where(eq(authSessions.userId, userId)).returning({ id: authSessions.id });
+  const statements: [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]] = [closed, ...whileTheirs, unnamed, ...rest];
+
   let results: unknown[];
   try {
-    results = await db.batch([db.delete(authSessions).where(eq(authSessions.userId, userId)).returning({ id: authSessions.id }), ...whileTheirs, unnamed, ...rest]);
+    results = await db.batch(statements);
   } catch (error) {
     if (refusedByTrigger(error)) throw new SubscriptionOpenError("a subscription of the account is still open");
     throw error;
   }
+  // What a statement of the batch returned, found by the statement and not by where it sits in the batch.
+  const returned = <Rows>(statement: BatchItem<"sqlite"> & PromiseLike<Rows>) => results[statements.indexOf(statement)] as Rows;
 
   // The account is gone. What is left is the description of a request nobody had read, and it is reported, not raised.
   const known = new Set(read.map((request) => request.issueId));
-  const late = (results[1 + whileTheirs.length] as { issueId: string }[]).flatMap((request) => (known.has(request.issueId) ? [] : [request.issueId]));
+  const late = returned(unnamed).flatMap((request) => (known.has(request.issueId) ? [] : [request.issueId]));
   try {
     await scrubLate(db, late, withdrawText);
   } catch (error) {
     console.error("[account-deletion] the description of a late request keeps what the person wrote", error instanceof Error ? error.message : error);
   }
-  return { sessions: (results[0] as { id: string }[]).map((session) => session.id) };
+  return { sessions: returned(closed).map((session) => session.id) };
 }
 
 /**
