@@ -80,6 +80,8 @@ test("a mode whose series is not in the snapshot has no range", () => {
     React.createElement(CalculatorPanel, { index: without, locale: "es", inputs: { ...CALCULATOR_DEFAULTS, mode: "official" }, onInputs: () => {} }),
   );
   assert.ok(html.includes(CALCULATOR_COPY.es.missingSeries));
+  // The end-date field is empty: it does not show the start date as if a person chose it.
+  assert.equal(html.split(`value="${CALCULATOR_DEFAULTS.from}"`).length - 1, 1);
 });
 
 test("with no end date of the person's own, no mode asks a series for a day it does not have", () => {
@@ -122,6 +124,22 @@ test("the summary gives one figure to read first, in the currency of the result"
   assert.equal(toDollars.stats[0]?.label, CALCULATOR_COPY.en.usdAtOrigin);
   // The rate this snapshot cannot work out is a note under the figures, not a figure.
   assert.equal(toDollars.stats.some((stat) => stat.label === CALCULATOR_COPY.en.realFx), pesos.fx.realExchange.available);
+
+  // Dollars under the CPI: the one path with an exchange rate and the CPI. The result is in pesos, and the pesos at the start are the first figure.
+  const both = calculatorCoverage(index, "ipc", "USD");
+  assert.ok(both);
+  const mixed = calculateEconomy(index, { amount: 100, currency: "USD", mode: "ipc", from: "2023-12-01", to: both.to });
+  assert.equal(mixed.ok, true);
+  if (!mixed.ok) return;
+  const updated = summarizeCalculator(mixed, "es");
+  assert.equal(updated.label, CALCULATOR_COPY.es.updatedAmount);
+  assert.equal(updated.unit, "ARS");
+  assert.match(updated.caption, /^100,00 USD · dic 2023 → /);
+  assert.deepEqual(
+    updated.stats.map((stat) => stat.label),
+    [CALCULATOR_COPY.es.arsAtOrigin, CALCULATOR_COPY.es.totalChange, CALCULATOR_COPY.es.monthlyRate, CALCULATOR_COPY.es.factor],
+  );
+  assert.ok(Math.abs((parseCalculatorAmount(updated.stats[0]?.value.replace(" ARS", "") ?? "") ?? 0) - mixed.originArs) < 0.006);
 
   const dollars = calculateEconomy(index, { amount: 100, currency: "USD", mode: "mep", from: "2023-12-01", to: lastDay(CALCULATOR_MEP_FX_ID) });
   assert.equal(dollars.ok, true);

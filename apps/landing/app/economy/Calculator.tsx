@@ -1,3 +1,5 @@
+// No client directive: like Dialog and Builder, this file is only imported by EconomyDashboard.tsx, which has it.
+// A server component that imports it directly fails the build, because of the state below.
 import { useState } from "react";
 import { Calculator as CalculatorIcon, Copy } from "lucide-react";
 import { calculateEconomy, isUnofficialSeries, type CalculatorCurrency, type CalculatorMode, type SeriesIndex } from "@ciutatis/economy";
@@ -41,6 +43,9 @@ export function CalculatorPanel({
   const coverage = calculatorCoverage(index, inputs.mode, inputs.currency);
   // With no end date of the person's own, the calculation ends where the data ends. The calendar's today is later than
   // the last CPI month, and a result that opens with an out-of-range note is not one to trust.
+  // With no data for the mode the field stays empty: it shows no date that nobody chose. The calculation still gets a
+  // real date, so its answer names the missing series and not a wrong date.
+  const toField = inputs.to ?? coverage?.to ?? "";
   const to = inputs.to ?? coverage?.to ?? inputs.from;
   const presets = coverage ? calculatorPresets(coverage.to) : [];
   const amount = parseCalculatorAmount(inputs.amountText);
@@ -83,7 +88,7 @@ export function CalculatorPanel({
         <label className={LABEL}>
           {t.to}
           {/* A date field reports "" while a part of it is empty. That text is kept as it is: putting the last day back would write over what the person is typing. */}
-          <input className={FIELD} type="date" min={coverage?.from} max={coverage?.to} value={to} onChange={(event) => set({ to: event.target.value })} />
+          <input className={FIELD} type="date" min={coverage?.from} max={coverage?.to} value={toField} onChange={(event) => set({ to: event.target.value })} />
         </label>
       </div>
 
@@ -97,12 +102,15 @@ export function CalculatorPanel({
         </div>
       ) : null}
 
-      <div aria-live="polite" className="rounded-md border border-[var(--border)] bg-[var(--panel-strong)] p-3 text-xs text-[var(--ink)] sm:p-4">
-        {amount == null ? <p>{t.invalidAmount}</p> : null}
-        {result && !result.ok ? <p>{failureMessage(result.reason, locale)}</p> : null}
+      <div className="rounded-md border border-[var(--border)] bg-[var(--panel-strong)] p-3 text-xs text-[var(--ink)] sm:p-4">
+        {/* A screen reader hears the figure, or what is wrong. It does not hear the sources again after each key. */}
+        <div aria-live="polite">
+          {amount == null ? <p>{t.invalidAmount}</p> : null}
+          {result && !result.ok ? <p>{failureMessage(result.reason, locale)}</p> : null}
+        </div>
         {result?.ok && summary ? (
           <div className="grid gap-3">
-            <div>
+            <div aria-live="polite" aria-atomic="true">
               <p className="text-[11px] text-[var(--muted-strong)]">{summary.label}</p>
               <p className="font-serif text-3xl leading-tight tabular-nums text-[var(--ink)] [overflow-wrap:anywhere]">
                 {summary.value} <span className="text-base text-[var(--muted-strong)]">{summary.unit}</span>
