@@ -11,6 +11,8 @@ export type LandingClientSentryRuntime = {
   nodeEnv?: string;
   userAgent?: string;
   hostname?: string;
+  sentryEnabled?: string;
+  sentryEnvironment?: string;
 };
 
 export function resolveClientDsn(hostname?: string): string {
@@ -23,6 +25,36 @@ export function resolveClientDsn(hostname?: string): string {
     process.env.SENTRY_DSN ??
     PUBLIC_DSN
   );
+}
+
+export function isLocalhostHostname(hostname?: string): boolean {
+  const normalized = (hostname ?? "").trim().toLowerCase();
+  return (
+    normalized === "localhost" ||
+    normalized === "127.0.0.1" ||
+    normalized === "[::1]" ||
+    normalized === "::1" ||
+    normalized.endsWith(".localhost")
+  );
+}
+
+/**
+ * Client Sentry stays off outside production and on localhost/loopback hosts
+ * unless NEXT_PUBLIC_SENTRY_ENABLED="true" explicitly opts in.
+ */
+export function isClientSentryEnabled(
+  runtime: LandingClientSentryRuntime = {},
+): boolean {
+  const flag = runtime.sentryEnabled ?? process.env.NEXT_PUBLIC_SENTRY_ENABLED;
+  if (flag === "true") return true;
+  if (flag === "false") return false;
+
+  const nodeEnv = runtime.nodeEnv ?? process.env.NODE_ENV;
+  if (nodeEnv !== "production") return false;
+
+  if (isLocalhostHostname(runtime.hostname)) return false;
+
+  return true;
 }
 
 /**
@@ -38,13 +70,7 @@ export function isSentryReplayBlockedRuntime(
   const userAgent = runtime.userAgent ?? "";
   if (userAgent.includes("HeadlessChrome")) return true;
 
-  const hostname = (runtime.hostname ?? "").toLowerCase();
-  if (
-    hostname === "localhost" ||
-    hostname === "127.0.0.1" ||
-    hostname === "[::1]" ||
-    hostname.endsWith(".localhost")
-  ) {
+  if (isLocalhostHostname(runtime.hostname)) {
     return true;
   }
 
@@ -61,13 +87,19 @@ export function shouldEnableSentrySessionReplay(
 export function buildLandingClientSentryOptions(
   runtime: LandingClientSentryRuntime = {},
 ) {
-  const replayEnabled = shouldEnableSentrySessionReplay(runtime);
+  const enabled = isClientSentryEnabled(runtime);
+  const replayEnabled = enabled && shouldEnableSentrySessionReplay(runtime);
 
   return {
     dsn: resolveClientDsn(runtime.hostname),
-    environment: process.env.NEXT_PUBLIC_SENTRY_ENVIRONMENT ?? process.env.NODE_ENV,
+    enabled,
+    environment:
+      runtime.sentryEnvironment ??
+      process.env.NEXT_PUBLIC_SENTRY_ENVIRONMENT ??
+      runtime.nodeEnv ??
+      process.env.NODE_ENV,
     sendDefaultPii: true,
-    enableLogs: true,
+    enableLogs: enabled,
     // Full capture for the public site launch; dial down if volume gets costly.
     tracesSampleRate: 1.0,
     replaysSessionSampleRate: replayEnabled ? REPLAYS_SESSION_SAMPLE_RATE : 0,

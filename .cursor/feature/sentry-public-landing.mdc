@@ -16,9 +16,9 @@
 
 ## What is instrumented
 
-- Client: `instrumentation-client.ts` — errors, tracing (100%), session replay off (`replaysSessionSampleRate` and `replaysOnErrorSampleRate` are `0`; no `replayIntegration`), logs, feedback widget
-- Server: `sentry.server.config.ts` + `instrumentation.ts` `onRequestError`
-- Edge: `sentry.edge.config.ts`
+- Client: `instrumentation-client.ts` — errors, tracing (100%), session replay off (`replaysSessionSampleRate` and `replaysOnErrorSampleRate` are `0`; no `replayIntegration`), logs, feedback widget (all gated to `NODE_ENV === "production"` on non-localhost hosts unless `NEXT_PUBLIC_SENTRY_ENABLED="true"`)
+- Server: `sentry.server.config.ts` + `instrumentation.ts` `onRequestError` (gated to `NODE_ENV === "production"` unless `SENTRY_ENABLED="true"`)
+- Edge: `sentry.edge.config.ts` (gated to `NODE_ENV === "production"` unless `SENTRY_ENABLED="true"`)
 - App Router: `app/global-error.tsx`, `app/error.tsx`
 - Tunnel: `/monitoring` (ad-blocker bypass)
 - Source maps: `withSentryConfig` + `SENTRY_AUTH_TOKEN`

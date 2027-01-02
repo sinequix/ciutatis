@@ -117,6 +117,17 @@ export default withSentryConfig(nextConfig, {
 });
 
 // Cloudflare Workers (OpenNext) dev integration. Enables `getCloudflareContext()`
-// and worker bindings during `next dev`. No-op outside the Cloudflare dev flow.
+// and worker bindings during `next dev`. Skipped outside development, when
+// explicitly disabled, or when loopback sockets are blocked in sandboxed hosts.
 import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
-void initOpenNextCloudflareForDev();
+if (
+  process.env.NODE_ENV === "development" &&
+  process.env.OPENNEXT_CLOUDFLARE_DEV !== "false"
+) {
+  void initOpenNextCloudflareForDev().catch((err) => {
+    console.warn(
+      "[opennext-cloudflare] Skipping local dev proxy:",
+      err instanceof Error ? err.message : err,
+    );
+  });
+}
