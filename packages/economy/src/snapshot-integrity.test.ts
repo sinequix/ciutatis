@@ -7,6 +7,8 @@ import { dayNumber } from "./pack.js";
 import {
   formatVintageSummary,
   inspectPackedSnapshot,
+  planPublish,
+  refreshRegressions,
   snapshotContentKey,
   snapshotsDiffer,
   summarizeVintage,
@@ -119,6 +121,77 @@ describe("packed snapshot integrity", () => {
     // A changed field of one series is still a change.
     const retitled: PackedSnapshot = { ...after, series: after.series.map((item, index) => (index === 0 ? { ...item, title: `${item.title} (rev.)` } : item)) };
     assert.equal(snapshotsDiffer(before, retitled), true);
+  });
+
+  it("lets a refresh add days and revise values", () => {
+    const before = packedFixture();
+    const after: PackedSnapshot = {
+      ...before,
+      vintage: "2026-12-21",
+      // One more day for every series, and the earlier value revised.
+      data: before.data.map((entry) => ({ ...entry, t: [...entry.t, 1], v: [1, 2.5, 3] })),
+    };
+    assert.deepEqual(refreshRegressions(before, after), []);
+    assert.deepEqual(refreshRegressions(before, before), []);
+  });
+
+  it("names a series that a refresh drops, ends earlier or cuts short", () => {
+    const ids = PUBLISHED_SERIES.slice(0, 4).map((item) => item.id).sort();
+    const [gone, earlier, shorter, kept] = ids as [string, string, string, string];
+    const long = { t: [dayNumber("2024-01-02"), ...Array.from({ length: 19 }, () => 1)], v: Array.from({ length: 20 }, (_, index) => index) };
+    const before = packedFixture();
+    before.data = before.data.map((entry) => (ids.includes(entry.id) ? { id: entry.id, ...long } : entry));
+
+    const after: PackedSnapshot = {
+      ...before,
+      data: before.data
+        .filter((entry) => entry.id !== gone)
+        .map((entry) => {
+          // The last day is 2024-01-20 and not 2024-01-21.
+          if (entry.id === earlier) return { id: entry.id, t: long.t.slice(0, 19), v: long.v.slice(0, 19) };
+          // The same last day, with 3 of the 20 days gone from the start: more than a tenth.
+          if (entry.id === shorter) return { id: entry.id, t: [dayNumber("2024-01-05"), ...long.t.slice(4)], v: long.v.slice(3) };
+          // The same last day, with 2 of the 20 days gone: a tenth, which is allowed.
+          if (entry.id === kept) return { id: entry.id, t: [dayNumber("2024-01-04"), ...long.t.slice(3)], v: long.v.slice(2) };
+          return entry;
+        }),
+    };
+
+    assert.deepEqual(refreshRegressions(before, after), [
+      `${gone}: the series is gone (it had 20 observations)`,
+      `${earlier}: the last day moved back from 2024-01-21 to 2024-01-20`,
+      `${shorter}: 3 of 20 observations are gone`,
+    ]);
+  });
+
+  it("publishes only a file that differs from the served copy and loses nothing", () => {
+    const candidate = packedFixture({ vintage: "2026-12-21", generatedAt: "2026-12-21T12:00:00.000Z" });
+    const candidateText = `${JSON.stringify(candidate)}\n`;
+
+    // The same bytes: nothing to do.
+    assert.deepEqual(planPublish(candidateText, candidateText), { publish: false, regressions: [] });
+
+    // The same content written at another time: the bytes differ, so the repo file replaces it.
+    const earlier = `${JSON.stringify({ ...candidate, generatedAt: "2026-12-18T00:00:00.000Z" })}\n`;
+    assert.deepEqual(planPublish(earlier, candidateText), { publish: true, regressions: [] });
+
+    // The served copy is ahead of the repo file: the plan names each series that would go back.
+    const ahead = { ...candidate, data: candidate.data.map((entry) => ({ ...entry, t: [...entry.t, 1], v: [...entry.v, 3] })) };
+    const plan = planPublish(JSON.stringify(ahead), candidateText);
+    assert.equal(plan.publish, true);
+    assert.equal(plan.regressions.length, candidate.data.length);
+    assert.match(plan.regressions[0] ?? "", /the last day moved back from 2024-01-04 to 2024-01-03/);
+  });
+
+  it("refuses to plan a publish of a file that fails the checks", () => {
+    const served = JSON.stringify(packedFixture());
+    const restricted = RESTRICTED_SERIES[0];
+    assert.ok(restricted);
+    const withRestricted = packedFixture();
+    withRestricted.series = [...withRestricted.series, restricted];
+    withRestricted.data = [...withRestricted.data, { id: restricted.id, t: [dayNumber("2024-01-02")], v: [1] }];
+    assert.throws(() => planPublish(served, JSON.stringify(withRestricted)), /restricted series/);
+    assert.throws(() => planPublish("{}", JSON.stringify(packedFixture({ vintage: "2026-12-21" }))), EconomyInputError);
   });
 
   it("rejects a snapshot that drops a published series", () => {

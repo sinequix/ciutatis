@@ -162,6 +162,63 @@ export function snapshotsDiffer(before: PackedSnapshot, after: PackedSnapshot): 
   return snapshotContentKey(before) !== snapshotContentKey(after);
 }
 
+/** A series may lose this share of its observations in one refresh before a person must look. */
+export const REFRESH_MAX_LOST_SHARE = 0.1;
+
+/**
+ * What a refresh must not do without a person: drop a series, end a series on an earlier day, or
+ * lose more than `REFRESH_MAX_LOST_SHARE` of the observations of a series. Each line names one
+ * series. An empty list means that the new file only adds days or revises values.
+ *
+ * The refresh that no person reviews lands and publishes the file, so these rules stand in for
+ * the comparison a person made. They do not look at the values: a revised value passes.
+ */
+export function refreshRegressions(before: PackedSnapshot, after: PackedSnapshot): string[] {
+  const afterData = new Map(after.data.map((entry) => [entry.id, entry]));
+  const lines: string[] = [];
+  for (const previous of [...before.data].sort((a, b) => byText(a.id, b.id))) {
+    const entry = afterData.get(previous.id);
+    if (!entry || entry.v.length === 0) {
+      lines.push(`${previous.id}: the series is gone (it had ${previous.v.length} observations)`);
+      continue;
+    }
+    const beforeLast = lastPeriod(previous);
+    const afterLast = lastPeriod(entry);
+    // ISO days compare as text.
+    if (beforeLast && afterLast && afterLast < beforeLast) {
+      lines.push(`${previous.id}: the last day moved back from ${beforeLast} to ${afterLast}`);
+      continue;
+    }
+    const lost = previous.v.length - entry.v.length;
+    if (lost > previous.v.length * REFRESH_MAX_LOST_SHARE) {
+      lines.push(`${previous.id}: ${lost} of ${previous.v.length} observations are gone`);
+    }
+  }
+  return lines;
+}
+
+export interface PublishPlan {
+  /** False when the copy the site serves already has the bytes of the candidate. */
+  publish: boolean;
+  /** `refreshRegressions` from the served copy to the candidate. Not empty: a person must look first. */
+  regressions: string[];
+}
+
+/**
+ * Decides whether the file in the repo must replace the copy the site serves. Both arguments are
+ * the text of a packed snapshot. The candidate must pass `inspectPackedSnapshot`, which also
+ * rejects a restricted series. The served copy must be a packed snapshot, but it may fail the
+ * other checks: a file from before a catalog change must not block its own replacement.
+ */
+export function planPublish(servedText: string, candidateText: string): PublishPlan {
+  const candidate = JSON.parse(candidateText) as PackedSnapshot;
+  inspectPackedSnapshot(candidate);
+  if (servedText === candidateText) return { publish: false, regressions: [] };
+  const served: unknown = JSON.parse(servedText);
+  assertPacked(served);
+  return { publish: true, regressions: refreshRegressions(served, candidate) };
+}
+
 export function summarizeVintage(after: PackedSnapshot, before: PackedSnapshot | null): VintageSummary {
   const afterIntegrity = inspectPackedSnapshot(after);
   const beforeData = new Map((before?.data ?? []).map((entry) => [entry.id, entry]));

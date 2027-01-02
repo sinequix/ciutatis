@@ -101,6 +101,8 @@ pnpm --filter @ciutatis/landing exec wrangler deploy --env=""
 
 `pnpm --filter @ciutatis/landing deploy` builds and deploys, but it does not pass `--env=""`. Prefer the two commands above so Wrangler uses the top-level bindings, including the `ECONOMY` service binding.
 
+Give the deployment a message that starts with `Landing from main <commit>`, for example `--message "Landing from main ee9f9f4b5c (PR 108)"`. The economy refresh reads that commit to decide whether it may deploy the page (see "What `page` deploys").
+
 ### `ciutatis-dispatcher`
 
 ```sh
@@ -140,9 +142,9 @@ The job tests the scripts, rebuilds `apps/landing/public/data/municipios/`, and 
 
 Workflow: `.github/workflows/economy-data-refresh.yml`
 
-- Schedule: weekdays at 12:00 UTC
+- Schedule: weekdays at 12:00 UTC. GitHub starts it hours later on most days.
 - Manual run: GitHub Actions → Economy data refresh → Run workflow
-- The job sets `ECONOMY_DECIDE_ENABLED=false`
+- The run sets `ECONOMY_DECIDE_ENABLED=false`
 - Local equivalent:
 
 ```sh
@@ -152,14 +154,112 @@ pnpm --filter @ciutatis/economy test
 pnpm --filter @ciutatis/economy refresh
 ```
 
-The job opens or updates `economy-data/refresh` when the content of `packages/economy/snapshots/panel.json` changed. A pull request that the workflow opens does not start CI: GitHub starts no workflow for a pull request that a workflow token opens. Close it and reopen it to run the required checks. Review the numbers, then merge it.
-
-A merge does not change the data on ciutatis.com. The snapshot has two copies:
+The snapshot has two copies:
 
 - The copy in the bucket `ciutatis-economy-raw`, at `snapshots/panel.json`. `ciutatis-economy` reads it on each request. The live page gets it from `GET /api/economy/panel`. The shared links and the model routes read it too.
 - The copy in the repo. The page bundles it and uses it only when that route does not answer. A preview URL of the page shows this copy, because the route is not there.
 
-After the merge, do the two steps below from a tree equal to `origin/main`. Do not deploy `ciutatis-economy`: the worker does not bundle the snapshot.
+A merge of a new file does not change the data on ciutatis.com: the file must also go to the bucket.
+
+#### What a run does
+
+A run on `main` can do the whole refresh with no person in between. Its jobs:
+
+1. `refresh` rebuilds the file and checks it. It has no secret.
+2. `land` pushes `economy-data/refresh`, opens the pull request and starts the three required checks on that branch. When they pass, it merges the commit it pushed.
+3. `publish` writes the file on `main` to the bucket, then reads `GET /api/economy/panel` until the site serves those bytes.
+4. `page` builds `apps/landing` from `main` and deploys `ciutatis-web`.
+
+Two repository variables turn the writes on. Each is off unless its value is `true`:
+
+| Variable | On | Off |
+| --- | --- | --- |
+| `ECONOMY_REFRESH_MERGE` | `land` merges the pull request. | `land` stops after the checks. A person compares the numbers and merges. |
+| `ECONOMY_PAGE_ACTIVATE` | `page` makes the new version live. | `page` uploads the version and prints its preview URL. |
+
+When the content of the series did not change, `land` does not run.
+
+Each run on `main` also compares the file that `main` has with the copy that the site serves, before the refresh. When they differ and the run merges no newer file, `publish` writes the file of `main`. `page` runs in each run and compares the live page with `main`. So a file that a person merged reaches the bucket and the page on the next run, and a deploy that failed is tried again. Start a run by hand when you do not want to wait.
+
+A run on another branch is a rehearsal. It rebuilds the file, plans the publish and builds the page, and it writes nothing.
+
+A red run means that one step stopped. Its message says which one and what to do. No later job runs, so the site keeps what it had before that step.
+
+#### The checks that stand in for a person
+
+`refresh` stops, and the earlier file stays, when the new file does one of these things to a series (`refreshRegressions` in `packages/economy/src/snapshot-integrity.ts`):
+
+- The series is gone.
+- The series ends on an earlier day.
+- The series loses more than a tenth of its observations.
+
+`refresh` applies the same rules between the copy that the site serves and the file that will be on `main`, before `publish` gets its go-ahead.
+
+These rules are weaker than a comparison by a person. They do not look at the values: a revised value passes, and so does a wrong one that the source published. The three required checks add nothing here: `ci / verify` and `ci / e2e` only print a line for a Ciutatis path, and `ci / policy` reads the Node version. So keep `ECONOMY_REFRESH_MERGE` off until a person has compared the numbers of several data pull requests. `snapshot-check` and the package tests run before and after the refresh, as before.
+
+When a run stops on these rules, compare the two files. To accept the new file, run the workflow by hand with `accept_regressions` set.
+
+`land` merges only the commit that it pushed, and only when the pull request changes `packages/economy/snapshots/panel.json` and no other file.
+
+#### The three checks of the data pull request
+
+The main ruleset requires `ci / policy`, `ci / verify` and `ci / e2e`. GitHub creates the `pull_request` runs for a pull request that a workflow token opens, but those runs stop before their first job, so no check is reported (seen on #106).
+
+A dispatch by the same token does run. `land` starts this workflow again with `mode` set to `checks` on `economy-data/refresh`. In that mode the job `ci` calls `pr-ciutatis.yml`, which reports the three names on the commit. The mode refuses another branch, and it refuses a branch that changes more than the snapshot.
+
+If the checks do not pass in 15 minutes, the run stops. Close the pull request and reopen it to start the checks in the usual way, compare the numbers, merge it, and do the steps under "By hand" below.
+
+No run has merged with these checks yet. The first data pull request shows whether the ruleset accepts them: GitHub must show the three checks as passed on that pull request. Turn `ECONOMY_REFRESH_MERGE` on after that.
+
+#### Secrets
+
+`publish` and `page` use the GitHub environment `economy-production`. It holds these secrets:
+
+| Secret | What it is |
+| --- | --- |
+| `ECONOMY_R2_ACCESS_KEY_ID`, `ECONOMY_R2_SECRET_ACCESS_KEY` | The keys of an R2 API token with "Object Read & Write", applied to the bucket `ciutatis-economy-raw` only. Such a token works on the S3 API only. |
+| `ECONOMY_PAGE_DEPLOY_TOKEN` | An account API token with the Editor role on the Worker `ciutatis-web` only. |
+
+The environment must allow the branch `main` and no other branch (Settings → Environments → Deployment branches and tags → Selected branches). This rule is what keeps the secrets on `main`: a manual run on another branch uses that branch's copy of the workflow file. GitHub makes an environment that a run names and that does not exist, with no branch rule. So make the environment, with the rule, before the first run on `main`, and before you add a secret.
+
+The R2 keys can read every object in that bucket, which includes `snapshots/panel-private.json`.
+
+Without the R2 keys, `publish` writes nothing and `page` does not run. The run is green with a warning when it merged nothing. The run is red when it merged the data pull request itself, because `main` then has a file that the site does not serve. Without the page token, `page` ends with a warning. Do the steps under "By hand" in these cases.
+
+The first run with the secrets is also their test: no run has written to the bucket with such keys or deployed with such a token yet. Keep the two variables off for that run.
+
+#### What `page` deploys
+
+A deploy of `ciutatis-web` puts everything on `main` on the site, not the snapshot only. So `page` deploys only when both of these are true:
+
+- The message of the live deployment starts with `Landing from main <commit>`.
+- `main` differs from that commit only in files that no page build reads: the snapshot, docs, workflows and tests (`.github/scripts/economy-page-deploy-scope.mjs`).
+
+In any other case `page` ends with a warning and changes nothing. Deploy the page by hand, with a message in that form, and the next run deploys again.
+
+A Markdown file passes only at the root of the repo, in a directory of docs, or with the name `README.md`, `AGENTS.md` or `CHANGELOG.md`. Another `.md` file can be content that the page imports.
+
+`page` installs from the lockfile only, so the build uses the versions that `main` names. It fails when `main` has a dependency change without its lockfile. It uploads the version and reads three pages of its preview URL before it makes the version live. No person looks at the page in between. After that it takes the readings of this document again and runs `scripts/smoke-prod.mjs`. On a worse reading it puts the earlier version back, takes the readings once more, and fails. Its error says whether the earlier version is live again. "Page NOT rolled back" means that the new version can still be live: put the earlier one back by hand at once.
+
+While `ECONOMY_PAGE_ACTIVATE` is off and `main` is ahead of the live page, each run uploads one more version and makes none live.
+
+#### The private copy
+
+`publish` writes `snapshots/panel.json` and `snapshots/<vintage>/panel.json`. It does not write `snapshots/panel-private.json`, because that file must not reach a runner. The private copy stays on the vintage of the last publish by hand. No worker serves it while `ECONOMY_PRIVATE_SERIES` is `"false"`. Publish by hand before you set that variable to `"true"`.
+
+#### To hold the site on an earlier file
+
+The next run writes the file on `main` to the bucket again, and a refresh reads the same sources again. So first stop the schedule, then publish the earlier file by hand:
+
+```sh
+gh workflow disable economy-data-refresh.yml --repo sinequix/ciutatis
+```
+
+Enable the workflow again when the source is right.
+
+#### By hand
+
+Use these steps when a run stopped, when the secrets are not set, when you do not want to wait for the next run, or for the private copy. Work from a tree equal to `origin/main`. Do not deploy `ciutatis-economy`: the worker does not bundle the snapshot.
 
 1. Deploy `ciutatis-web`, so the bundled copy is the new one.
 2. Publish the file to the bucket. The script writes through a local `ciutatis-economy`, whose `RAW` binding is the real bucket.
