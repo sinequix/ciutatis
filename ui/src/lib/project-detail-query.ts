@@ -31,13 +31,18 @@ function findCachedProjectFromList(
     const listKey = queryKeys.projects.list(lookupCompanyId, { includeArchived });
     const state = queryClient.getQueryState<Project[]>(listKey);
     const items = state?.data ?? [];
+    // An invalidated list is known to be out of date: a live event or a
+    // mutation marked it, or it was restored from the saved cache of an
+    // earlier page. Its project still paints at once, but with no age, so the
+    // detail read goes to the server instead of passing as fresh for 30 s.
+    const dataUpdatedAt = state?.isInvalidated ? 0 : state?.dataUpdatedAt;
     for (const item of items) {
       if (!matchesProjectRef(item, lookupCompanyId, routeProjectRef)) continue;
       if (item.id === routeProjectRef) {
-        return { project: normalizeProject(item), dataUpdatedAt: state?.dataUpdatedAt };
+        return { project: normalizeProject(item), dataUpdatedAt };
       }
       if (!slugMatches.has(item.id)) {
-        slugMatches.set(item.id, { project: normalizeProject(item), dataUpdatedAt: state?.dataUpdatedAt });
+        slugMatches.set(item.id, { project: normalizeProject(item), dataUpdatedAt });
       }
       if (slugMatches.size > 1) return undefined;
     }
