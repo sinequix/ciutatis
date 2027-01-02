@@ -37,7 +37,7 @@ interface MonitorDefinition {
   name: string;
   url: string;
   category: "public" | "admin" | "data";
-  kind: "redirect" | "health" | "html" | "economy-health" | "economy-panel" | "municipios-index";
+  kind: "public-html" | "health" | "html" | "economy-health" | "economy-panel" | "municipios-index";
   serviceBinding?: "PUBLIC_API" | "ADMIN_API";
 }
 
@@ -93,7 +93,7 @@ function monitorDefinitions(env: Env): MonitorDefinition[] {
       name: "Public site",
       url: `${publicOrigin}/`,
       category: "public",
-      kind: "redirect",
+      kind: "public-html",
     },
     {
       id: "public-api",
@@ -146,6 +146,7 @@ async function fetchWithTiming(url: string, init?: RequestInit) {
   const startedAt = Date.now();
   const response = await fetch(url, {
     ...init,
+    signal: init?.signal ?? AbortSignal.timeout(10_000),
     headers: {
       "cache-control": "no-cache",
       pragma: "no-cache",
@@ -232,10 +233,17 @@ async function runMonitor(definition: MonitorDefinition, env: Env): Promise<Moni
   const checkedAt = new Date().toISOString();
 
   try {
-    if (definition.kind === "redirect") {
-      const { response, latencyMs } = await fetchWithTiming(definition.url, { redirect: "manual" });
-      const location = response.headers.get("location");
-      const ok = response.status === 302 && location === "/en";
+    if (definition.kind === "public-html") {
+      const { response, latencyMs } = await fetchWithTiming(definition.url, {
+        redirect: "manual",
+        headers: { accept: "text/html,application/xhtml+xml" },
+      });
+      const contentType = response.headers.get("content-type") ?? "";
+      const bodyText = await response.text();
+      const ok =
+        response.status === 200 &&
+        contentType.toLowerCase().includes("text/html") &&
+        /<html[\s>]/i.test(bodyText);
       return {
         id: definition.id,
         name: definition.name,
@@ -244,10 +252,10 @@ async function runMonitor(definition: MonitorDefinition, env: Env): Promise<Moni
         ok,
         status: ok ? "operational" : "degraded",
         apiStatus: apiStatusFromMonitor(ok),
-        summary: ok ? "Redirects to /en" : "Unexpected public redirect",
+        summary: ok ? "Serving public home" : "Unexpected public response",
         details: ok
-          ? "Public entrypoint is redirecting to the localized experience."
-          : `Expected HTTP 302 with location /en, received ${response.status}${location ? ` to ${location}` : ""}.`,
+          ? "Public entrypoint returned HTTP 200 with HTML."
+          : `Expected HTTP 200 with text/html on ${definition.url}, received HTTP ${response.status} with content-type ${contentType || "unknown"}.`,
         checkedAt,
         latencyMs,
         statusCode: response.status,
@@ -347,16 +355,25 @@ async function runMonitor(definition: MonitorDefinition, env: Env): Promise<Moni
       };
     }
 
-    const { response, latencyMs } = await fetchWithTiming(definition.url, { redirect: "manual" });
+    const { response, latencyMs } = await fetchWithTiming(definition.url, {
+      redirect: "manual",
+      headers: { accept: "text/html,application/xhtml+xml" },
+    });
     const contentType = response.headers.get("content-type") ?? "";
     const location = response.headers.get("location");
-    const redirectsToAuth =
+    const definitionOrigin = new URL(definition.url).origin;
+    const redirectTarget =
+      location !== null && response.status >= 300 && response.status < 400
+        ? new URL(location, definition.url)
+        : null;
+
+    if (
       definition.id === "admin-shell" &&
-      location !== null &&
-      response.status >= 300 &&
-      response.status < 400 &&
-      new URL(location, definition.url).pathname === "/auth";
-    if (redirectsToAuth) {
+      redirectTarget !== null &&
+      redirectTarget.origin === definitionOrigin &&
+      redirectTarget.pathname === "/auth"
+    ) {
+      await response.body?.cancel().catch(() => undefined);
       return {
         id: definition.id,
         name: definition.name,
@@ -374,11 +391,79 @@ async function runMonitor(definition: MonitorDefinition, env: Env): Promise<Moni
       };
     }
 
+    if (
+      definition.id === "admin-shell" &&
+      redirectTarget !== null &&
+      redirectTarget.origin === definitionOrigin &&
+      (redirectTarget.pathname === "/admin" || redirectTarget.pathname.startsWith("/admin/"))
+    ) {
+      await response.body?.cancel().catch(() => undefined);
+      const followed = await fetchWithTiming(redirectTarget.toString(), {
+        redirect: "manual",
+        headers: { accept: "text/html,application/xhtml+xml" },
+      });
+      const totalLatencyMs = latencyMs + followed.latencyMs;
+      const followedType = followed.response.headers.get("content-type") ?? "";
+      const followedLocation = followed.response.headers.get("location");
+      const followedRedirect =
+        followedLocation !== null && followed.response.status >= 300 && followed.response.status < 400
+          ? new URL(followedLocation, redirectTarget.toString())
+          : null;
+
+      if (
+        followedRedirect !== null &&
+        followedRedirect.origin === definitionOrigin &&
+        followedRedirect.pathname === "/auth"
+      ) {
+        await followed.response.body?.cancel().catch(() => undefined);
+        return {
+          id: definition.id,
+          name: definition.name,
+          url: definition.url,
+          category: definition.category,
+          ok: true,
+          status: "operational",
+          apiStatus: "ok",
+          summary: "Redirects to sign-in",
+          details: `Admin root redirected to ${redirectTarget.pathname}, which redirects unauthenticated visitors to /auth.`,
+          checkedAt,
+          latencyMs: totalLatencyMs,
+          statusCode: followed.response.status,
+          freshness: null,
+        };
+      }
+
+      const followedBody = await followed.response.text();
+      const followedOk =
+        followed.response.status === 200 &&
+        followedType.toLowerCase().includes("text/html") &&
+        /<html[\s>]/i.test(followedBody) &&
+        !followedBody.includes("Redirecting to /en");
+
+      return {
+        id: definition.id,
+        name: definition.name,
+        url: definition.url,
+        category: definition.category,
+        ok: followedOk,
+        status: followedOk ? "operational" : "degraded",
+        apiStatus: apiStatusFromMonitor(followedOk),
+        summary: followedOk ? "Admin shell served correctly" : "Admin shell is misrouted",
+        details: followedOk
+          ? `Admin root redirected (${response.status}) to ${redirectTarget.pathname} and served the HTML shell.`
+          : `Admin root redirected (${response.status}) to ${redirectTarget.pathname}, which returned HTTP ${followed.response.status} with content-type ${followedType || "unknown"}.`,
+        checkedAt,
+        latencyMs: totalLatencyMs,
+        statusCode: followed.response.status,
+        freshness: null,
+      };
+    }
+
     const bodyText = await response.text();
     const ok =
       response.status === 200 &&
-      contentType.includes("text/html") &&
-      bodyText.includes('id="root"') &&
+      contentType.toLowerCase().includes("text/html") &&
+      /<html[\s>]/i.test(bodyText) &&
       !bodyText.includes("Redirecting to /en");
 
     return {

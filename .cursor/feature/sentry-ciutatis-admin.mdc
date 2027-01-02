@@ -2,29 +2,17 @@
 
 ## Scope
 
-End-to-end Sentry for the Ciutatis admin control plane:
+Sentry for the Ciutatis public and admin surfaces (only `apps/landing` bundles `@sentry/*`):
 
 | Surface | SDK | Project |
 |---------|-----|---------|
-| Express API (`server/`, :3100) | `@sentry/node` | `ciutatis-admin` |
-| Admin browser (`admin.ciutatis.com`) | `@sentry/nextjs` client | `ciutatis-admin` via `NEXT_PUBLIC_SENTRY_ADMIN_DSN` |
-| Public site (`ciutatis.com`) | `@sentry/nextjs` | `ciutatis-public` (unchanged) |
+| Admin browser (`admin.ciutatis.com`) | `@sentry/nextjs` client (`apps/landing`) | `ciutatis-admin` via `NEXT_PUBLIC_SENTRY_ADMIN_DSN` |
+| Public site (`ciutatis.com`) | `@sentry/nextjs` (`apps/landing`) | `ciutatus-public` |
+| Express API (`server/`, :3100) & `ui/` | Vendor-neutral error hooks / optional OTel (`server/src/instrumentation.ts`) | Core `@sentry/*` bootstrap retired in `87335721cb` |
+| Cloudflare Workers (`workers/*`) | Native Cloudflare `[observability]` | No `@sentry/*` SDK |
 
-## Server wiring
+## Runtime gating (`apps/landing`)
 
-1. `server/src/instrument.ts` — `Sentry.init` with admin DSN
-2. First import in `server/src/index.ts` + `--import` on `dev`/`start` scripts
-3. `Sentry.setupExpressErrorHandler(app)` before `errorHandler`
-4. `errorHandler` captures 500s via `Sentry.captureException`
-5. `Sentry.flush` on shutdown
-6. Opt-in `GET /api/debug-sentry` when `SENTRY_DEBUG_ROUTE=1`
-
-## Verification
-
-```sh
-# Start API with verify route enabled
-SENTRY_DEBUG_ROUTE=1 pnpm --filter @paperclipai/server dev
-curl -i http://localhost:3100/api/debug-sentry
-```
-
-Then confirm the event appears in Sentry project `ciutatis-admin`.
+- Server & Edge (`sentry.server.config.ts`, `sentry.edge.config.ts`, `lib/sentry-server-config.ts`): `enabled` only when `NODE_ENV === "production"` (unless `SENTRY_ENABLED="false"`), or when `SENTRY_ENABLED="true"` explicitly opts in.
+- Browser (`instrumentation-client.ts`, `lib/sentry-client-config.ts`): `enabled` only when `NODE_ENV === "production"` on a non-localhost hostname (`localhost`, `127.0.0.1`, `[::1]`, `*.localhost` are blocked), unless `NEXT_PUBLIC_SENTRY_ENABLED="true"` explicitly opts in. When `enabled` is `false`, `enableLogs` is `false` and `Sentry.feedbackIntegration` is not mounted.
+- Admin SPA helper (`apps/landing/src/admin/lib/sentry.ts`): lazy `@sentry/browser` loader, active only if the authenticated session supplies a non-null `sentryDsn`.
