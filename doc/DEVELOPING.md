@@ -41,8 +41,7 @@ Current public-site note:
 - former marketing URLs (`/features`, `/how-it-works`, `/for-governments`, `/for-citizens` + ES) permanently redirect into those core pages
 - topbar uses Product / Public dropdown groups defined in `apps/landing/lib/routes.ts`
 - local landing proxies `/api/*` to `API_INTERNAL_BASE` (default `https://admin.ciutatis.com`; set `API_INTERNAL_BASE=http://localhost:3100` when running the local API)
-- Sentry: public site reports to org `thcargentina` project `ciutatis-public` via `@sentry/nextjs` (see `apps/landing/.env.example`)
-- Sentry admin: Express API (`server/`, port 3100) reports to project `ciutatis-admin` via `@sentry/node` (`server/src/instrument.ts`). Admin browser host `admin.ciutatis.com` uses `NEXT_PUBLIC_SENTRY_ADMIN_DSN`. Opt-in verify: `SENTRY_DEBUG_ROUTE=1` then `GET /api/debug-sentry`.
+- Sentry: only `apps/landing` (`ciutatis-web`) initializes `@sentry/nextjs` in production — reporting `ciutatis.com` to org `thcargentina` project `ciutatus-public` and `admin.ciutatis.com` to project `ciutatis-admin` (`NEXT_PUBLIC_SENTRY_ADMIN_DSN`). Sentry stays off in development, tests, and `localhost` unless `SENTRY_ENABLED=true` / `NEXT_PUBLIC_SENTRY_ENABLED=true` (see `apps/landing/.env.example`). `server/` and `ui/` no longer use `@sentry/*` (retired in `87335721cb`).
 
 Default ports:
 
