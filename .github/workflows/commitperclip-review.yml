@@ -2,6 +2,7 @@ name: commitperclip PR Review
 
 on:
   pull_request_target:
+    branches: [master]
     types: [opened, synchronize, reopened]
 
 # Always runs from base branch context — never executes PR code.
@@ -14,6 +15,7 @@ permissions:
 
 jobs:
   review:
+    if: github.repository == 'paperclipai/paperclip' && github.repository_id == '1170821064'
     # Community PR CI shares the GitHub-hosted queue. A CODEOWNER's own PR is
     # reviewed from the reserved AWS metadata fleet so it never waits there.
     # Same admission as ci-routing.yml; every other PR stays GitHub-hosted.
